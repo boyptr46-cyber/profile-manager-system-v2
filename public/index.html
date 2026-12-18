@@ -316,9 +316,10 @@
             </select>
           </label>
           <label>CPU cores<input name="hardwareConcurrency" type="number"></label>
-          <label>RAM (GB)<input name="deviceMemory" type="number"></label>
+          <label>RAM terbaca situs (GB, maks 8)<input name="deviceMemory" type="number" min="0" max="8" step="any"></label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="followScreen" type="checkbox"> Resolusi ikuti layar desktop</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas noise</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas &amp; audio noise</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="titlePrefix" type="checkbox"> Prefix [nama profil] di judul tab (terlihat situs)</label>
           <details class="full edlg-adv">
             <summary>WebGL vendor &amp; renderer (lanjutan)</summary>
             <div class="edlg-adv-grid">

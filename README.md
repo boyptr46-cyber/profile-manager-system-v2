@@ -128,3 +128,45 @@ itu saja**, setelah konfirmasi. Login tetap aman.
   tutup profil dulu. File yang terkunci browser di luar aplikasi dilaporkan
   per file, file lain tetap dihapus, dan UI menampilkan berapa MB yang
   dibebaskan.
+
+## Fingerprint (perbaikan konsistensi)
+
+Prinsipnya tetap: **tiap profil beda** (seed sendiri, random saat profil baru /
+🎲 Acak) dan **stabil tiap Start** (seed tersimpan; tidak diacak ulang saat
+Start). Yang diperbaiki adalah hal yang tidak masuk akal / bocor:
+
+- **User-Agent + Client Hints dari browser yang benar-benar jalan** dan versi
+  executable terinstall-nya (bukan versi Chrome terbaru dari internet).
+  Fallback browser ikut mengubah UA; Chrome+ekstensi yang memakai Chromium
+  bawaan Playwright tidak lagi mengaku Google Chrome di Client Hints.
+- **RAM terbaca situs maksimal 8 GB** (Chrome asli memotong `deviceMemory`
+  di 8; iOS tidak punya `deviceMemory`). Generator acak memakai kelas
+  perangkat (entry/main/high) agar core/RAM/GPU/layar berkorelasi realistis.
+  Profil lama dinormalisasi saat Start tanpa mengubah seed-nya.
+- **Canvas + audio noise halus** turunan seed besar: stabil dan sama pada
+  panggilan berulang (`toDataURL`/`toBlob`/`getImageData`/`OffscreenCanvas`,
+  AnalyserNode/AudioBuffer/OfflineAudioContext), tanpa mengubah canvas asli.
+  Di profil **Brave** noise buatan dimatikan (andalkan farbling Brave).
+- **Media devices / driver sound:** `enumerateDevices` menampilkan jumlah
+  mic/speaker/kamera profil dengan label generik OS (mis. "Microphone
+  (Realtek(R) Audio)") — nama driver asli PC tidak dibocorkan, dan label hanya
+  muncul setelah izin seperti Chrome asli. `getUserMedia` **tidak disentuh**,
+  jadi kamera/mic asli tetap bisa dipakai; setelah izin diberikan, situs yang
+  membandingkan label `enumerateDevices` dengan track `getUserMedia` masih
+  bisa melihat perbedaan nama perangkat.
+- **Screen selaras** resolusi profil (`availWidth/Height`, `colorDepth`,
+  DPR, `outerWidth/Height`); zoom memakai CDP page-scale, bukan CSS.
+- **WebGL** parameter mengikuti kelas GPU yang diakui; **WebGPU dimatikan**
+  (`--disable-features=WebGPU`) agar GPU asli tidak bocor.
+- **Normalisasi** battery, connection, voices, permissions, storage,
+  `navigator.language`; fonts juga dijaga di `measureText`.
+- **Prefix [nama profil] di judul tab kini opsional** (bawaan mati, ada
+  checkbox di Edit Profil → Browser & FP) karena terlihat oleh situs.
+  Flag `--test-type` dan autoplay paksa dihapus.
+- **Login Manual konsisten dengan Start:** UA, bahasa (geo IP), policy
+  WebRTC, dan ukuran jendela yang sama.
+- **WebRTC:** policy `disable_non_proxied_udp` berlaku juga mode direct
+  (bukan hanya saat proxy); mode block juga menutup worker klasik.
+
+Catatan: profil iOS tetap pada dasarnya rapuh (engine Chromium desktop
+mengaku iPhone); untuk akun penting pakai profil Windows/Android.

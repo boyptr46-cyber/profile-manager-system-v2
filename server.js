@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -242,72 +242,442 @@ const lockedMissingError = (id) => new Error(
   `Profil ini terkunci ke ${browserLabel(id)}, tapi ${browserLabel(id)} tidak terinstall di PC ini. ` +
   'Install dulu, atau buka kunci (\u{1F513}) profil ini untuk memakai browser lain.');
 
-// Script injected into every page/frame of the profile to apply the basic fingerprint.
-function fingerprintScript(p) {
-  const isMob = p.os === 'android' || p.os === 'ios';
-  return `(() => {
-    const def = (o, k, v) => { try { Object.defineProperty(o, k, { get: () => v, configurable: true }); } catch (e) {} };
-    ${p.platform ? `def(Navigator.prototype, 'platform', ${JSON.stringify(p.platform)});` : ''}
-    ${p.hardwareConcurrency ? `def(Navigator.prototype, 'hardwareConcurrency', ${Number(p.hardwareConcurrency)});` : ''}
-    ${p.deviceMemory ? `def(Navigator.prototype, 'deviceMemory', ${Number(p.deviceMemory)});` : ''}
-    ${isMob ? `def(Navigator.prototype, 'maxTouchPoints', 5);` : ''}
-    def(Navigator.prototype, 'webdriver', false);
-    ${p.videoInputs != null || p.audioInputs != null || p.audioOutputs != null ? `
-    try {
-      const mk = (kind, n) => Array.from({ length: n }, (_, i) => {
-        const id = Array.from({ length: 64 }, (_, k) => '0123456789abcdef'[(${Number(p.seed) || 1} * 7919 + i * 104729 + k * 31 + k * k * kind.length) % 16]).join('');
-        return { deviceId: i === 0 ? 'default' : id, kind, label: '', groupId: id.slice(0, 32), toJSON() { return { deviceId: this.deviceId, kind, label: '', groupId: this.groupId }; } };
-      });
-      const devs = [...mk('audioinput', ${Number(p.audioInputs) || 0}), ...mk('videoinput', ${Number(p.videoInputs) || 0}), ...mk('audiooutput', ${Number(p.audioOutputs) || 0})];
-      if (navigator.mediaDevices) navigator.mediaDevices.enumerateDevices = () => Promise.resolve(devs.slice());
-    } catch (e) {}` : ''}
-    ${Array.isArray(p.fonts) && p.fonts.length ? `
-    try {
-      const have = new Set(${JSON.stringify(p.fonts)}.map((x) => x.toLowerCase()));
-      const known = new Set(${JSON.stringify(ALL_KNOWN_FONTS)}.map((x) => x.toLowerCase()));
-      const origCheck = document.fonts && document.fonts.check ? document.fonts.check.bind(document.fonts) : null;
-      if (origCheck) document.fonts.check = function (font, text) {
-        const fam = String(font).replace(/^.*?\\d+(?:px|pt|em|rem|%)\\s*(?:\\/\\s*[^\\s]+\\s*)?/i, '').split(',').map((x) => x.trim().replace(/^["']|["']$/g, '').toLowerCase());
-        for (const f of fam) { if (known.has(f)) return have.has(f); }
-        return origCheck(font, text);
-      };
-    } catch (e) {}` : ''}
-    ${p.name ? `
-    if (window === window.top) {
-      const pre = ${JSON.stringify('[' + p.name + '] ')};
-      const fix = () => { const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t; };
-      const go = () => { fix(); new MutationObserver(fix).observe(document.head || document.documentElement, { subtree: true, childList: true, characterData: true }); };
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
-    }` : ''}
-    ${p.locale ? `def(Navigator.prototype, 'languages', [${JSON.stringify(p.locale)}, ${JSON.stringify(p.locale.split('-')[0])}]);` : ''}
-
-    ${p.webglVendor || p.webglRenderer ? `
-    const patchGL = (proto) => {
-      const orig = proto.getParameter;
-      proto.getParameter = function (param) {
-        if (param === 37445) return ${JSON.stringify(p.webglVendor || '')} || orig.call(this, param);
-        if (param === 37446) return ${JSON.stringify(p.webglRenderer || '')} || orig.call(this, param);
-        return orig.call(this, param);
-      };
+// Script injected into every page/frame of the profile to apply the fingerprint.
+// Prinsip: tiap profil BEDA (seed sendiri), tapi stabil tiap Start dan konsisten
+// sebagai satu perangkat nyata. Seed lama (1-200) diperluas deterministik dari
+// id+seed agar ruang seed besar tanpa mengubah identitas profil lain.
+function expandSeed(profile) {
+  const raw = Number(profile && profile.seed) || 1;
+  if (raw > 1000000) return raw >>> 0;
+  const str = String((profile && profile.id) || '') + ':' + raw;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) || 1;
+}
+const gpuClassOf = (renderer) => {
+  const r = String(renderer || '');
+  if (/RTX|RX 6|RX 7|Adreno \(TM\) 7|Mali-G7|Apple M[123]/i.test(r)) return 'high';
+  if (/GTX|RX 5|Iris.*Xe|Adreno \(TM\) 6|Mali-G6/i.test(r)) return 'mid';
+  return 'integrated';
+};
+// deviceMemory Chrome asli hanya 0.25/0.5/1/2/4/8 (dipotong di 8); iOS tidak punya.
+function normDeviceMemory(v, osKey) {
+  if (osKey === 'ios') return null;
+  const n = Number(v);
+  if (!n) return null;
+  const allowed = [0.25, 0.5, 1, 2, 4, 8];
+  let best = allowed[0];
+  for (const a of allowed) if (Math.abs(a - n) < Math.abs(best - n)) best = a;
+  return Math.min(8, best);
+}
+// Fungsi ini diserialisasi (toString) dan dijalankan di halaman profil.
+// Harus self-contained: tidak boleh merujuk variabel server.
+function fpMain(cfg) {
+  const patched = new WeakMap();
+  const origToString = Function.prototype.toString;
+  const mark = (fn, orig) => { try { patched.set(fn, orig); } catch (e) {} return fn; };
+  try {
+    const ts = function () {
+      if (patched.has(this)) return origToString.call(patched.get(this));
+      return origToString.call(this);
     };
-    patchGL(WebGLRenderingContext.prototype);
-    if (window.WebGL2RenderingContext) patchGL(WebGL2RenderingContext.prototype);` : ''}
-
-    ${p.canvasNoise ? `
-    const seed = ${Number(p.seed) || 1};
-    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-    HTMLCanvasElement.prototype.toDataURL = function (...a) {
-      try {
-        const ctx = this.getContext('2d');
-        if (ctx && this.width && this.height) {
-          const img = ctx.getImageData(0, 0, 1, 1);
-          img.data[0] = (img.data[0] + seed) % 256;
-          ctx.putImageData(img, 0, 0);
+    patched.set(ts, origToString);
+    Function.prototype.toString = ts;
+  } catch (e) {}
+  const def = (o, k, v) => {
+    try {
+      const g = function () { return v; };
+      const native = Object.getOwnPropertyDescriptor(o, k);
+      if (native && native.get) patched.set(g, native.get);
+      Object.defineProperty(o, k, { get: g, configurable: true, enumerable: true });
+    } catch (e) {}
+  };
+  const seed = cfg.seed32 >>> 0;
+  const hash = (a, b) => {
+    let h = seed ^ Math.imul(a + 1, 2654435761) ^ Math.imul(b + 1, 40503);
+    h = Math.imul(h ^ (h >>> 15), 2246822519);
+    h ^= h >>> 13; h = Math.imul(h, 3266489917); h ^= h >>> 16;
+    return h >>> 0;
+  };
+  const rand = (n) => (hash(n, 7919) % 10000) / 10000;
+  const NAV = Navigator.prototype;
+  if (cfg.platform) def(NAV, 'platform', cfg.platform);
+  if (cfg.cores) def(NAV, 'hardwareConcurrency', cfg.cores);
+  if (cfg.mem) def(NAV, 'deviceMemory', cfg.mem);
+  def(NAV, 'maxTouchPoints', cfg.mobile ? 5 : 0);
+  def(NAV, 'webdriver', false);
+  def(NAV, 'vendor', cfg.os === 'ios' ? 'Apple Computer, Inc.' : 'Google Inc.');
+  def(NAV, 'productSub', '20030107');
+  def(NAV, 'pdfViewerEnabled', true);
+  def(NAV, 'cookieEnabled', true);
+  def(NAV, 'doNotTrack', null);
+  if (cfg.locale) {
+    def(NAV, 'language', cfg.locale);
+    const langs = cfg.locale.split('-')[0] === cfg.locale ? [cfg.locale] : [cfg.locale, cfg.locale.split('-')[0]];
+    if (!langs.includes('en')) langs.push('en');
+    def(NAV, 'languages', Object.freeze(langs.slice()));
+  }
+  if (cfg.brave) {
+    try {
+      const braveObj = { isBrave: mark(function () { return Promise.resolve(true); }, navigator.brave && navigator.brave.isBrave) };
+      def(NAV, 'brave', braveObj);
+    } catch (e) {}
+  }
+  // Screen selaras resolusi profil
+  try {
+    const sw = cfg.width, sh = cfg.height;
+    if (sw && sh && !cfg.followScreen) {
+      def(Screen.prototype, 'width', sw);
+      def(Screen.prototype, 'height', sh);
+      def(Screen.prototype, 'availWidth', sw);
+      def(Screen.prototype, 'availHeight', Math.max(200, sh - cfg.availTrim));
+      def(Screen.prototype, 'availLeft', 0);
+      def(Screen.prototype, 'availTop', 0);
+      def(Screen.prototype, 'colorDepth', 24);
+      def(Screen.prototype, 'pixelDepth', 24);
+    }
+    if (cfg.dpr) def(window, 'devicePixelRatio', cfg.dpr);
+    if (cfg.winW && cfg.winH) {
+      def(window, 'outerWidth', cfg.winW);
+      def(window, 'outerHeight', cfg.winH);
+    }
+  } catch (e) {}
+  // Battery / connection / storage: nilai umum realistis, stabil per profil
+  try {
+    if (navigator.getBattery) {
+      const batt = {
+        charging: true, chargingTime: 0, dischargingTime: Infinity,
+        level: 0.82 + Math.floor(rand(11) * 18) / 100,
+        addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+        onchargingchange: null, onchargingtimechange: null, ondischargingtimechange: null, onlevelchange: null,
+      };
+      const orig = navigator.getBattery;
+      navigator.getBattery = mark(function () { return Promise.resolve(batt); }, orig);
+    }
+  } catch (e) {}
+  try {
+    const conn = navigator.connection;
+    if (conn) {
+      const proto = Object.getPrototypeOf(conn);
+      def(proto, 'effectiveType', '4g');
+      def(proto, 'downlink', 6 + Math.floor(rand(12) * 14));
+      def(proto, 'rtt', [50, 100][hash(13, 1) % 2]);
+      def(proto, 'saveData', false);
+    }
+  } catch (e) {}
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const orig = navigator.storage.estimate.bind(navigator.storage);
+      const quota = (40 + Math.floor(rand(14) * 80)) * 1024 * 1024 * 1024;
+      navigator.storage.estimate = mark(function () {
+        return Promise.resolve({ usage: 20 * 1024 * 1024 + Math.floor(rand(15) * 400) * 1024 * 1024, quota, usageDetails: {} });
+      }, orig);
+    }
+  } catch (e) {}
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const orig = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = mark(function (desc) {
+        const name = desc && desc.name;
+        if (name === 'geolocation' || name === 'notifications' || name === 'camera' || name === 'microphone') {
+          const state = name === 'geolocation' && cfg.geoGranted ? 'granted' : 'prompt';
+          return Promise.resolve({ state, name, onchange: null, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; } });
         }
-      } catch (e) {}
+        return orig(desc);
+      }, orig);
+    }
+  } catch (e) {}
+  try {
+    if (window.speechSynthesis && speechSynthesis.getVoices) {
+      const orig = speechSynthesis.getVoices.bind(speechSynthesis);
+      const base = cfg.os === 'mac' || cfg.os === 'ios'
+        ? [['Samantha', 'en-US'], ['Alex', 'en-US'], ['Daniel', 'en-GB']]
+        : cfg.os === 'android'
+          ? [['Google US English', 'en-US'], ['Google UK English Female', 'en-GB']]
+          : [['Microsoft David - English (United States)', 'en-US'], ['Microsoft Zira - English (United States)', 'en-US'], ['Microsoft Mark - English (United States)', 'en-US']];
+      if (cfg.locale && !base.some((v) => v[1] === cfg.locale)) {
+        const nm = cfg.os === 'windows' ? 'Microsoft ' + cfg.locale : 'Google ' + cfg.locale;
+        base.push([nm, cfg.locale]);
+      }
+      const voices = base.map(([name, lang], i) => ({
+        name, lang, voiceURI: name, localService: cfg.os !== 'android', default: i === 0,
+      }));
+      speechSynthesis.getVoices = mark(function () { return voices.slice(); }, orig);
+    }
+  } catch (e) {}
+  // Media devices: jumlah/kind dari profil, label generik OS (bukan nama driver
+  // asli). Label hanya muncul bila browser asli juga menampilkan label
+  // (setelah izin), meniru perilaku Chrome. getUserMedia tidak disentuh.
+  if (cfg.audioInputs != null || cfg.videoInputs != null || cfg.audioOutputs != null) {
+    try {
+      const md = navigator.mediaDevices;
+      if (md && md.enumerateDevices) {
+        const origEnum = md.enumerateDevices.bind(md);
+        const labels = {
+          windows: { audioinput: 'Microphone (Realtek(R) Audio)', audiooutput: 'Speakers (Realtek(R) Audio)', videoinput: 'Integrated Camera' },
+          mac: { audioinput: 'MacBook Pro Microphone', audiooutput: 'MacBook Pro Speakers', videoinput: 'FaceTime HD Camera' },
+          linux: { audioinput: 'Built-in Audio Analog Stereo', audiooutput: 'Built-in Audio Analog Stereo', videoinput: 'Integrated Camera' },
+          android: { audioinput: 'Microphone', audiooutput: 'Speaker', videoinput: 'Camera' },
+          ios: { audioinput: 'Microphone', audiooutput: 'Speaker', videoinput: 'Camera' },
+        }[cfg.os] || {};
+        const mkId = (kind, i) => Array.from({ length: 64 }, (_, k) => '0123456789abcdef'[hash(i * 131 + kind.length, k) % 16]).join('');
+        const build = (showLabels) => {
+          const out = [];
+          const add = (kind, n) => {
+            for (let i = 0; i < n; i++) {
+              const deviceId = i === 0 && kind !== 'videoinput' ? 'default' : mkId(kind, i);
+              const groupId = mkId('group' + kind, i).slice(0, 64);
+              const label = showLabels ? (i === 0 ? labels[kind] || '' : (labels[kind] || kind) + ' ' + (i + 1)) : '';
+              let obj;
+              try { obj = Object.create(window.MediaDeviceInfo.prototype); } catch (e) { obj = {}; }
+              const props = { deviceId, kind, label, groupId };
+              for (const k of Object.keys(props)) {
+                try { Object.defineProperty(obj, k, { get: () => props[k], enumerable: true, configurable: true }); } catch (e) { obj[k] = props[k]; }
+              }
+              obj.toJSON = function () { return { deviceId, kind, label, groupId }; };
+              out.push(obj);
+            }
+          };
+          add('audioinput', cfg.audioInputs || 0);
+          add('videoinput', cfg.videoInputs || 0);
+          add('audiooutput', cfg.audioOutputs || 0);
+          return out;
+        };
+        md.enumerateDevices = mark(function () {
+          return origEnum().then(
+            (real) => build(real.some((d) => d.label)),
+            () => build(false));
+        }, origEnum);
+      }
+    } catch (e) {}
+  }
+  // Fonts: check + measureText untuk font yang tidak dimiliki profil
+  if (cfg.fonts && cfg.fonts.length) {
+    try {
+      const have = new Set(cfg.fonts.map((x) => x.toLowerCase()));
+      const known = new Set(cfg.knownFonts.map((x) => x.toLowerCase()));
+      const famOf = (font) => String(font).replace(/^.*?\d+(?:px|pt|em|rem|%)\s*(?:\/\s*[^\s]+\s*)?/i, '')
+        .split(',').map((x) => x.trim().replace(/^["']|["']$/g, '').toLowerCase());
+      if (document.fonts && document.fonts.check) {
+        const origCheck = document.fonts.check.bind(document.fonts);
+        document.fonts.check = mark(function (font, text) {
+          for (const f of famOf(font)) if (known.has(f)) return have.has(f);
+          return origCheck(font, text);
+        }, origCheck);
+      }
+      const origMeasure = CanvasRenderingContext2D.prototype.measureText;
+      CanvasRenderingContext2D.prototype.measureText = mark(function (text) {
+        try {
+          const fams = famOf(this.font);
+          const missing = fams.some((f) => known.has(f) && !have.has(f));
+          if (missing) {
+            const saved = this.font;
+            this.font = saved.replace(/^(.*?\d+(?:px|pt|em|rem|%)\s*(?:\/\s*[^\s]+\s*)?).*$/i, '$1sans-serif');
+            const r = origMeasure.call(this, text);
+            this.font = saved;
+            return r;
+          }
+        } catch (e) {}
+        return origMeasure.call(this, text);
+      }, origMeasure);
+    } catch (e) {}
+  }
+  if (cfg.titlePrefix && cfg.name && window === window.top) {
+    const pre = '[' + cfg.name + '] ';
+    const fix = () => { const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t; };
+    const go = () => { fix(); new MutationObserver(fix).observe(document.head || document.documentElement, { subtree: true, childList: true, characterData: true }); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
+  }
+  // WebGL: vendor/renderer + parameter mengikuti kelas GPU yang diakui
+  if (cfg.webglVendor || cfg.webglRenderer) {
+    const hi = cfg.gpuClass === 'high';
+    const mid = cfg.gpuClass === 'mid';
+    const params = {
+      3379: hi || mid ? 16384 : 8192,        // MAX_TEXTURE_SIZE
+      34076: hi || mid ? 16384 : 8192,       // MAX_CUBE_MAP_TEXTURE_SIZE
+      34024: hi || mid ? 16384 : 8192,       // MAX_RENDERBUFFER_SIZE
+      34930: hi ? 32 : 16,                   // MAX_TEXTURE_IMAGE_UNITS
+      35661: hi ? 32 : 16,                   // MAX_COMBINED_TEXTURE_IMAGE_UNITS
+      36347: hi ? 1024 : 512,                // MAX_FRAGMENT_UNIFORM_VECTORS
+      36349: hi ? 1024 : 512,                // MAX_VERTEX_UNIFORM_VECTORS
+      34921: 16,                             // MAX_VERTEX_ATTRIBS
+      36183: hi ? 8 : 4,                     // MAX_SAMPLES (WebGL2)
+      35373: hi || mid ? 16384 : 8192,       // MAX_3D_TEXTURE_SIZE
+      35374: hi ? 2048 : 1024,               // MAX_ARRAY_TEXTURE_LAYERS
+    };
+    const patchGL = (proto) => {
+      if (!proto) return;
+      const origGP = proto.getParameter;
+      proto.getParameter = mark(function (param) {
+        if (param === 37445 && cfg.webglVendor) return cfg.webglVendor;
+        if (param === 37446 && cfg.webglRenderer) return cfg.webglRenderer;
+        if (param === 7936) return 'WebKit';
+        if (param === 7937) return 'WebKit WebGL';
+        if (param === 3386) return new Int32Array([params[3379], params[3379]]); // MAX_VIEWPORT_DIMS
+        if (param === 33901 || param === 33902) return new Float32Array([1, 1]); // ALIASED_*_RANGE
+        if (Object.prototype.hasOwnProperty.call(params, param)) return params[param];
+        return origGP.call(this, param);
+      }, origGP);
+      const origExt = proto.getSupportedExtensions;
+      if (origExt) {
+        proto.getSupportedExtensions = mark(function () {
+          const list = origExt.call(this) || [];
+          return list.filter((x) => !/WEBGL_debug|EXT_debug|WEBGL_lose_context/i.test(x) || x === 'WEBGL_lose_context');
+        }, origExt);
+      }
+      const origRP = proto.readPixels;
+      if (origRP && cfg.canvasNoise) {
+        proto.readPixels = mark(function (...a) {
+          const r = origRP.apply(this, a);
+          try {
+            const px = a[6];
+            if (px && px.length) {
+              for (let i = 0; i < px.length; i += 4) {
+                if (hash(i, 4242) % 97 === 0) px[i] = Math.max(0, Math.min(255, px[i] + (hash(i, 7) % 3) - 1));
+              }
+            }
+          } catch (e) {}
+          return r;
+        }, origRP);
+      }
+    };
+    patchGL(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+    patchGL(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+  }
+  // Canvas + audio noise halus, stabil, tidak mengubah sumber asli.
+  // Brave: dilewati, andalkan farbling bawaan Brave.
+  if (cfg.canvasNoise) {
+    const noiseInto = (img, ox, oy) => {
+      const d = img.data, w = img.width;
+      for (let y = 0; y < img.height; y++) {
+        for (let x = 0; x < w; x++) {
+          const h = hash(ox + x, oy + y);
+          if (h % 13 !== 0) continue;
+          const i = (y * w + x) * 4;
+          const delta = (h % 3) - 1 || 1;
+          d[i] = Math.max(0, Math.min(255, d[i] + delta));
+          d[i + 1] = Math.max(0, Math.min(255, d[i + 1] - delta));
+        }
+      }
+      return img;
+    };
+    const noisyCopy = (src) => {
+      const c = document.createElement('canvas');
+      c.width = src.width; c.height = src.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(src, 0, 0);
+      if (c.width && c.height) {
+        const img = ctx.getImageData(0, 0, c.width, c.height);
+        ctx.putImageData(noiseInto(img, 0, 0), 0, 0);
+      }
+      return c;
+    };
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = mark(function (...a) {
+      try { if (this.width && this.height) return origToDataURL.apply(noisyCopy(this), a); } catch (e) {}
       return origToDataURL.apply(this, a);
-    };` : ''}
-  })();`;
+    }, origToDataURL);
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    if (origToBlob) {
+      HTMLCanvasElement.prototype.toBlob = mark(function (...a) {
+        try { if (this.width && this.height) return origToBlob.apply(noisyCopy(this), a); } catch (e) {}
+        return origToBlob.apply(this, a);
+      }, origToBlob);
+    }
+    const origGID = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = mark(function (...a) {
+      const img = origGID.apply(this, a);
+      try { return noiseInto(img, a[0] | 0, a[1] | 0); } catch (e) { return img; }
+    }, origGID);
+    if (window.OffscreenCanvas && OffscreenCanvas.prototype.convertToBlob) {
+      const origCTB = OffscreenCanvas.prototype.convertToBlob;
+      OffscreenCanvas.prototype.convertToBlob = mark(function (...a) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = this.width; c.height = this.height;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(this, 0, 0);
+          return origToBlob.call(noisyCopy(c), a[0] && a[0].type, a[0] && a[0].quality)
+            .then((blob) => blob);
+        } catch (e) { return origCTB.apply(this, a); }
+      }, origCTB);
+    }
+    // Audio
+    try {
+      const audioDelta = (i) => ((hash(i, 31337) % 2001) - 1000) * 1e-9;
+      if (window.AnalyserNode) {
+        const origFloat = AnalyserNode.prototype.getFloatFrequencyData;
+        AnalyserNode.prototype.getFloatFrequencyData = mark(function (arr) {
+          origFloat.call(this, arr);
+          for (let i = 0; i < arr.length; i++) arr[i] += audioDelta(i) * 1000;
+        }, origFloat);
+        const origByte = AnalyserNode.prototype.getByteFrequencyData;
+        AnalyserNode.prototype.getByteFrequencyData = mark(function (arr) {
+          origByte.call(this, arr);
+          for (let i = 0; i < arr.length; i++) if (hash(i, 999) % 29 === 0) arr[i] = Math.max(0, Math.min(255, arr[i] + ((hash(i, 5) % 3) - 1)));
+        }, origByte);
+      }
+      if (window.AudioBuffer) {
+        const origGCD = AudioBuffer.prototype.getChannelData;
+        AudioBuffer.prototype.getChannelData = mark(function (ch) {
+          const data = origGCD.call(this, ch);
+          const copy = new Float32Array(data);
+          for (let i = 0; i < copy.length; i++) copy[i] += audioDelta(i + ch * 1000003);
+          return copy;
+        }, origGCD);
+      }
+      if (window.OfflineAudioContext) {
+        const origStart = OfflineAudioContext.prototype.startRendering;
+        OfflineAudioContext.prototype.startRendering = mark(function () {
+          return origStart.call(this).then((buf) => {
+            try {
+              for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+                const d = buf.getChannelData(ch);
+                for (let i = 0; i < d.length; i++) d[i] += audioDelta(i + ch * 1000003);
+              }
+            } catch (e) {}
+            return buf;
+          });
+        }, origStart);
+      }
+    } catch (e) {}
+  }
+}
+
+function fingerprintScript(p) {
+  const osKey = p.os || osFromPlatform(p.platform) || HOST_OS;
+  const isMob = osKey === 'android' || osKey === 'ios';
+  const cfg = {
+    seed32: expandSeed(p),
+    os: osKey,
+    platform: p.platform || '',
+    cores: Number(p.hardwareConcurrency) || 0,
+    mem: normDeviceMemory(p.deviceMemory, osKey),
+    mobile: isMob,
+    locale: p.locale || '',
+    fonts: Array.isArray(p.fonts) ? p.fonts : [],
+    knownFonts: ALL_KNOWN_FONTS,
+    webglVendor: p.webglVendor || '',
+    webglRenderer: p.webglRenderer || '',
+    gpuClass: gpuClassOf(p.webglRenderer),
+    // Brave punya farbling sendiri; noise buatan dimatikan agar tidak dobel.
+    canvasNoise: !!p.canvasNoise && p._actualBrowser !== 'brave',
+    brave: p._actualBrowser === 'brave',
+    width: Number(p.width) || 0,
+    height: Number(p.height) || 0,
+    followScreen: !!p.followScreen,
+    availTrim: osKey === 'windows' ? 40 : osKey === 'mac' ? 25 : osKey === 'linux' ? 32 : 0,
+    dpr: isMob ? (Number(p.deviceScaleFactor) || 0) : 1,
+    winW: Number(p.winWidth) || 0,
+    winH: Number(p.winHeight) || 0,
+    titlePrefix: !!p.titlePrefix,
+    name: p.name || '',
+    videoInputs: p.videoInputs != null ? Number(p.videoInputs) || 0 : null,
+    audioInputs: p.audioInputs != null ? Number(p.audioInputs) || 0 : null,
+    audioOutputs: p.audioOutputs != null ? Number(p.audioOutputs) || 0 : null,
+    geoGranted: !!p._geoGranted,
+  };
+  return '(' + fpMain.toString() + ')(' + JSON.stringify(cfg) + ');';
 }
 
 // ---------- Geo detection by (proxy) IP ----------
@@ -543,20 +913,40 @@ async function saveCookiesNow(id) {
 // 'real'           : biarkan apa adanya (IP asli bisa bocor lewat STUN).
 const WEBRTC_FLAGS = ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp'];
 const webrtcBlockScript = () => `(() => {
-  for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+  for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel']) {
     try { Object.defineProperty(window, n, { value: undefined, configurable: true, writable: true }); } catch (e) {}
   }
+  // Worker dibuat dari blob berisi prelude pemblokir + kode aslinya (worker
+  // klasik saja; module worker dibiarkan agar tidak rusak, flag policy
+  // disable_non_proxied_udp tetap menahan kebocoran UDP-nya).
+  try {
+    const OrigWorker = window.Worker;
+    const prelude = "for (const n of ['RTCPeerConnection','webkitRTCPeerConnection']) { try { Object.defineProperty(self, n, { value: undefined, configurable: true, writable: true }); } catch (e) {} }\n";
+    window.Worker = function (url, opts) {
+      try {
+        if (!opts || opts.type !== 'module') {
+          const abs = new URL(url, location.href).href;
+          const code = prelude + 'importScripts(' + JSON.stringify(abs) + ');';
+          return new OrigWorker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), opts);
+        }
+      } catch (e) {}
+      return new OrigWorker(url, opts);
+    };
+    window.Worker.prototype = OrigWorker.prototype;
+  } catch (e) {}
 })();`;
 
 const normZoom = (v) => {
   const n = Math.round(Number(v));
   return n >= 25 && n <= 200 && n !== 100 ? n : '';
 };
-const applyZoomToPage = (pg, z) => {
-  const val = z && z !== 100 ? `${z}%` : '';
-  return pg.evaluate((v) => {
-    if (document.documentElement) document.documentElement.style.zoom = v;
-  }, val).catch(() => {});
+// Zoom lewat CDP page-scale (bukan CSS style.zoom yang terlihat dari DOM).
+const applyZoomToPage = async (pg, z) => {
+  try {
+    const s = await pg.context().newCDPSession(pg);
+    await s.send('Emulation.setPageScaleFactor', { pageScaleFactor: z && z !== 100 ? z / 100 : 1 });
+    await s.detach().catch(() => {});
+  } catch (e) {}
 };
 
 async function launch(profile) {
@@ -585,13 +975,23 @@ async function launch(profile) {
     geo = await detectGeo(proxy, !!profile.proxyServer);
     if (geo.timezone) eff.timezone = geo.timezone;
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
-    // User-Agent dibangun ulang dari versi browser terbaru setiap Start.
+    // User-Agent dibangun dari browser yang BENAR-BENAR akan jalan (termasuk
+    // fallback) dan versi executable terinstall-nya, bukan versi internet.
     let uaMeta = null;
     const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
     const isMobileOs = osKey === 'android' || osKey === 'ios';
-    const effBrowser = effectiveBrowser(profile);
-    if (effBrowser) {
-      const b = buildUA(effBrowser, osKey, profile.deviceModel);
+    const extArgsEarly = extensionArgs(profile);
+    const launchExe = resolveLaunchExecutable(profile, extArgsEarly);
+    eff._actualBrowser = launchExe.browserId;
+    eff._geoGranted = !!(geo && geo.lat != null && geo.lon != null);
+    // Normalisasi nilai mustahil profil lama tanpa mengubah seed/identitas lain.
+    eff.deviceMemory = normDeviceMemory(eff.deviceMemory, osKey);
+    if (gpuClassOf(eff.webglRenderer) === 'integrated' && Number(eff.hardwareConcurrency) > 12) {
+      eff.hardwareConcurrency = 12;
+    }
+    {
+      const b = buildUA(launchExe.browserId, osKey, profile.deviceModel,
+        versionInfoFor(launchExe.browserId, launchExe.exe));
       eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta; eff.os = osKey;
     }
     const opts = {
@@ -599,8 +999,7 @@ async function launch(profile) {
       viewport: { width: Number(eff.width) || (isMobileOs ? 390 : 1366), height: Number(eff.height) || (isMobileOs ? 844 : 768) },
       args: [
         '--disable-blink-features=AutomationControlled',
-        '--test-type', // sembunyikan banner flag
-        '--autoplay-policy=no-user-gesture-required', // izinkan pemutaran media otomatis tanpa blokir autoplay Chrome
+        '--disable-features=WebGPU', // WebGPU membocorkan GPU asli; matikan konsisten
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
@@ -636,22 +1035,20 @@ async function launch(profile) {
     if (eff.locale) opts.locale = eff.locale;
     if (eff.timezone) opts.timezoneId = eff.timezone;
     if (geo && geo.lat != null && geo.lon != null) {
-      opts.geolocation = { latitude: Number(geo.lat), longitude: Number(geo.lon), accuracy: 50 };
+      opts.geolocation = { latitude: Number(geo.lat), longitude: Number(geo.lon), accuracy: 30 + (expandSeed(profile) % 70) };
       opts.permissions = ['geolocation'];
     }
     const wmode = eff.webrtcMode || 'proxy';
-    if (proxy) {
-      opts.proxy = proxy;
-      if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS); // cegah WebRTC membocorkan IP asli di luar proxy
-    }
+    if (proxy) opts.proxy = proxy;
+    // Policy WebRTC berlaku juga mode direct: tanpa proxy, UDP non-proxy
+    // dimatikan sehingga IP lokal/asli tidak bocor lewat STUN.
+    if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS);
     // Abaikan flag bawaan Playwright yang memblokir Widevine DRM dan ekstensi (agar Chrome Web Store / ekstensi manual bisa dipasang & berjalan).
     const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation', '--disable-extensions'];
-    const extArgs = extensionArgs(profile);
-    if (extArgs) opts.args.push(...extArgs);
+    if (extArgsEarly) opts.args.push(...extArgsEarly);
     opts.ignoreDefaultArgs = ignore;
-    const launchExe = resolveLaunchExecutable(profile, extArgs);
-    if (launchExe && launchExe.channel) opts.channel = launchExe.channel;
-    else if (launchExe && launchExe.executablePath) opts.executablePath = launchExe.executablePath;
+    if (launchExe.channel) opts.channel = launchExe.channel;
+    else if (launchExe.executablePath) opts.executablePath = launchExe.executablePath;
     const profileDir = path.join(PROFILES_DIR, profile.id);
     // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
     const wvDst = path.join(profileDir, 'WidevineCdm');
@@ -776,12 +1173,65 @@ async function launch(profile) {
 // ---------- Random fingerprint generator ----------
 const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-function chromeMajor() {
+function playwrightChromiumVersion() {
   try {
     const dir = path.dirname(require.resolve('playwright-core/package.json'));
     const b = JSON.parse(fs.readFileSync(path.join(dir, 'browsers.json'), 'utf8')).browsers.find((x) => x.name === 'chromium');
-    return b.browserVersion.split('.')[0];
-  } catch (e) { return '120'; }
+    return String(b.browserVersion || '120.0.0.0');
+  } catch (e) { return '120.0.0.0'; }
+}
+function chromeMajor() { return playwrightChromiumVersion().split('.')[0]; }
+
+// Versi file executable browser yang benar-benar terinstall (cache per path+mtime).
+// Windows: VersionInfo lewat PowerShell (chrome.exe --version bisa membuka jendela).
+// macOS: CFBundleShortVersionString. Linux: --version.
+const exeVersionCache = new Map();
+function exeVersion(exe) {
+  if (!exe) return null;
+  let key = exe;
+  try { key = exe + '|' + fs.statSync(exe).mtimeMs; } catch (e) {}
+  if (exeVersionCache.has(key)) return exeVersionCache.get(key);
+  let ver = null;
+  try {
+    if (process.platform === 'win32') {
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.FileVersion`],
+        { encoding: 'utf8', timeout: 8000, windowsHide: true });
+      const m = String(r.stdout || '').match(/(\d+\.\d+\.\d+\.\d+)/);
+      if (m) ver = m[1];
+      if (!ver) { // folder versi di samping exe (Chrome/Edge/Brave/Vivaldi/Opera)
+        const dirs = fs.readdirSync(path.dirname(exe)).filter((d) => /^\d+\.\d+\.\d+\.\d+$/.test(d)).sort();
+        if (dirs.length) ver = dirs[dirs.length - 1];
+      }
+    } else if (process.platform === 'darwin') {
+      const plist = path.join(path.dirname(exe), '..', 'Info.plist');
+      const r = spawnSync('defaults', ['read', plist, 'CFBundleShortVersionString'], { encoding: 'utf8', timeout: 5000 });
+      const m = String(r.stdout || '').match(/(\d+(?:\.\d+){1,3})/);
+      if (m) ver = m[1];
+    } else {
+      const r = spawnSync(exe, ['--version'], { encoding: 'utf8', timeout: 5000 });
+      const m = String(r.stdout || '').match(/(\d+(?:\.\d+){1,3})/);
+      if (m) ver = m[1];
+    }
+  } catch (e) {}
+  exeVersionCache.set(key, ver);
+  return ver;
+}
+// Info versi untuk UA: versi browser sendiri + perkiraan versi engine Chromium-nya.
+function versionInfoFor(browserId, exe) {
+  const own = exe ? exeVersion(exe) : null;
+  const pw = playwrightChromiumVersion();
+  if (browserId === 'chromium' || !own) return { own: own || pw, engine: pw };
+  const major = parseInt(own, 10);
+  if (browserId === 'opera' || browserId === 'opera-gx') {
+    return { own, engine: `${major + 15}.0.0.0` }; // Opera N berbasis Chromium N+15
+  }
+  if (browserId === 'vivaldi') {
+    const minor = parseInt(String(own).split('.')[1], 10) || 0;
+    const engineMajor = major >= 7 ? 130 + minor * 2 : 120 + minor * 2;
+    return { own, engine: `${engineMajor}.0.0.0` };
+  }
+  return { own, engine: own }; // Chrome/Edge/Brave: versi file = versi Chromium-nya
 }
 
 // ---------- Versi browser terbaru + pembuat User-Agent ----------
@@ -790,41 +1240,59 @@ const VERS_FILE = path.join(DATA_DIR, 'versions.json');
 let versions = null;
 try { versions = JSON.parse(fs.readFileSync(VERS_FILE, 'utf8')); } catch (e) {}
 function currentMajors() {
-  const chrome = versions ? parseInt(versions.chrome, 10) : parseInt(chromeMajor(), 10);
-  const opera = versions && versions.opera ? parseInt(versions.opera, 10) : chrome - 15;
-  return { chrome, edge: versions && versions.edge ? parseInt(versions.edge, 10) : chrome, opera, vivaldi: versions && versions.vivaldi ? parseInt(versions.vivaldi, 10) : chrome };
+  const out = {};
+  for (const b of BROWSER_DEFS) {
+    const exe = findBrowserExecutable(b.id);
+    const info = versionInfoFor(b.id, exe);
+    out[b.id] = parseInt(info.own, 10) || parseInt(chromeMajor(), 10);
+  }
+  out.chrome = out.chrome || parseInt(chromeMajor(), 10);
+  out.opera = out.opera || out.chrome - 15;
+  out.edge = out.edge || out.chrome;
+  out.vivaldi = out.vivaldi || out.chrome;
+  return out;
 }
-// Brave memakai UA yang identik dengan Chrome (memang begitu aslinya). Opera: OPR/<versi Opera>.
+// Dulu mengambil versi Chrome Stable terbaru dari internet untuk UA; itu membuat
+// UA mengaku lebih baru dari browser yang benar-benar jalan. Sekarang versi
+// selalu dari executable terinstall / Chromium Playwright, jadi update cukup
+// menyegarkan deteksi.
 async function updateVersions() {
-  const r = await fetch('https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json', { signal: AbortSignal.timeout(12000) });
-  const j = await r.json();
-  const chrome = j.channels.Stable.version, major = parseInt(chrome, 10);
-  versions = { chrome, edge: chrome, brave: chrome, opera: `${major - 15}.0.0.0`, 'opera-gx': `${major - 15}.0.0.0`, vivaldi: chrome, updatedAt: new Date().toISOString() };
-  fs.writeFileSync(VERS_FILE, JSON.stringify(versions, null, 2));
+  browserCache = null; browserCacheAt = 0;
+  exeVersionCache.clear();
+  versions = { updatedAt: new Date().toISOString(), source: 'installed' };
+  for (const b of BROWSER_DEFS) {
+    const exe = findBrowserExecutable(b.id);
+    versions[b.id] = versionInfoFor(b.id, exe).own;
+  }
+  try { fs.writeFileSync(VERS_FILE, JSON.stringify(versions, null, 2)); } catch (e) {}
   return versions;
 }
 const osFromPlatform = (pl) => ({ Win32: 'windows', MacIntel: 'mac', 'Linux x86_64': 'linux', 'Linux armv81': 'android', 'Linux armv8l': 'android', iPhone: 'ios' }[pl]);
-function buildUA(browser, osKey, deviceModel) {
+function buildUA(browser, osKey, deviceModel, verInfo) {
   const o = OS_PRESETS[osKey] || OS_PRESETS[HOST_OS];
-  const m = currentMajors();
   const isMobile = osKey === 'android' || osKey === 'ios';
+  const info = verInfo || versionInfoFor(browser === 'chromium' ? 'chromium' : browser,
+    browser && browser !== 'chromium' ? findBrowserExecutable(browser) : null);
+  const engineMajor = parseInt(info.engine, 10) || parseInt(chromeMajor(), 10);
+  const ownMajor = parseInt(info.own, 10) || engineMajor;
   const model = deviceModel || (o.models ? o.models[0][0] : '');
   const osVer = (o.models && (o.models.find((x) => x[0] === model) || o.models[0])[1]) || '';
-  let ua = o.ua(m.chrome, model, osVer);
-  const brands = [{ brand: 'Not.A/Brand', version: '24' }, { brand: 'Chromium', version: String(m.chrome) }];
-  const full = [{ brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Chromium', version: `${m.chrome}.0.0.0` }];
+  let ua = o.ua(engineMajor, model, osVer);
+  const brands = [{ brand: 'Not.A/Brand', version: '24' }, { brand: 'Chromium', version: String(engineMajor) }];
+  const full = [{ brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Chromium', version: `${engineMajor}.0.0.0` }];
   const add = (brand, v) => { brands.push({ brand, version: String(v) }); full.push({ brand, version: `${v}.0.0.0` }); };
-  if (!isMobile && browser === 'edge') { ua += ` Edg/${m.edge}.0.0.0`; add('Microsoft Edge', m.edge); }
-  else if (!isMobile && (browser === 'opera' || browser === 'opera-gx')) { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
-  else if (!isMobile && browser === 'vivaldi') { ua += ` Vivaldi/${m.vivaldi}.0.0.0`; add('Vivaldi', m.vivaldi); }
-  else if (browser === 'brave') add('Brave', m.chrome);
-  else add('Google Chrome', m.chrome);
+  if (!isMobile && browser === 'edge') { ua += ` Edg/${ownMajor}.0.0.0`; add('Microsoft Edge', ownMajor); }
+  else if (!isMobile && (browser === 'opera' || browser === 'opera-gx')) { ua += ` OPR/${ownMajor}.0.0.0`; add('Opera', ownMajor); }
+  else if (!isMobile && browser === 'vivaldi') { ua += ` Vivaldi/${info.own}`; add('Vivaldi', ownMajor); }
+  else if (browser === 'brave') add('Brave', engineMajor);
+  else if (browser === 'chromium') { /* Chromium Playwright: jangan mengaku Google Chrome */ }
+  else add('Google Chrome', engineMajor);
   const meta = {
     brands,
     fullVersionList: full,
     mobile: isMobile,
     model: osKey === 'android' ? model : (osKey === 'ios' ? 'iPhone' : ''),
-    architecture: isMobile ? '' : 'x86',
+    architecture: isMobile ? '' : (osKey === 'mac' ? 'arm' : 'x86'),
     bitness: isMobile ? '' : '64',
     wow64: false,
     platform: { windows: 'Windows', mac: 'macOS', linux: 'Linux', android: 'Android', ios: 'iOS' }[osKey] || 'Windows',
@@ -848,7 +1316,7 @@ const OS_PRESETS = {
       ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)'],
     ],
     screens: [[1920, 1080], [1366, 768], [1536, 864], [1440, 900], [2560, 1440]],
-    cores: [4, 6, 8, 10, 12, 16], mem: [4, 8, 8, 16, 16, 32],
+    cores: [4, 6, 8, 10, 12, 16], mem: [2, 4, 4, 8, 8, 8],
   },
   mac: {
     platform: 'MacIntel',
@@ -859,7 +1327,7 @@ const OS_PRESETS = {
       ['Google Inc. (Intel Inc.)', 'ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics 640, OpenGL 4.1)'],
     ],
     screens: [[1440, 900], [1512, 982], [1728, 1117], [1280, 800]],
-    cores: [8, 10, 12], mem: [8, 8, 16],
+    cores: [8, 10, 12], mem: [4, 8, 8],
   },
   linux: {
     platform: 'Linux x86_64',
@@ -870,7 +1338,7 @@ const OS_PRESETS = {
       ['Google Inc. (AMD)', 'ANGLE (AMD, AMD Radeon RX 580 Series (polaris10, LLVM 15.0.7, DRM 3.49), OpenGL 4.6)'],
     ],
     screens: [[1920, 1080], [1366, 768], [2560, 1440]],
-    cores: [4, 8, 12], mem: [4, 8, 16],
+    cores: [4, 8, 12], mem: [2, 4, 8],
   },
   android: {
     platform: 'Linux armv81',
@@ -885,7 +1353,7 @@ const OS_PRESETS = {
       ['2311DRK48G', '14', 393, 873, 3, 'Qualcomm', 'Adreno (TM) 730'],
       ['CPH2581', '14', 360, 800, 3, 'Qualcomm', 'Adreno (TM) 740'],
     ],
-    cores: [8], mem: [6, 8, 12],
+    cores: [8], mem: [4, 8, 8],
   },
   ios: {
     platform: 'iPhone',
@@ -897,7 +1365,7 @@ const OS_PRESETS = {
       ['iPhone 14', '17_4', 390, 844, 3, 'Apple Inc.', 'Apple GPU'],
       ['iPhone 13', '17_2', 390, 844, 3, 'Apple Inc.', 'Apple GPU'],
     ],
-    cores: [6], mem: [4, 6],
+    cores: [6], mem: [null],
   },
 };
 
@@ -956,15 +1424,27 @@ function randomFingerprint(os, browser) {
       deviceMemory: rnd(o.mem),
       webglVendor: vendor, webglRenderer: renderer,
       canvasNoise: true,
-      seed: Math.floor(Math.random() * 200) + 1,
+      seed: 1000001 + Math.floor(Math.random() * 2000000000),
       fonts: randomFonts(key),
       videoInputs: 2,
       audioInputs: 1,
       audioOutputs: 1,
     };
   }
-  const [vendor, renderer] = rnd(o.gpus);
-  const [w, h] = rnd(o.screens);
+  // Kelas perangkat: core/RAM/GPU/layar berkorelasi seperti PC nyata
+  // (GPU kencang tidak dipasangkan core sedikit + RAM mustahil, dst).
+  const tier = rnd(['entry', 'main', 'main', 'high']);
+  const gpuPool = o.gpus.filter((g) => {
+    const c = gpuClassOf(g[1]);
+    return tier === 'entry' ? c === 'integrated' : tier === 'high' ? c !== 'integrated' : true;
+  });
+  const [vendor, renderer] = rnd(gpuPool.length ? gpuPool : o.gpus);
+  const screenPool = tier === 'entry' ? o.screens.filter((x) => x[0] <= 1536)
+    : tier === 'high' ? o.screens.filter((x) => x[0] >= 1536) : o.screens;
+  const [w, h] = rnd(screenPool.length ? screenPool : o.screens);
+  const corePool = tier === 'entry' ? o.cores.filter((c) => c <= 6)
+    : tier === 'high' ? o.cores.filter((c) => c >= 8) : o.cores;
+  const memPool = tier === 'entry' ? [2, 4, 4] : tier === 'high' ? [8, 8] : [4, 8, 8];
   return {
     os: key,
     browser: br,
@@ -973,11 +1453,11 @@ function randomFingerprint(os, browser) {
     width: w, height: h,
     deviceScaleFactor: 1,
     deviceModel: '',
-    hardwareConcurrency: rnd(o.cores),
-    deviceMemory: rnd(o.mem),
+    hardwareConcurrency: rnd(corePool.length ? corePool : o.cores),
+    deviceMemory: rnd(memPool),
     webglVendor: vendor, webglRenderer: renderer,
     canvasNoise: true,
-    seed: Math.floor(Math.random() * 200) + 1,
+    seed: 1000001 + Math.floor(Math.random() * 2000000000),
     fonts: randomFonts(key),
     videoInputs: rnd([0, 1, 1, 1]),
     audioInputs: rnd([1, 1, 2]),
@@ -1024,7 +1504,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 4;
+const SERVER_VERSION = 5;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -1326,7 +1806,7 @@ app.post('/api/profiles', (req, res) => {
   const list = load();
   const p = {
     id: crypto.randomUUID(),
-    seed: Math.floor(Math.random() * 200) + 1,
+    seed: 1000001 + Math.floor(Math.random() * 2000000000),
     createdAt: new Date().toISOString(),
     width: 1366, height: 768, browser: '',
     canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
@@ -1337,6 +1817,8 @@ app.post('/api/profiles', (req, res) => {
   if ('zoom' in p) p.zoom = normZoom(p.zoom);
   p.browser = normBrowser(p.browser);
   p.browserLock = normBrowser(p.browserLock);
+  if ('deviceMemory' in p) p.deviceMemory = normDeviceMemory(p.deviceMemory, p.os);
+  if ('titlePrefix' in p) p.titlePrefix = !!p.titlePrefix;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1353,6 +1835,8 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
   if ('browser' in patch) patch.browser = normBrowser(patch.browser);
   if ('browserLock' in patch) patch.browserLock = normBrowser(patch.browserLock);
+  if ('deviceMemory' in patch) patch.deviceMemory = normDeviceMemory(patch.deviceMemory, patch.os || list[i].os);
+  if ('titlePrefix' in patch) patch.titlePrefix = !!patch.titlePrefix;
   // Selama terkunci, pilihan browser tidak bisa diganti lewat Edit Profil;
   // buka kunci dulu lewat tombol kunci / endpoint browser-lock.
   if (lockedBrowser(list[i]) && !('browserLock' in patch && !patch.browserLock)) delete patch.browser;
@@ -1393,25 +1877,28 @@ function resolveLaunchExecutable(profile, extArgs) {
   const lockId = lockedBrowser(profile);
   if (lockId) {
     // Terkunci: hanya browser ini, tanpa fallback ke browser lain.
-    if (!findBrowserExecutable(lockId)) throw lockedMissingError(lockId);
-    if (lockId === 'edge') return { channel: 'msedge' };
-    if (lockId === 'chrome') return extArgs ? null : { channel: 'chrome' }; // Chrome+ekstensi: Chromium bawaan (perilaku lama)
-    return { executablePath: findBrowserExecutable(lockId) };
+    const exe = findBrowserExecutable(lockId);
+    if (!exe) throw lockedMissingError(lockId);
+    if (lockId === 'edge') return { channel: 'msedge', browserId: 'edge', exe };
+    if (lockId === 'chrome') return extArgs
+      ? { browserId: 'chromium', exe: null } // Chrome+ekstensi: Chromium bawaan
+      : { channel: 'chrome', browserId: 'chrome', exe };
+    return { executablePath: exe, browserId: lockId, exe };
   }
   const wanted = effectiveBrowser(profile);
   const chain = [...new Set([wanted, loadSettings().defaultBrowser, 'chrome'])];
   for (const id of chain) {
-    if (id === 'edge') { if (findBrowserExecutable('edge')) return { channel: 'msedge' }; continue; }
+    const exe = findBrowserExecutable(id);
+    if (id === 'edge') { if (exe) return { channel: 'msedge', browserId: 'edge', exe }; continue; }
     if (id === 'chrome') {
-      if (extArgs) return null; // perilaku lama: ekstensi di Chrome memakai Chromium bawaan
-      if (findBrowserExecutable('chrome')) return { channel: 'chrome' };
+      if (extArgs) return { browserId: 'chromium', exe: null };
+      if (exe) return { channel: 'chrome', browserId: 'chrome', exe };
       continue;
     }
-    const exe = findBrowserExecutable(id);
-    if (exe) return { executablePath: exe };
+    if (exe) return { executablePath: exe, browserId: id, exe };
     console.warn(`Browser ${browserLabel(id)} tidak terinstall, mencoba fallback berikutnya.`);
   }
-  return null; // Chromium bawaan Playwright
+  return { browserId: 'chromium', exe: null }; // Chromium bawaan Playwright
 }
 
 // Kunci / buka kunci browser profil. { lock: true } mengunci ke browser
@@ -1600,11 +2087,31 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
         }
       }
     }
+    // Konsisten dengan Start: UA dari browser+versi yang sama, bahasa dari
+    // geo IP (proxy/direct) bila bisa, policy WebRTC & ukuran jendela profil.
+    const osKey = p.os || osFromPlatform(p.platform) || HOST_OS;
+    const isMobileOs = osKey === 'android' || osKey === 'ios';
+    let manualLocale = p.locale || '';
+    try {
+      const rp2 = await resolveProxy(p);
+      try {
+        const geo = await detectGeo(rp2.proxy, !!p.proxyServer);
+        manualLocale = COUNTRY_LOCALE[geo.country] || manualLocale || 'en-US';
+      } finally { await rp2.cleanup(); }
+    } catch (e) { /* geo gagal: pakai locale profil, login tetap bisa jalan */ }
+    const manualUA = buildUA(loginBrowser, osKey, p.deviceModel, versionInfoFor(loginBrowser, exe)).userAgent;
     const args = [
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
+      `--user-agent=${manualUA}`,
+      '--disable-features=WebGPU',
     ];
+    if (manualLocale) args.push(`--lang=${manualLocale}`);
+    if ((p.webrtcMode || 'proxy') !== 'real') args.push(...WEBRTC_FLAGS);
+    const mw = Number(p.winWidth) || (isMobileOs ? 430 : Number(p.width) || 0);
+    const mh = Number(p.winHeight) || (isMobileOs ? 920 : Number(p.height) || 0);
+    if (mw > 0 && mh > 0) args.push(`--window-size=${mw},${mh}`);
     if (proxyServer) args.push(`--proxy-server=${proxyServer}`);
     args.push('https://accounts.google.com');
 
