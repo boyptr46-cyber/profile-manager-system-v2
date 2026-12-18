@@ -1,9 +1,8 @@
 # Profile Manager Versi 2 (Profil Versi 2)
 
 Repo `profile-manager-system-v2` — duplikat `profile-manager-system` yang direnovasi.
-Dashboard kini berbranding **Profile Manager Versi 2** dengan header terkelompok,
-kartu statistik (total profil, berjalan, browser terkunci, grup negara), dan toolbar
-aksi massal yang rapi. Semua opsi tampilan lama tetap ada dan bisa dikombinasikan:
+Dashboard kini berbranding **Profile Manager Versi 2** dengan header terkelompok
+dan toolbar aksi massal yang rapi. Semua opsi tampilan lama tetap ada dan bisa dikombinasikan:
 8 tema warna (Dark, Light, Ocean, Purple, Forest, Sunset, Midnight, Rose) dan
 5 tata letak (Tabel Klasik, Ringkas/Compact, Kartu Grid, Sidebar Negara, Minimalis)
 lewat tombol 🎨 Tampilan.
