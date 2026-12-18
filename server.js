@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroSongTitle',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -201,6 +201,36 @@ function effectiveRamGuard(profile) {
 // State monitor RAM per profil (runtime saja, tidak disimpan ke profiles.json;
 // PID tidak pernah dikirim ke UI).
 const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelRestart, lastRestartAt, restartTimes[], lastError, rootPids[] }
+// ---------- Makro Spotify Web (v2) ----------
+// Per profil: macroAutoOn (ceklis Auto ON Makro) + pilihan makro yang
+// diceklis di popup (macroNonPause, macroSearchTitle, macroAutoPlayRam)
+// + macroSongTitle (judul lagu profil ini). Bawaan semua OFF/kosong,
+// profil lama tidak berubah perilakunya sampai user menyalakan makro.
+const normMacroTitle = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 200);
+const macroSettings = (profile) => ({
+  autoOn: !!(profile && profile.macroAutoOn),
+  nonPause: !!(profile && profile.macroNonPause),
+  searchTitle: !!(profile && profile.macroSearchTitle),
+  autoPlayRam: !!(profile && profile.macroAutoPlayRam),
+  songTitle: normMacroTitle(profile && profile.macroSongTitle),
+});
+function applyMacroFields(target, body) {
+  if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
+  if ('macroNonPause' in body) target.macroNonPause = !!body.macroNonPause;
+  if ('macroSearchTitle' in body) target.macroSearchTitle = !!body.macroSearchTitle;
+  if ('macroAutoPlayRam' in body) target.macroAutoPlayRam = !!body.macroAutoPlayRam;
+  if ('macroSongTitle' in body) target.macroSongTitle = normMacroTitle(body.macroSongTitle);
+  return target;
+}
+// State makro runtime saja (tidak disimpan): busy, timer terjadwal,
+// kapan terakhir klik play (throttle non-pause), aksi/error terakhir
+// untuk ditampilkan di kolom Status dashboard.
+const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing }
+const macroStateOf = (id) => {
+  let st = macroState.get(id);
+  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null }; macroState.set(id, st); }
+  return st;
+};
 const ramStateOf = (id) => {
   let st = ramState.get(id);
   if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
@@ -1091,7 +1121,7 @@ const applyZoomToPage = async (pg, z) => {
   } catch (e) {}
 };
 
-async function launch(profile) {
+async function launch(profile, opts = {}) {
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
   // Profil terkunci tidak boleh diam-diam fallback ke browser lain.
   const lockId = lockedBrowser(profile);
@@ -1329,8 +1359,268 @@ async function launch(profile) {
       })();
     }
   }
+  // Makro Spotify: jalan setelah tab pulih dibuka berurutan. Alasan
+  // 'ram-restart' (clean RAM mode Penuh/Bertahap) membuat makro auto
+  // play habis clean RAM ikut jalan, bukan cuma makro Start biasa.
+  if (macroSettings(profile).autoOn) {
+    const delay = Math.min(12000, 3500 + restoreUrls.length * 800);
+    scheduleSpotifyMacro(profile.id, opts.macroReason || 'start', delay);
+  }
   return ctx;
 }
+
+// ---------- Mesin makro Spotify Web ----------
+// Semua aksi lewat Playwright pada tab Spotify profil itu sendiri
+// (klik sungguhan, bukan suntik script ke halaman), jadi fingerprint &
+// sesi login profil tidak diubah. Selector dibuat berlapis (data-testid
+// dulu, lalu aria-label Inggris/Indonesia) karena DOM Spotify berubah
+// dari waktu ke waktu; gagal menemukan elemen = berhenti rapi + catat
+// error untuk dashboard, tidak loop klik tanpa batas.
+const SPOTIFY_URL_RE = /^https:\/\/open\.spotify\.com\//i;
+const macroSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function macroNote(id, action, error) {
+  const st = macroStateOf(id);
+  if (action) st.lastAction = action;
+  st.lastError = error || '';
+  st.lastAt = Date.now();
+}
+async function spotifyPageState(page) {
+  try {
+    return await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="control-button-playpause"]')
+        || document.querySelector('[data-testid="now-playing-bar"] button[aria-label]')
+        || document.querySelector('footer button[aria-label]');
+      const label = btn ? String(btn.getAttribute('aria-label') || btn.title || '').trim() : '';
+      const cur = document.querySelector('[data-testid="context-item-info-title"] a')
+        || document.querySelector('[data-testid="now-playing-widget"] a[href*="/track/"]')
+        || document.querySelector('footer a[href*="/track/"]');
+      const loginBtn = document.querySelector('button[data-testid="login-button"], a[href*="accounts.spotify.com"]');
+      return {
+        url: location.href,
+        playLabel: label,
+        playing: /^(pause|jeda)\b/i.test(label),
+        paused: /^(play|putar|mainkan)\b/i.test(label),
+        currentTitle: cur ? String(cur.textContent || '').trim() : '',
+        loggedOut: !!loginBtn && !btn,
+        hasSearchInput: !!document.querySelector('input[data-testid="search-input"]'),
+      };
+    });
+  } catch (e) {
+    return { url: page.url(), playLabel: '', playing: false, paused: false, currentTitle: '', loggedOut: false, hasSearchInput: false };
+  }
+}
+async function dismissSpotifyOverlays(page) {
+  // Banner cookie / dialog upsell bisa menutupi tombol play. Tutup hanya
+  // tombol yang jelas-jelas penutup/persetujuan cookie, bukan tombol lain.
+  try {
+    await page.evaluate(() => {
+      const re = /^(accept cookies|accept all cookies|terima cookie|setuju|close|tutup)$/i;
+      for (const el of document.querySelectorAll('button')) {
+        const t = String(el.getAttribute('aria-label') || el.textContent || '').trim();
+        if (re.test(t)) { el.click(); break; }
+      }
+    });
+  } catch (e) {}
+}
+async function clickSpotifyPlay(page) {
+  await dismissSpotifyOverlays(page);
+  const selectors = [
+    'button[data-testid="control-button-playpause"]',
+    '[data-testid="now-playing-bar"] button[aria-label^="Play" i]',
+    '[data-testid="now-playing-bar"] button[aria-label^="Putar" i]',
+    'footer button[aria-label^="Play" i]',
+    'footer button[aria-label^="Putar" i]',
+  ];
+  for (const sel of selectors) {
+    try {
+      const loc = page.locator(sel).first();
+      if (await loc.count()) { await loc.click({ timeout: 3000 }); return true; }
+    } catch (e) { /* coba selector berikutnya */ }
+  }
+  try {
+    return await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="control-button-playpause"]');
+      if (btn) { btn.click(); return true; }
+      return false;
+    });
+  } catch (e) { return false; }
+}
+const normTitleKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function titleMatches(current, wanted) {
+  const c = normTitleKey(current), w = normTitleKey(wanted);
+  if (!c || !w) return false;
+  if (w.includes(c) || c.includes(w)) return true;
+  // Judul isian sering "Artis - Lagu"; judul berjalan hanya nama lagu.
+  const parts = String(wanted).split(/\s[-–—]\s/).map(normTitleKey).filter(Boolean);
+  return parts.some((part) => part && (c.includes(part) || part.includes(c)));
+}
+async function spotifySearchAndPlay(page, title) {
+  // Masukkan judul ke kotak pencarian Spotify seperti diketik manual;
+  // bila kotak pencarian tidak ditemukan, fallback URL pencarian.
+  let typed = false;
+  try {
+    if (!/\/search\b/.test(new URL(page.url()).pathname)) {
+      await page.goto('https://open.spotify.com/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    }
+    const input = page.locator('input[data-testid="search-input"]').first();
+    await input.waitFor({ state: 'visible', timeout: 15000 });
+    await input.click({ timeout: 5000 });
+    await page.keyboard.press('Control+A').catch(() => {});
+    await input.pressSequentially(title, { delay: 25, timeout: 15000 });
+    typed = true;
+    await macroSleep(1800); // hasil pencarian muncul bertahap
+  } catch (e) { /* fallback di bawah */ }
+  if (!typed) {
+    await page.goto('https://open.spotify.com/search/' + encodeURIComponent(title),
+      { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await macroSleep(1800);
+  }
+  await dismissSpotifyOverlays(page);
+  const candidates = [
+    '[data-testid="tracklist-row"] button[aria-label^="Play" i]',
+    '[data-testid="tracklist-row"] button[aria-label^="Putar" i]',
+    '[data-testid="top-result-card"] button[aria-label^="Play" i]',
+    '[data-testid="top-result-card"] button[aria-label^="Putar" i]',
+    'main [data-testid="search-result-card"] button[aria-label^="Play" i]',
+    'main [data-testid="search-result-card"] button[aria-label^="Putar" i]',
+  ];
+  for (const sel of candidates) {
+    try {
+      const loc = page.locator(sel).first();
+      if (await loc.count()) {
+        // Tombol play baris lagu sering baru muncul saat hover.
+        await loc.click({ timeout: 4000, force: true });
+        return true;
+      }
+    } catch (e) { /* coba kandidat berikutnya */ }
+  }
+  return false;
+}
+async function runSpotifyMacro(id, reason) {
+  const st = macroStateOf(id);
+  if (st.busy) { st.pendingReason = reason; return; }
+  const profile = load().find((x) => x.id === id);
+  const ctx = running.get(id);
+  if (!profile || !ctx) return;
+  const cfg = macroSettings(profile);
+  if (!cfg.autoOn) return;
+  const fromRam = reason === 'ram-refresh' || reason === 'ram-restart';
+  const shouldSearch = cfg.searchTitle && !!cfg.songTitle
+    && (!fromRam || cfg.autoPlayRam);
+  const shouldEnsurePlay = cfg.nonPause || cfg.searchTitle
+    || (fromRam && cfg.autoPlayRam);
+  if (!shouldSearch && !shouldEnsurePlay) return;
+  st.busy = true;
+  try {
+    let page = ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
+    if (!page) {
+      // Makro ON tapi tidak ada tab Spotify: buka tab Spotify baru.
+      page = await ctx.newPage();
+      await page.goto(cfg.songTitle && shouldSearch
+        ? 'https://open.spotify.com/search'
+        : 'https://open.spotify.com/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+        .catch((e) => { throw new Error('Gagal membuka Spotify Web: ' + String(e.message || e).split('\n')[0]); });
+    }
+    let searched = false;
+    // Ulangi terbatas: halaman Spotify sering belum siap sesaat setelah
+    // Start/refresh, tombol play belum ada, atau klik pertama ditahan
+    // kebijakan autoplay. Jeda membesar, total < 1 menit, lalu berhenti.
+    for (const waitMs of [0, 3000, 7000, 15000]) {
+      if (waitMs) await macroSleep(waitMs);
+      if (!running.has(id) || page.isClosed()) return;
+      const fresh = macroSettings(load().find((x) => x.id === id) || {});
+      if (!fresh.autoOn) return; // dimatikan user di tengah jalan
+      const state = await spotifyPageState(page);
+      st.playing = state.playing;
+      if (state.loggedOut) {
+        macroNote(id, '', 'Spotify Web belum login di profil ini; makro dilewati.');
+        console.log(`[makro] profil "${profile.name}": Spotify belum login, makro dilewati.`);
+        return;
+      }
+      if (state.playing && (!shouldSearch || titleMatches(state.currentTitle, cfg.songTitle) || searched)) {
+        macroNote(id, fromRam ? 'Auto play habis clean RAM: musik jalan lagi.' : 'Musik Spotify sedang play.');
+        return;
+      }
+      if (shouldSearch && !searched
+        && !(state.currentTitle && titleMatches(state.currentTitle, cfg.songTitle))) {
+        searched = true;
+        const ok = await spotifySearchAndPlay(page, cfg.songTitle);
+        st.lastPlayClickAt = Date.now();
+        macroNote(id, ok ? `Judul "${cfg.songTitle}" dimasukkan & lagu dipilih.` : '',
+          ok ? '' : `Hasil pencarian "${cfg.songTitle}" tidak ditemukan/diklik di Spotify.`);
+        console.log(`[makro] profil "${profile.name}": cari & play "${cfg.songTitle}" (${reason}) -> ${ok ? 'diklik' : 'tidak ketemu'}.`);
+        await macroSleep(2000);
+        continue;
+      }
+      if (state.paused || state.playLabel) {
+        const ok = await clickSpotifyPlay(page);
+        st.lastPlayClickAt = Date.now();
+        macroNote(id, ok ? (fromRam ? 'Auto play habis clean RAM: tombol play ditekan.' : 'Tombol play Spotify ditekan.') : '',
+          ok ? '' : 'Tombol play Spotify tidak ditemukan.');
+        console.log(`[makro] profil "${profile.name}": tekan play (${reason}) -> ${ok ? 'ok' : 'tidak ketemu'}.`);
+        await macroSleep(2000);
+        const after = await spotifyPageState(page);
+        st.playing = after.playing;
+        if (after.playing) { macroNote(id, fromRam ? 'Auto play habis clean RAM: musik jalan lagi.' : 'Musik Spotify sedang play.'); return; }
+      }
+    }
+    const endState = await spotifyPageState(page).catch(() => null);
+    if (!endState || !endState.playing) {
+      macroNote(id, st.lastAction, 'Makro sudah mencoba, musik belum play. Cek login Spotify / klik play manual sekali di profil ini.');
+    }
+  } catch (e) {
+    macroNote(id, '', 'Makro Spotify gagal: ' + String(e.message || e).split('\n')[0]);
+    console.error(`[makro] profil "${profile.name}" (${reason}):`, e.message);
+  } finally {
+    st.busy = false;
+    if (st.pendingReason) {
+      const next = st.pendingReason; st.pendingReason = '';
+      scheduleSpotifyMacro(id, next, 1000);
+    }
+  }
+}
+function scheduleSpotifyMacro(id, reason, delayMs = 2500) {
+  const st = macroStateOf(id);
+  if (st.timer) clearTimeout(st.timer);
+  st.timer = setTimeout(() => {
+    st.timer = null;
+    runSpotifyMacro(id, reason).catch((e) => console.error('[makro]', e.message));
+  }, Math.max(0, delayMs));
+}
+// Non-pause: cek berkala profil berjalan; bila Spotify ke-pause, tekan
+// play lagi. Throttle 12 detik per profil agar tidak klik beruntun
+// (mis. saat iklan/dialog), dan hanya tab Spotify yang sudah ada —
+// watcher tidak membuka tab baru sendiri.
+let macroTickBusy = false;
+async function macroTick() {
+  if (macroTickBusy) return;
+  if (!running.size) return;
+  macroTickBusy = true;
+  try {
+    const profiles = load();
+    for (const id of [...running.keys()]) {
+      const profile = profiles.find((x) => x.id === id);
+      const cfg = macroSettings(profile || {});
+      if (!profile || !cfg.autoOn || !cfg.nonPause) continue;
+      const st = macroStateOf(id);
+      if (st.busy || Date.now() - st.lastPlayClickAt < 12000) continue;
+      const ctx = running.get(id);
+      const page = ctx && ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
+      if (!page || page.isClosed()) continue;
+      const state = await spotifyPageState(page);
+      st.playing = state.playing;
+      if (state.loggedOut) { macroNote(id, '', 'Spotify Web belum login di profil ini; non-pause dilewati.'); continue; }
+      if (state.playing) { if (st.lastError) macroNote(id, 'Non-pause: musik sedang play.'); continue; }
+      if (!state.paused) continue;
+      const ok = await clickSpotifyPlay(page);
+      st.lastPlayClickAt = Date.now();
+      macroNote(id, ok ? 'Non-pause: musik ke-pause, tombol play ditekan lagi.' : '',
+        ok ? '' : 'Non-pause: tombol play Spotify tidak ditemukan.');
+      console.log(`[makro] profil "${profile.name}": non-pause tekan play -> ${ok ? 'ok' : 'tidak ketemu'}.`);
+    }
+  } finally { macroTickBusy = false; }
+}
+setInterval(() => macroTick().catch((e) => console.error('[makro]', e.message)), 5000);
 
 // ---------- Random fingerprint generator ----------
 const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -1666,7 +1956,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 6;
+const SERVER_VERSION = 7;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -1829,6 +2119,15 @@ const withStatus = (p) => {
       lastRestartAt: st && st.lastRestartAt ? new Date(st.lastRestartAt).toISOString() : null,
       lastError: (st && st.lastError) || '',
     },
+    macro: (() => {
+      const ms = macroState.get(p.id);
+      return {
+        playing: ms ? ms.playing : null,
+        lastAction: (ms && ms.lastAction) || '',
+        lastError: (ms && ms.lastError) || '',
+        lastAt: ms && ms.lastAt ? new Date(ms.lastAt).toISOString() : null,
+      };
+    })(),
   };
 };
 
@@ -1898,6 +2197,33 @@ app.post('/api/profiles/timer', (req, res) => {
     else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300), loop: t.loop || 1, maxLoops: p.loopCount });
   }
   res.json({ updated: chosen.length });
+});
+
+// Makro Spotify massal & per profil (popup yang sama): simpan ceklis
+// Auto ON + pilihan makro + judul. Judul hanya diterapkan bila
+// applyTitle true (popup massal: judul kosong = judul tiap profil
+// tetap). Profil berjalan langsung menjalankan makro tanpa restart.
+app.post('/api/profiles/macro', (req, res) => {
+  const ids = new Set(idsOf(req)), list = load();
+  if (!ids.size) return res.status(400).json({ error: 'Pilih minimal satu profil' });
+  const body = req.body || {};
+  let updated = 0, live = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    const keepTitle = p.macroSongTitle;
+    applyMacroFields(p, body);
+    // Popup massal judul kosong (applyTitle false): judul tiap profil tetap.
+    if (!body.applyTitle) p.macroSongTitle = keepTitle;
+    updated++;
+    if (running.has(p.id)) live++;
+  }
+  save(list);
+  for (const p of list) {
+    if (ids.has(p.id) && running.has(p.id) && macroSettings(p).autoOn) {
+      scheduleSpotifyMacro(p.id, 'settings', 800);
+    }
+  }
+  res.json({ updated, live });
 });
 
 app.post('/api/profiles/resolution', (req, res) => {
@@ -2054,6 +2380,7 @@ app.post('/api/profiles', (req, res) => {
   p.ramGuard = normRamGuardField(p.ramGuard);
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   p.ramMode = normRamMode(p.ramMode, '');
+  applyMacroFields(p, p); // normalisasi boolean makro + judul (bawaan OFF)
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
@@ -2067,6 +2394,7 @@ app.put('/api/profiles/:id', (req, res) => {
   const i = list.findIndex((p) => p.id === req.params.id);
   if (i < 0) return res.status(404).json({ error: 'Not found' });
   const patch = pick(req.body);
+  const macroBefore = JSON.stringify(macroSettings(list[i]));
   if ('country' in patch) patch.country = normCountry(patch.country);
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
@@ -2077,6 +2405,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
+  applyMacroFields(patch, patch);
   if ('proxyServer' in patch || 'proxyUsername' in patch || 'proxyPassword' in patch || 'proxyProtocol' in patch) {
     try {
       const norm = normalizeProxyFields({ ...list[i], ...patch });
@@ -2098,6 +2427,13 @@ app.put('/api/profiles/:id', (req, res) => {
     ctx.pages().forEach((pg) => applyZoomToPage(pg, ctx.zoom));
   }
   save(list);
+  // Form Edit mengirim semua field makro tiap Simpan; hanya jalankan
+  // makro bila settingnya benar-benar berubah, agar lagu tidak
+  // dicari/di-play ulang dari awal pada edit yang tidak terkait.
+  if (JSON.stringify(macroSettings(list[i])) !== macroBefore
+    && running.has(req.params.id) && macroSettings(list[i]).autoOn) {
+    scheduleSpotifyMacro(req.params.id, 'settings', 800);
+  }
   res.json(withStatus(list[i]));
 });
 
@@ -2105,6 +2441,7 @@ app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
   timers.delete(id); ramState.delete(id);
+  { const ms = macroState.get(id); if (ms && ms.timer) clearTimeout(ms.timer); macroState.delete(id); }
   if (running.has(id)) await running.get(id).close().catch(() => {});
   save(load().filter((p) => p.id !== id));
   fs.rmSync(path.join(PROFILES_DIR, id), { recursive: true, force: true });
@@ -2422,6 +2759,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
   timers.delete(req.params.id);
+  { const ms = macroState.get(req.params.id); if (ms && ms.timer) { clearTimeout(ms.timer); ms.timer = null; } }
   { const st = ramState.get(req.params.id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
   const ctx = running.get(req.params.id);
   if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
@@ -2874,7 +3212,7 @@ async function restartProfileForRam(id, bytesAtTrigger) {
     const fresh = load().find((x) => x.id === id);
     if (!fresh) return;
     killState.delete(id);
-    await launch(fresh); // browser terkunci/fingerprint/proxy sama; tab dipulihkan launch()
+    await launch(fresh, { macroReason: 'ram-restart' }); // browser terkunci/fingerprint/proxy sama; tab dipulihkan launch(); makro auto play habis clean RAM jalan dari launch()
     st.bytes = null;
     console.log(`[ram-guard] profil "${p0.name}" sudah Start lagi setelah restart RAM.`);
   } catch (e) {
@@ -2934,6 +3272,11 @@ async function refreshTabsForRam(id, bytesAtTrigger, mode) {
     console.log(`[ram-guard] RAM profil "${p0.name}" ${Math.round(bytesAtTrigger / 1048576)} MB melewati batas; mode ${mode}: refresh ${targets.length} tab (profil tidak ditutup).`);
     for (const t of targets) {
       await t.pg.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    }
+    // Habis clean RAM (refresh tab): tab Spotify yang di-refresh biasanya
+    // berhenti di keadaan pause. Makro auto play menekannya lagi.
+    if (targets.some((t) => SPOTIFY_URL_RE.test(t.pg.url() || ''))) {
+      scheduleSpotifyMacro(id, 'ram-refresh', 3000);
     }
   } catch (e) {
     st.lastError = `Refresh tab RAM gagal: ${String(e.message || e).split('\n')[0]}`;

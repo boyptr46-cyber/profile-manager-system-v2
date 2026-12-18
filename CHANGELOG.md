@@ -5,6 +5,35 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-18
 
+### Makro Spotify Web — Auto ON per profil + popup Aksi Massal
+- Ceklis **Auto ON Makro** di baris tiap profil: mencentang membuka
+  popup pilihan makro; menghilangkan centang mematikan makro profil
+  itu. Tombol 🎵 di baris profil membuka popup yang sama untuk
+  mengubah pilihan/judul. Tombol **🎵 Makro** di Aksi Massal membuka
+  popup yang sama untuk profil terpilih atau semua profil, dengan
+  isian judul bersama (kosong = judul tiap profil tetap).
+- Pilihan makro yang diceklis di popup: **Non-pause** (Spotify
+  ke-pause → tombol play ditekan lagi, dicek berkala dengan jeda
+  anti-klik-beruntun), **Masukin judul & lagu** (judul lagu per profil
+  dimasukkan ke pencarian Spotify Web, hasil teratas dipilih &
+  di-play), dan **Auto play habis clean RAM** (sesudah refresh tab
+  mode Ringan/Bertahap maupun restart bersih RAM guard, makro
+  menekan play lagi agar musik tidak diam di keadaan pause).
+- Judul lagu tersimpan per profil, juga bisa diedit di Edit Profil →
+  Timer & Lainnya bersama ceklis makronya. Bawaan semua makro OFF,
+  profil lama tidak berubah sampai dinyalakan. Profil berjalan yang
+  setting makronya diubah langsung menjalankan makro tanpa restart.
+  Status/aksi/error makro terakhir tampil di kolom Status.
+- Makro hanya bekerja di tab Spotify Web profil yang sudah login;
+  belum login atau tombol play tidak ditemukan = dilewati rapi dan
+  dicatat, tanpa loop klik. Login Manual tidak menjalankan makro.
+- Perlu dites di RDP: Start profil ber-Spotify login dengan ketiga
+  makro diceklis (judul masuk, lagu teratas play), pause manual
+  (non-pause menekan play lagi), clean RAM mode Ringan (refresh tab)
+  dan Penuh/Bertahap (restart) — musik harus play lagi sendiri;
+  kebijakan autoplay Chrome bisa menahan suara sampai ada klik
+  manual pertama di profil itu.
+
 ### Duplikat menjadi Versi 2
 - Repo `profile-manager-system` diduplikat menjadi
   `profile-manager-system-v2`. Semua renovasi dikerjakan di v2 saja; repo

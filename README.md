@@ -303,6 +303,35 @@ timer sebentar lagi mematikan profil. Mode Ringan tidak menyentuh timer.
 belum tersimpan di tab itu bisa hilang (form terisi dideteksi dan dilewati
 di mode Ringan/Bertahap tahap pertama).
 
+### Makro Spotify Web (non-pause, judul lagu, auto play clean RAM)
+
+Tiap profil punya ceklis **Auto ON Makro** di barisnya. Mencentang
+membuka popup untuk memilih makro mana saja yang aktif; tombol 🎵 di
+baris profil membuka popup yang sama, dan tombol **🎵 Makro** di
+**Aksi Massal** menerapkannya ke profil terpilih atau semua profil
+sekaligus (isian judul di popup massal kosong = judul tiap profil
+tetap). Pilihan makronya:
+
+- **Non-pause** — bila Spotify Web ke-pause, makro menekan tombol
+  play lagi (dicek berkala, ada jeda agar tidak klik beruntun).
+  Pause manual pun akan di-play lagi selama makro ini ON.
+- **Masukin judul & lagu** — judul lagu per profil (mis.
+  `Artis - Judul Lagu`, diisi di popup atau Edit Profil → Timer &
+  Lainnya) dimasukkan ke pencarian Spotify, hasil teratas dipilih
+  dan di-play saat Start / saat setting disimpan.
+- **Auto play habis clean RAM** — sesudah RAM guard me-refresh tab
+  (mode Ringan/Bertahap) atau restart bersih (Bertahap/Penuh),
+  makro menekan play lagi agar musik tidak berhenti di keadaan
+  pause setelah tab dimuat ulang.
+
+Syaratnya profil sudah login Spotify Web (Login Manual tidak
+menjalankan makro). Bila belum login atau tombol play tidak
+ditemukan, makro dilewati dan alasannya tampil di kolom Status.
+Bawaan semua makro OFF. Catatan: kebijakan autoplay Chrome dapat
+menahan suara sampai ada interaksi manual pertama di profil itu;
+bila musik belum bunyi, klik play manual sekali lalu makro
+berikutnya berjalan normal.
+
 ## Ekstensi: suntik dashboard + pasang langsung
 
 - Ekstensi yang disuntik dari dashboard (tombol 🧩 Ekstensi) dan ekstensi

@@ -253,6 +253,7 @@
     <span class="sep"></span>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
+    <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + pilih makro (non-pause, masukin judul &amp; lagu, auto play habis clean RAM) untuk profil terpilih atau semua profil">🎵 Makro</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
@@ -410,6 +411,13 @@
           <label>Batas RAM profil ini (MB, angka bebas 256–16384, kosong = ikut global)
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
+          <h3>🎵 Makro Spotify Web</h3>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoOn" type="checkbox"> Auto ON Makro untuk profil ini</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> Non-pause (ke-pause → play lagi)</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> Masukin judul &amp; lagu</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoPlayRam" type="checkbox"> Auto play habis clean RAM</label>
+          <label class="full">Judul lagu profil ini (mis. Artis - Judul Lagu)<input name="macroSongTitle" maxlength="200" placeholder="mis. Hindia - Evaluasi"></label>
+          <div class="note full">Makro jalan di tab Spotify Web profil ini saat Start, saat setting disimpan untuk profil berjalan, dan sesudah clean RAM (refresh tab / restart RAM guard) bila makro auto play diceklis. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
           <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik di kolom Status (angka saja, tanpa grafik), tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
@@ -534,9 +542,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 6) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 7) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '', ramMode: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroSongTitle: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -823,12 +831,14 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span></td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
       <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
       <button class="sec" onclick="clearHistory('${p.id}')" ${p.running || p.manualLogin || p.timer ? 'disabled title="Tutup profil dulu untuk menghapus history + cache"' : 'title="Hapus history + cache profil ini (login/cookies tetap aman)"'}>🧹 History</button>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify: centang untuk membuka popup pilihan makro (non-pause, masukin judul & lagu, auto play habis clean RAM)"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro</label>
+      <button class="sec" onclick="macroDlg(['${p.id}'],false)" title="Atur makro Spotify profil ini">🎵</button>
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
@@ -1188,6 +1198,119 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
+
+// ---- Makro Spotify Web: popup pilihan makro (per profil & massal) ----
+// Ceklis Auto ON Makro di baris profil membuka popup ini; tombol
+// 🎵 Makro di Aksi Massal membuka popup yang sama dengan pilihan
+// cakupan profil terpilih / semua profil + isian judul bersama
+// (kosong = judul tiap profil tetap).
+const macroOf = (p) => ({
+  autoOn: !!(p && p.macroAutoOn),
+  nonPause: !!(p && p.macroNonPause),
+  searchTitle: !!(p && p.macroSearchTitle),
+  autoPlayRam: !!(p && p.macroAutoPlayRam),
+  songTitle: (p && p.macroSongTitle) || '',
+});
+function macroDlg(ids, bulk) {
+  const targets = profiles.filter((p) => ids.includes(p.id));
+  const single = !bulk && targets.length === 1 ? targets[0] : null;
+  const same = (fn) => targets.length > 0 && targets.every((p) => fn(macroOf(p)) === fn(macroOf(targets[0])));
+  const init = {
+    autoOn: single ? macroOf(single).autoOn : true,
+    nonPause: same((m) => m.nonPause) ? macroOf(targets[0]).nonPause : true,
+    searchTitle: same((m) => m.searchTitle) ? macroOf(targets[0]).searchTitle : true,
+    autoPlayRam: same((m) => m.autoPlayRam) ? macroOf(targets[0]).autoPlayRam : true,
+    songTitle: single ? macroOf(single).songTitle
+      : (same((m) => m.songTitle) ? macroOf(targets[0]).songTitle : ''),
+  };
+  const d = document.createElement('dialog');
+  d.style.width = '500px';
+  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🎵 Makro Spotify Web${single ? ' — ' + esc(single.name) : ''}</div>
+    <div class="mut" style="margin-bottom:12px;font-size:12px">Ceklis makro mana saja yang aktif. Profil harus sudah login Spotify Web; makro menekan play / mencari lagu di tab Spotify profil itu.</div>
+    ${bulk ? `<label style="margin-bottom:10px">Terapkan ke
+      <select id="mcScope">
+        <option value="selected" ${ids.length ? '' : 'disabled'}>Profil terpilih (${ids.length})${ids.length ? '' : ' — belum ada yang dipilih'}</option>
+        <option value="all">Semua profil (${profiles.length})</option>
+      </select></label>` : ''}
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="mcAutoOn" ${init.autoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
+    <div id="mcChoices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcNonPause" ${init.nonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcSearch" ${init.searchTitle ? 'checked' : ''} style="margin-top:3px"><span>🔎 <b>Masukin judul &amp; lagu</b><div class="mut">Judul di bawah dimasukkan ke pencarian Spotify, lagu teratas dipilih &amp; di-play.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcAutoPlayRam" ${init.autoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi biar musik tidak diam.</div></span></label>
+    </div>
+    <label style="margin-bottom:6px">Judul lagu${bulk ? ' (kosong = judul tiap profil tetap)' : ''}
+      <input id="mcTitle" maxlength="200" value="${esc(init.songTitle)}" placeholder="mis. Hindia - Evaluasi">
+    </label>
+    <div class="note" style="margin-top:8px">Profil yang sedang berjalan langsung menjalankan makro setelah disimpan, tanpa restart. Judul juga bisa diedit per profil di Edit Profil → Timer &amp; Lainnya.</div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></div>`;
+  const scopeSel = d.querySelector('#mcScope');
+  if (scopeSel) scopeSel.value = ids.length ? 'selected' : 'all';
+  const autoOn = d.querySelector('#mcAutoOn'), choices = d.querySelector('#mcChoices');
+  const syncEnabled = () => { choices.style.opacity = autoOn.checked ? '1' : '.45'; };
+  autoOn.onchange = syncEnabled; syncEnabled();
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v !== '1') { close(); refresh(); return; }
+    const scopeIds = bulk && scopeSel.value === 'all' ? profiles.map((p) => p.id) : ids;
+    const title = d.querySelector('#mcTitle').value.trim();
+    const body = {
+      ids: scopeIds,
+      macroAutoOn: autoOn.checked,
+      macroNonPause: d.querySelector('#mcNonPause').checked,
+      macroSearchTitle: d.querySelector('#mcSearch').checked,
+      macroAutoPlayRam: d.querySelector('#mcAutoPlayRam').checked,
+      macroSongTitle: title,
+      applyTitle: !bulk || title !== '',
+    };
+    if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroAutoPlayRam) {
+      alert('Ceklis minimal satu makro, atau matikan Auto ON Makro.'); return;
+    }
+    if (body.macroAutoOn && body.macroSearchTitle) {
+      const lacking = profiles.filter((p) => scopeIds.includes(p.id) && !(body.applyTitle ? title : macroOf(p).songTitle));
+      if (lacking.length) {
+        alert(`Makro masukin judul butuh judul lagu. ${lacking.length} profil belum punya judul — isi judul di popup ini.`); return;
+      }
+    }
+    try {
+      const r = await api('/api/profiles/macro', 'POST', body);
+      close();
+      toast(body.macroAutoOn
+        ? `🎵 Makro Spotify ON untuk ${r.updated} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}.`
+        : `🎵 Makro Spotify OFF untuk ${r.updated} profil.`);
+      refresh();
+    } catch (err) { alert(err.message); }
+  };
+  d.oncancel = () => { d.remove(); refresh(); };
+  document.body.appendChild(d); d.showModal();
+}
+$('#macroBulkBtn').onclick = () => macroDlg([...selected], true);
+// Ceklis Auto ON Makro per profil: mencentang membuka popup pilihan
+// makro; menghilangkan centang langsung mematikan makro profil itu.
+async function toggleMacroAuto(id, el) {
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return;
+  if (el.checked) { el.checked = false; macroDlg([id], false); return; }
+  try {
+    await api('/api/profiles/macro', 'POST', {
+      ids: [id], macroAutoOn: false,
+      macroNonPause: !!p.macroNonPause, macroSearchTitle: !!p.macroSearchTitle,
+      macroAutoPlayRam: !!p.macroAutoPlayRam, macroSongTitle: p.macroSongTitle || '', applyTitle: true,
+    });
+    toast(`🎵 Makro Spotify OFF untuk ${p.name}.`);
+  } catch (err) { alert(err.message); }
+  refresh();
+}
+function macroInfo(p) {
+  const m = macroOf(p);
+  const parts = [];
+  if (m.nonPause) parts.push('non-pause');
+  if (m.searchTitle) parts.push('judul & lagu');
+  if (m.autoPlayRam) parts.push('auto play clean RAM');
+  const rt = p.macro || {};
+  return `<div style="font-size:11px;margin-top:3px" title="${esc(rt.lastError || rt.lastAction || '')}">🎵 Makro ON${parts.length ? ' · ' + esc(parts.join(' · ')) : ''}${m.songTitle ? `<div class="mut">♪ ${esc(m.songTitle)}</div>` : ''}${rt.lastError ? `<div style="color:var(--warn)">${esc(rt.lastError)}</div>` : ''}</div>`;
+}
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
 // cakupan profil terpilih / semua profil / global default. Satu sumber
@@ -1813,7 +1936,7 @@ async function edit(id) {
     $('#dlgSub').textContent = preset ? `${flag(preset)} ${countryName(preset)}` : '';
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
-    fill({ width: 1366, height: 768 });
+    fill({ ...DEFAULTS, width: 1366, height: 768 });
     syncBrowserLockUI();
     $('#dlg').showModal(); updateCookiePanel();
     await randomize();
