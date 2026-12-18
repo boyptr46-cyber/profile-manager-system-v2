@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Profile Manager</title>
+<title>Profile Manager Versi 2</title>
 <style>
   :root, [data-theme="dark"] { --bg:#0e1118; --bg2:#141925; --card:#171d2b; --line:#252d40; --txt:#e8ecf5; --mut:#8a95ad; --acc:#5b8cff; --acc2:#8a63ff; --ok:#2fc77a; --bad:#ef4f55; --warn:#f5a524; --hover:#1d2538; }
   [data-theme="light"]  { --bg:#f2f4fa; --bg2:#ffffff; --card:#ffffff; --line:#dde2ee; --txt:#1c2333; --mut:#667089; --acc:#3d6df2; --acc2:#7c4dff; --hover:#eef2fb; }
@@ -158,39 +158,105 @@
   .lay-card.active { border-color:var(--acc); background:color-mix(in srgb,var(--acc) 14%,var(--bg)); }
   .lay-card b { font-size:13px; }
   .lay-card span { font-size:11.5px; color:var(--mut); font-weight:400; }
+
+  /* ---- Dashboard Profil Versi 2 (rapi & modern, semua tema/layout lama tetap dipakai) ---- */
+  body { background:radial-gradient(900px 420px at 85% -120px, color-mix(in srgb,var(--acc2) 16%,transparent), transparent 60%), radial-gradient(760px 380px at -10% -80px, color-mix(in srgb,var(--acc) 14%,transparent), transparent 55%), var(--bg); min-height:100vh; }
+  header { background:color-mix(in srgb,var(--bg2) 88%,transparent); backdrop-filter:blur(10px); padding:12px 24px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
+  .brand { display:flex; align-items:center; gap:12px; min-width:0; }
+  .brand-mark { width:42px; height:42px; flex:none; display:grid; place-items:center; font-size:21px; border-radius:13px; color:#fff; background:linear-gradient(135deg,var(--acc),var(--acc2)); box-shadow:0 8px 20px color-mix(in srgb,var(--acc) 45%,transparent); }
+  .brand h1 { font-size:20px; line-height:1.15; white-space:nowrap; }
+  .brand .sub { color:var(--mut); font-size:12px; margin-top:2px; }
+  .brand .v2 { display:inline-block; vertical-align:2px; margin-left:7px; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; color:#fff; background:linear-gradient(135deg,var(--acc),var(--acc2)); -webkit-text-fill-color:#fff; }
+  .hdr { justify-content:flex-end; }
+  .hdr-group { display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:6px 8px; border:1px solid var(--line); border-radius:12px; background:color-mix(in srgb,var(--card) 72%,transparent); }
+  .hdr-group.plain { border-color:transparent; background:transparent; padding:6px 0; }
+  button { border-radius:10px; padding:8px 14px; }
+  button.sec { background:color-mix(in srgb,var(--card) 65%,transparent); }
+  select, input, textarea { border-radius:10px; }
+  main { padding:22px 24px 34px; }
+  .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:14px; }
+  .stat { display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--line); border-radius:15px; padding:14px 16px; box-shadow:0 8px 24px rgba(0,0,0,.14); min-width:0; }
+  .stat .ic { width:40px; height:40px; flex:none; display:grid; place-items:center; font-size:19px; border-radius:12px; background:color-mix(in srgb,var(--acc) 16%,transparent); }
+  .stat.run .ic { background:color-mix(in srgb,var(--ok) 18%,transparent); }
+  .stat.lock .ic { background:color-mix(in srgb,var(--warn) 20%,transparent); }
+  .stat .num { font-size:23px; font-weight:750; line-height:1.05; }
+  .stat .lbl { color:var(--mut); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bulk { border-radius:15px; padding:11px 14px; }
+  .bulk .bulk-lbl { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  .bulk .sep { width:1px; align-self:stretch; background:var(--line); margin:2px 2px; }
+  .cg, .tw { border-radius:15px; }
+  .cg-hdr { padding:13px 16px; }
+  .chip { padding:3px 9px; font-weight:600; background:color-mix(in srgb,var(--acc) 12%,var(--hover)); }
+  td.act button { padding:6px 11px; }
+  .av { box-shadow:inset 0 0 0 1px rgba(255,255,255,.18); }
+  footer.dash { max-width:1300px; margin:0 auto; padding:0 24px 26px; color:var(--mut); font-size:12px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  /* kombinasi dengan layout lama */
+  [data-layout="compact"] .stats { gap:8px; margin-bottom:10px; }
+  [data-layout="compact"] .stat { padding:9px 12px; border-radius:12px; }
+  [data-layout="compact"] .stat .ic { width:32px; height:32px; font-size:16px; }
+  [data-layout="compact"] .stat .num { font-size:18px; }
+  [data-layout="compact"] .brand-mark { width:36px; height:36px; font-size:18px; }
+  [data-layout="cards"] .cg { border-radius:17px; }
+  [data-layout="cards"] .stat { border-radius:17px; }
+  [data-layout="sidebar"] main { max-width:1460px; }
+  [data-layout="sidebar"] .stats { grid-column:1 / -1; margin-bottom:0; }
+  [data-layout="sidebar"] #countryBar { grid-row:3 / span 3; }
+  [data-layout="minimal"] .stats { gap:16px; }
+  [data-layout="minimal"] .stat { border-radius:18px; padding:18px; }
+  [data-layout="minimal"] footer.dash { max-width:1160px; }
+  @media (max-width:980px) { .stats { grid-template-columns:repeat(2,minmax(0,1fr)); } header { padding:12px 16px; } main { padding:16px 14px 28px; } .hdr { justify-content:flex-start; } }
+  @media (max-width:520px) { .stats { grid-template-columns:1fr 1fr; gap:8px; } .stat { padding:11px 12px; } .stat .ic { display:none; } .brand .sub { display:none; } }
 </style>
 </head>
 <body>
 <div id="toast"></div>
 <div id="oldSrv" style="display:none;background:#b42318;color:#fff;padding:10px 24px;font-weight:600">⚠ Server lama masih berjalan di latar belakang (versi tidak cocok), jadi fitur baru/acak tidak bekerja. Tutup aplikasi, buka Task Manager → akhiri semua "Node.js JavaScript Runtime" &amp; "chrome/chromium", lalu jalankan run.bat lagi.</div>
 <header>
-  <h1>🧭 Profile Manager</h1>
+  <div class="brand">
+    <div class="brand-mark">🧭</div>
+    <div>
+      <h1>Profile Manager<span class="v2">Versi 2</span></h1>
+      <div class="sub">Profil Versi 2 · profil browser terisolasi, fingerprint &amp; proxy</div>
+    </div>
+  </div>
   <div class="hdr">
     <span class="mut" id="verInfo"></span>
-    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mut);font-size:12px">Browser default <select id="defaultBrowserSel" title="Browser bawaan untuk profil yang belum memilih browser sendiri"></select></label>
-    <span style="display:flex;align-items:center;gap:6px">
+    <span class="hdr-group" title="Browser bawaan &amp; refresh dashboard">
+      <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mut);font-size:12px">Browser default <select id="defaultBrowserSel" title="Browser bawaan untuk profil yang belum memilih browser sendiri"></select></label>
       <button class="sec" id="autoRefreshBtn" title="Refresh dashboard otomatis (status profil & deteksi browser) tanpa reload halaman. Jeda otomatis saat dialog terbuka atau sedang mengetik.">🔄 Auto refresh: ON</button>
       <select id="autoRefreshSel" title="Interval auto refresh">
         <option value="5">5 dtk</option><option value="10">10 dtk</option><option value="30">30 dtk</option><option value="60">60 dtk</option>
       </select>
       <span class="mut" id="autoRefreshInfo" style="font-size:11px;min-width:86px"></span>
     </span>
-    <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
-    <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
-    <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
-    <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
-    <button class="sec" id="lookBtn" title="Pilih tema warna &amp; 5 opsi tata letak dashboard">🎨 Tampilan</button>
-    <button id="newBtn">+ Profil baru</button>
+    <span class="hdr-group">
+      <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
+      <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
+      <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
+      <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
+    </span>
+    <span class="hdr-group plain">
+      <button class="sec" id="lookBtn" title="Pilih tema warna &amp; 5 opsi tata letak dashboard">🎨 Tampilan</button>
+      <button id="newBtn">+ Profil baru</button>
+    </span>
   </div>
 </header>
 <main>
+  <section class="stats" aria-label="Ringkasan profil">
+    <div class="stat"><span class="ic">👥</span><span><span class="num" id="statTotal">0</span><div class="lbl">Total profil</div></span></div>
+    <div class="stat run"><span class="ic">▶️</span><span><span class="num" id="statRunning">0</span><div class="lbl">Sedang berjalan</div></span></div>
+    <div class="stat lock"><span class="ic">🔒</span><span><span class="num" id="statLocked">0</span><div class="lbl">Browser terkunci</div></span></div>
+    <div class="stat"><span class="ic">🌍</span><span><span class="num" id="statCountries">0</span><div class="lbl">Grup negara</div></span></div>
+  </section>
   <div class="cbar" id="countryBar"></div>
   <div class="bulk">
     <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);cursor:pointer"><input type="checkbox" id="selAll"> <span class="cnt" id="selCnt" style="margin:0">0 profil dipilih</span></label>
     <span style="margin-right:auto"></span>
+    <span class="bulk-lbl">Aksi massal</span>
     <button class="sec" data-bulk="country">🌍 Pindah negara</button>
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
+    <span class="sep"></span>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
@@ -198,12 +264,14 @@
     <button class="sec" data-bulk="zoom">🔍 Set Zoom</button>
     <button class="sec" data-bulk="url">🔗 Set URL</button>
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
+    <span class="sep"></span>
     <button class="sec" data-bulk="start">▶ Start</button>
     <button class="sec" data-bulk="stop">■ Stop</button>
     <button class="sec" data-bulk="del">🗑 Hapus</button>
   </div>
   <div id="groups"></div>
 </main>
+<footer class="dash"><span>🧭 Profile Manager Versi 2 — Profil Versi 2</span><span>Tema &amp; tata letak bisa diganti lewat tombol 🎨 Tampilan</span></footer>
 
 <dialog id="dlg">
   <form id="form">
@@ -708,6 +776,11 @@ function profileRow(p) {
 }
 function renderDashboard() {
   const { map, keys } = getGroupedProfiles();
+  const setStat = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setStat('statTotal', profiles.length);
+  setStat('statRunning', profiles.filter((x) => x.running || x.manualLogin).length);
+  setStat('statLocked', profiles.filter((x) => x.browserLock).length);
+  setStat('statCountries', keys.length);
   if (activeCountry !== 'ALL' && !map.has(activeCountry)) activeCountry = 'ALL';
   $('#countryBar').innerHTML =
     `<button type="button" class="cpill ${activeCountry === 'ALL' ? 'active' : ''}" onclick="setCountryFilter('ALL')">📋 Semua <span class="cnum">${profiles.length}</span></button>` +
@@ -1226,7 +1299,7 @@ $('#restoreFile').onchange = async (e) => {
   if (!f) return;
   let data;
   try { data = JSON.parse(await f.text()); } catch (err) { alert('File bukan JSON yang valid'); return; }
-  if (data.app !== 'profile-manager') { alert('Ini bukan file backup Profile Manager'); return; }
+  if (data.app !== 'profile-manager') { alert('Ini bukan file backup Profile Manager Versi 2'); return; }
   const n = (data.profiles || []).length, ck = Object.keys(data.cookies || {}).length;
   if (!await askConfirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
   try {

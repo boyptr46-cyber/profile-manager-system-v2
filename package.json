@@ -1,7 +1,7 @@
 {
-  "name": "profile-manager",
-  "version": "1.0.0",
-  "description": "Profile manager: profil browser terisolasi + fingerprint + proxy",
+  "name": "profile-manager-v2",
+  "version": "2.0.0",
+  "description": "Profile Manager Versi 2 (Profil Versi 2): profil browser terisolasi + fingerprint + proxy",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -10,7 +10,7 @@
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
-	"adm-zip": "^0.5.16",
+    "adm-zip": "^0.5.16",
     "express": "^5.3.0",
     "playwright": "^1.65.2",
     "proxy-chain": "^3.0.3"
