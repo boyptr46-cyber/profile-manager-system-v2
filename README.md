@@ -6,6 +6,9 @@ dan toolbar aksi massal yang rapi. Semua opsi tampilan lama tetap ada dan bisa d
 8 tema warna (Dark, Light, Ocean, Purple, Forest, Sunset, Midnight, Rose) dan
 5 tata letak (Tabel Klasik, Ringkas/Compact, Kartu Grid, Sidebar Negara, Minimalis)
 lewat tombol 🎨 Tampilan.
+Dialog Edit Profil/Profil Baru memakai **5 tab** di atas: Umum, Browser & Fingerprint,
+Proxy & Jaringan, Ekstensi & Data, dan Timer & Lainnya. Semua field lama ada di salah
+satu tab; tombol Simpan/Batal selalu terlihat di footer dan Simpan membaca semua tab.
 Jalankan di Windows/RDP: klik dua kali `run.bat` (butuh Node.js LTS).
 Aplikasi terbuka sebagai jendela sendiri; menutup jendela mematikan server.
 

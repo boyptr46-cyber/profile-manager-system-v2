@@ -90,11 +90,12 @@
   .edlg-hdr { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 18px; background:var(--bg2); border-bottom:1px solid var(--line); flex:none; }
   .edlg-title { font-weight:600; font-size:15px; display:flex; align-items:center; gap:8px; min-width:0; }
   .edlg-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .edlg-body { display:grid; grid-template-columns:180px 1fr; flex:1; min-height:330px; overflow:hidden; }
-  .edlg-nav { background:var(--bg2); border-right:1px solid var(--line); padding:10px 8px; display:flex; flex-direction:column; gap:4px; overflow-y:auto; }
-  .edlg-nav button { background:transparent; color:var(--mut); border:0; text-align:left; padding:8px 10px; border-radius:8px; font-size:13px; font-weight:500; display:flex; align-items:center; gap:8px; transform:none; }
+  .edlg-body { display:flex; flex-direction:column; flex:1; min-height:330px; overflow:hidden; }
+  .edlg-nav { background:var(--bg2); border-bottom:1px solid var(--line); padding:8px 10px 0; display:flex; flex-direction:row; gap:4px; overflow-x:auto; flex:none; scrollbar-width:thin; }
+  .edlg-nav button { background:transparent; color:var(--mut); border:1px solid transparent; border-bottom:0; text-align:center; padding:8px 13px; border-radius:10px 10px 0 0; font-size:13px; font-weight:500; display:flex; align-items:center; gap:7px; white-space:nowrap; transform:none; }
   .edlg-nav button:hover { background:var(--hover); color:var(--txt); filter:none; transform:none; }
-  .edlg-nav button.active { background:linear-gradient(135deg,var(--acc),var(--acc2)); color:#fff; font-weight:600; }
+  .edlg-nav button.active { background:var(--card); color:var(--txt); border-color:var(--line); box-shadow:inset 0 3px 0 var(--acc); font-weight:700; }
+  .edlg-nav button:focus-visible { outline:2px solid color-mix(in srgb,var(--acc) 55%,transparent); outline-offset:-2px; }
   .edlg-main { padding:16px 18px; overflow-y:auto; }
   .edlg-pane { display:none; grid-template-columns:1fr 1fr; gap:11px; align-content:start; }
   .edlg-pane.active { display:grid; }
@@ -102,10 +103,11 @@
   .edlg-adv { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--bg); }
   .edlg-adv summary { cursor:pointer; font-size:12px; color:var(--mut); font-weight:600; user-select:none; }
   .edlg-adv-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; }
-  .edlg-ftr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); flex:none; }
+  .edlg-ftr { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); flex:none; position:sticky; bottom:0; z-index:2; }
   @media (max-width:620px) {
-    .edlg-body { grid-template-columns:1fr; }
-    .edlg-nav { flex-direction:row; border-right:0; border-bottom:1px solid var(--line); overflow-x:auto; white-space:nowrap; padding:8px; }
+    .edlg-main { padding:13px 14px; }
+    .edlg-pane { grid-template-columns:1fr; }
+    .edlg-nav button { padding:8px 10px; font-size:12.5px; }
   }
   /* ---- 5 Opsi Tata Letak Dashboard ---- */
   /* 2. Ringkas (Compact) */
@@ -259,12 +261,12 @@
     </div>
 
     <div class="edlg-body">
-      <div class="edlg-nav" id="edlgNav">
-        <button type="button" data-etab="umum" class="active">📋 Umum</button>
-        <button type="button" data-etab="browser">🖥 Browser &amp; FP</button>
-        <button type="button" data-etab="koneksi">🛡 Koneksi / Proxy</button>
-        <button type="button" data-etab="timer">⏱ Timer</button>
-        <button type="button" data-etab="cookies">🍪 Cookies &amp; Ekstensi</button>
+      <div class="edlg-nav" id="edlgNav" role="tablist" aria-label="Bagian edit profil">
+        <button type="button" role="tab" aria-selected="true" data-etab="umum" class="active">📋 Umum</button>
+        <button type="button" role="tab" aria-selected="false" data-etab="browser">🖥 Browser &amp; Fingerprint</button>
+        <button type="button" role="tab" aria-selected="false" data-etab="koneksi">🛡 Proxy &amp; Jaringan</button>
+        <button type="button" role="tab" aria-selected="false" data-etab="cookies">🧩 Ekstensi &amp; Data</button>
+        <button type="button" role="tab" aria-selected="false" data-etab="timer">⏱ Timer &amp; Lainnya</button>
       </div>
 
       <div class="edlg-main">
@@ -275,7 +277,6 @@
           <label>Negara / Grup
             <select name="country" id="countrySel"></select>
           </label>
-          <label class="full">URL awal (bisa lebih dari 1, satu URL per baris)<textarea name="startUrl" rows="3" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
           <label class="full">Catatan<textarea name="notes" rows="2"></textarea></label>
         </div>
 
@@ -321,9 +322,9 @@
           <div class="note">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.</div>
         </div>
 
-        <!-- Pane 3: Koneksi -->
+        <!-- Pane 3: Proxy & Jaringan -->
         <div class="edlg-pane" data-epane="koneksi">
-          <h3>Koneksi / Proxy</h3>
+          <h3>Proxy &amp; Jaringan</h3>
           <label>Mode
             <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
           </label>
@@ -340,18 +341,11 @@
           </label>
         </div>
 
-        <!-- Pane 4: Timer -->
-        <div class="edlg-pane" data-epane="timer">
-          <h3>Timer &amp; Looping</h3>
-          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
-          <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
-          <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
-          <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
-        </div>
-
-        <!-- Pane 5: Cookies & Ekstensi -->
+        <!-- Pane 4: Ekstensi & Data -->
         <div class="edlg-pane" data-epane="cookies">
-          <h3>Cookies</h3>
+          <h3>Ekstensi &amp; Data</h3>
+          <label class="full">URL awal (bisa lebih dari 1, satu URL per baris)<textarea name="startUrl" rows="3" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
+
           <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
             <input name="saveCookies" type="checkbox" checked style="margin-top:3px">
             <span>Simpan cookies profil ini otomatis<div class="mut">Disimpan berkala &amp; saat Stop, dipulihkan saat Start.</div></span>
@@ -367,11 +361,19 @@
           </div>
           <div id="profExtHost" class="full"></div>
         </div>
+        <!-- Pane 5: Timer & Lainnya -->
+        <div class="edlg-pane" data-epane="timer">
+          <h3>Timer &amp; Lainnya</h3>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
+          <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
+          <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
+          <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
+        </div>
       </div>
     </div>
 
     <div class="edlg-ftr">
-      <span class="mut">Klik menu kiri untuk berpindah bagian</span>
+      <span class="mut">5 tab di atas · Simpan membaca semua tab</span>
       <div style="display:flex;gap:8px">
         <button type="button" class="sec" id="cancel">Batal</button>
         <button type="submit">Simpan</button>
@@ -1362,17 +1364,36 @@ async function randomize() {
 $('#randBtn').onclick = randomize;
 
 function setEditTab(tab) {
-  document.querySelectorAll('#edlgNav [data-etab]').forEach((b) => b.classList.toggle('active', b.dataset.etab === tab));
+  document.querySelectorAll('#edlgNav [data-etab]').forEach((b) => {
+    const on = b.dataset.etab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
   document.querySelectorAll('#dlg [data-epane]').forEach((p) => p.classList.toggle('active', p.dataset.epane === tab));
+  const main = document.querySelector('#dlg .edlg-main');
+  if (main) main.scrollTop = 0;
 }
 $('#edlgNav').onclick = (e) => {
   const b = e.target.closest('[data-etab]');
   if (b) setEditTab(b.dataset.etab);
 };
+$('#edlgNav').onkeydown = (e) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = [...document.querySelectorAll('#edlgNav [data-etab]')];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  const n = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1
+    : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  setEditTab(tabs[n].dataset.etab); tabs[n].focus();
+};
 $('#dlgClose').onclick = () => $('#dlg').close();
 $('#form').addEventListener('invalid', (e) => {
   const pane = e.target && e.target.closest ? e.target.closest('[data-epane]') : null;
   if (pane && !pane.classList.contains('active')) setEditTab(pane.dataset.epane);
+  // Field yang gagal validasi mungkin baru saja ditampilkan: fokuskan
+  // setelah tab berpindah agar pesan validasi browser menempel padanya.
+  if (e.target && e.target.focus) setTimeout(() => { try { e.target.focus(); } catch (_) {} }, 0);
 }, true);
 
 function syncBrowserLockUI() {
@@ -1453,7 +1474,7 @@ $('#form').onsubmit = async (e) => {
   if (editingLock) delete body.browser; // terkunci: pilihan browser tidak diubah dari form
   let px;
   try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
-  catch (err) { alert(err.message); return; }
+  catch (err) { setEditTab('koneksi'); $('#proxyLine').focus(); alert(err.message); return; }
   if (px) {
     Object.assign(body, px);
     const save = e.target.querySelector('button[type=submit]'), el = $('#proxyResult');
