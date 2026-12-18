@@ -345,7 +345,7 @@
             <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
           </label>
           <label id="proxyBox">Proxy (copas format apa saja)
-            <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:pass  ·  user:pass:ip:port  ·  socks5://user:pass@host:port">
+            <input id="proxyLine" autocomplete="off" placeholder="Tempel proxy di sini">
             <span class="mut" id="proxyPreview" style="font-size:11px"></span>
           </label>
           <div class="full" id="proxyProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
@@ -429,8 +429,8 @@
   <form id="pxForm" onsubmit="return false">
     <h3 id="pxTitle">Set proxy</h3>
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
-    <label class="full" id="pxBox">Daftar proxy, satu per baris (format bebas: <code>ip:port:user:pass</code>, <code>user:pass:ip:port</code>, <code>socks5://user:pass@host:port</code>)
-      <textarea id="pxText" rows="8" placeholder="1.2.3.4:8080:user:pass&#10;user:pass:5.6.7.8:1080"></textarea>
+    <label class="full" id="pxBox">Daftar proxy (satu per baris)
+      <textarea id="pxText" rows="8" placeholder="Tempel proxy di sini, satu per baris"></textarea>
     </label>
     <div class="full" id="pxProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
       <span class="mut">Protokol:</span>
