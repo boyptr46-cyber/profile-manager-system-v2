@@ -222,6 +222,12 @@
       </select>
       <span class="mut" id="autoRefreshInfo" style="font-size:11px;white-space:nowrap"></span>
     </span>
+    <span class="hdr-group" title="Monitor RAM profil berjalan &amp; auto-restart bersih bila RAM melewati batas">
+      <button class="sec" id="ramGuardBtn" title="Auto-restart profil bila RAM melewati batas beberapa cek berturut-turut: tab &amp; cookies disimpan, cache dibersihkan, profil Start lagi. Streaming/tab akan terputus sesaat. Bawaan nonaktif.">🧠 RAM guard: OFF</button>
+      <select id="ramLimitSel" title="Batas RAM global (profil bisa override di Edit Profil → Timer &amp; Lainnya)">
+        <option value="512">0,5 GB</option><option value="1024">1 GB</option><option value="1536">1,5 GB</option><option value="2048">2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option><option value="8192">8 GB</option>
+      </select>
+    </span>
     <span class="hdr-group">
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
@@ -376,6 +382,18 @@
           <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
           <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
           <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
+          <h3>🧠 Monitor RAM &amp; Auto-Restart</h3>
+          <label>Auto-restart bila RAM membengkak
+            <select name="ramGuard">
+              <option value="">Ikuti global</option>
+              <option value="on">Nyalakan untuk profil ini</option>
+              <option value="off">Matikan untuk profil ini</option>
+            </select>
+          </label>
+          <label>Batas RAM profil ini (MB, kosong = ikut global)
+            <input name="ramLimitMB" type="number" min="512" max="8192" step="256" placeholder="mis. 1536">
+          </label>
+          <div class="note full">RAM profil berjalan tampil di kolom Status. Bila melewati batas ±36 detik berturut-turut, profil di-restart bersih: tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan (history/login tetap), lalu Start lagi dan tab dibuka kembali. Streaming (mis. Spotify) akan terputus &amp; reload sesaat, pekerjaan belum tersimpan di halaman bisa hilang. Bawaan global nonaktif; cooldown 10 menit, maks 3×/jam.</div>
         </div>
       </div>
     </div>
@@ -492,9 +510,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 4) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 6) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0 };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -560,6 +578,7 @@ $('#lookBtn').onclick = openLookDlg;
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX', vivaldi: 'Vivaldi' };
 let browserList = [], defaultBrowser = 'chrome';
+let ramGuardSettings = { enabled: false, limitMB: 1536 };
 // Browser efektif: kunci (browserLock) menang atas pilihan profil & default.
 const effBrowser = (p) => (p && BR[p.browserLock]) ? p.browserLock : ((p && BR[p.browser]) ? p.browser : defaultBrowser);
 let editingLock = '';
@@ -592,11 +611,31 @@ async function loadBrowsers() {
     const r = await api('/api/browsers');
     browserList = r.browsers || []; defaultBrowser = r.defaultBrowser || 'chrome';
     if (r.autoRefresh) applyAutoRefresh(r.autoRefresh);
+    if (r.ramGuard) applyRamGuard(r.ramGuard);
   } catch (e) {
     browserList = Object.keys(BR).map((id) => ({ id, label: BR[id], installed: true }));
   }
   fillBrowserSelects();
 }
+function applyRamGuard(rg) {
+  ramGuardSettings = { enabled: !!rg.enabled, limitMB: Number(rg.limitMB) || 1536 };
+  const btn = $('#ramGuardBtn'); if (btn) btn.textContent = `🧠 RAM guard: ${ramGuardSettings.enabled ? 'ON' : 'OFF'}`;
+  const sel = $('#ramLimitSel'); if (sel) sel.value = String(ramGuardSettings.limitMB);
+}
+async function saveRamGuard(next) {
+  const r = await api('/api/settings', 'PUT', { ramGuard: next });
+  applyRamGuard(r.ramGuard || next);
+  toast(`🧠 RAM guard global ${ramGuardSettings.enabled ? 'ON' : 'OFF'} · batas ${fmtRam(ramGuardSettings.limitMB * 1048576)}`);
+  refresh();
+}
+$('#ramGuardBtn').onclick = async () => {
+  try { await saveRamGuard({ enabled: !ramGuardSettings.enabled, limitMB: ramGuardSettings.limitMB }); }
+  catch (err) { alert(err.message); }
+};
+$('#ramLimitSel').onchange = async (e) => {
+  try { await saveRamGuard({ enabled: ramGuardSettings.enabled, limitMB: Number(e.target.value) }); }
+  catch (err) { alert(err.message); e.target.value = String(ramGuardSettings.limitMB); }
+};
 $('#defaultBrowserSel').onchange = async (e) => {
   try {
     const r = await api('/api/settings', 'PUT', { defaultBrowser: e.target.value });
@@ -751,7 +790,7 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}${ramInfo(p)}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
@@ -925,6 +964,28 @@ function fmtDur(ms) {
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
+function fmtRam(bytes) {
+  if (bytes == null) return '–';
+  const mb = bytes / 1048576;
+  return mb >= 1024 ? (mb / 1024).toFixed(2).replace('.', ',') + ' GB' : Math.round(mb) + ' MB';
+}
+function ramInfo(p) {
+  const r = p.ram || {};
+  const parts = [];
+  if (r.restarting) {
+    parts.push('<div style="font-size:11px;color:var(--warn)">♻ Restart otomatis karena RAM…</div>');
+  } else if (p.running) {
+    const limitBytes = (r.limitMB || 1536) * 1048576;
+    const ratio = r.bytes != null ? r.bytes / limitBytes : 0;
+    const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
+    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM pohon proses browser profil ini${r.guardEnabled ? ` · auto-restart aktif di atas ${fmtRam(limitBytes)}` : ' · auto-restart nonaktif'}">🧠 RAM ${fmtRam(r.bytes)}${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}</div>`);
+  } else {
+    parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
+  }
+  if (r.lastRestartAt) parts.push(`<div class="mut" style="font-size:11px">♻ Restart RAM ${esc(ago(r.lastRestartAt))}</div>`);
+  if (r.lastError) parts.push(`<div style="font-size:11px;color:var(--bad)" title="${esc(r.lastError)}">⚠ ${esc(r.lastError)}</div>`);
+  return parts.join('');
 }
 function timerInfo(p) {
   const parts = [];

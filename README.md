@@ -195,3 +195,28 @@ Faktor **di luar kode** yang tidak bisa dihilangkan dari aplikasi ini:
   sepenuhnya selama browser dikendalikan Playwright.
 - Kecepatan/ pola aksi (klik sangat cepat, banyak akun dari IP sama) juga
   sinyal perilaku di sisi situs.
+
+### Monitor RAM & auto-restart bersih
+
+Streaming lama (mis. Spotify) membuat RAM tab Chromium membesar terus.
+Dashboard kini menampilkan **RAM per profil berjalan** di kolom Status
+(pohon proses browser profil itu: utama + renderer/GPU/utility/ekstensi),
+diukur server tiap ±12 detik dengan satu query untuk semua profil
+(Windows: PowerShell CIM; Linux/macOS: `ps`). Profil berhenti tampil `–`.
+Warna berubah kuning di ≥75% batas dan merah di ≥100% batas.
+
+**Auto-restart bersih** (tombol **🧠 RAM guard** di header + batas global
+0,5–8 GB, bawaan **nonaktif** dengan batas 1,5 GB; per profil bisa
+dioverride di Edit Profil → Timer & Lainnya): bila RAM melewati batas pada
+3 cek berturut-turut (±36 detik, bukan lonjakan sesaat), profil di-restart
+bersih — URL tab & cookies disimpan, browser ditutup rapi (kill pohon
+proses hanya bila tutup timeout 15 detik), **cache saja** dibersihkan
+(history/cookies/login tidak disentuh), lalu profil Start lagi dengan
+browser terkunci/fingerprint/proxy yang sama dan tab dibuka kembali
+berurutan. Pengaman: cooldown 10 menit, maks 3 restart/jam, tidak restart
+saat Login Manual atau timer sedang transisi, Stop membatalkan restart,
+dan kegagalan restart dicatat di dashboard tanpa loop tanpa henti.
+
+⚠ Restart memutus streaming/tab sesaat (Spotify akan reload dan mungkin
+tidak lanjut otomatis) dan pekerjaan belum tersimpan di halaman bisa
+hilang — karena itu bawaannya nonaktif sampai kamu menyalakannya.

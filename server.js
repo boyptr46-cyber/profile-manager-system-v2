@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const ProxyChain = require('proxy-chain');
 
 const PORT = process.env.PORT || 3000;
@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -169,11 +169,41 @@ const normAutoRefresh = (v) => ({
   enabled: !v || v.enabled !== false,
   intervalSec: AUTO_REFRESH_INTERVALS.includes(Number(v && v.intervalSec)) ? Number(v.intervalSec) : 10,
 });
+// Monitor RAM + auto-restart bersih (v2): global di settings.json, bisa
+// dioverride per profil (field ramGuard ''|'on'|'off', ramLimitMB 0=ikut
+// global). Bawaan: monitor tampil, auto-restart NONAKTIF (restart memutus
+// streaming/tab sesaat) sampai user menyalakannya; batas bawaan 1,5 GB.
+const RAM_LIMIT_MIN_MB = 512, RAM_LIMIT_MAX_MB = 8192, RAM_LIMIT_DEFAULT_MB = 1536;
+const normRamLimitMB = (v, fallback) => {
+  const n = Math.round(Number(v) || 0);
+  if (!n) return fallback || 0;
+  return Math.min(RAM_LIMIT_MAX_MB, Math.max(RAM_LIMIT_MIN_MB, n));
+};
+const normRamGuardSettings = (v) => ({
+  enabled: !!(v && v.enabled === true),
+  limitMB: normRamLimitMB(v && v.limitMB, RAM_LIMIT_DEFAULT_MB),
+});
+const normRamGuardField = (v) => (v === 'on' || v === 'off' ? v : '');
+function effectiveRamGuard(profile) {
+  const g = loadSettings().ramGuard;
+  const enabled = profile && profile.ramGuard === 'on' ? true
+    : profile && profile.ramGuard === 'off' ? false : g.enabled;
+  const limitMB = normRamLimitMB(profile && profile.ramLimitMB, g.limitMB);
+  return { enabled, limitMB };
+}
+// State monitor RAM per profil (runtime saja, tidak disimpan ke profiles.json;
+// PID tidak pernah dikirim ke UI).
+const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelRestart, lastRestartAt, restartTimes[], lastError, rootPids[] }
+const ramStateOf = (id) => {
+  let st = ramState.get(id);
+  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], lastError: '', rootPids: [] }; ramState.set(id, st); }
+  return st;
+};
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh) };
-  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null) }; }
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard) };
+  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null) }; }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
 // autoRefresh dan sebaliknya.
@@ -182,6 +212,7 @@ function saveSettings(st) {
   const next = {
     defaultBrowser: normBrowser(st && st.defaultBrowser) || cur.defaultBrowser,
     autoRefresh: st && st.autoRefresh ? normAutoRefresh(st.autoRefresh) : cur.autoRefresh,
+    ramGuard: st && st.ramGuard ? normRamGuardSettings(st.ramGuard) : cur.ramGuard,
   };
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
   return next;
@@ -1515,11 +1546,11 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 5;
+const SERVER_VERSION = 6;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
-  res.json({ browsers: detectBrowsers(), defaultBrowser: st.defaultBrowser, autoRefresh: st.autoRefresh });
+  res.json({ browsers: detectBrowsers(), defaultBrowser: st.defaultBrowser, autoRefresh: st.autoRefresh, ramGuard: st.ramGuard });
 });
 app.get('/api/settings', (req, res) => res.json(loadSettings()));
 app.put('/api/settings', (req, res) => {
@@ -1537,6 +1568,13 @@ app.put('/api/settings', (req, res) => {
       return res.status(400).json({ error: 'Auto refresh tidak valid (interval harus 5/10/30/60 detik)' });
     }
     patch.autoRefresh = { enabled: ar.enabled, intervalSec: Number(ar.intervalSec) };
+  }
+  if ('ramGuard' in body) {
+    const rg = body.ramGuard || {};
+    if (typeof rg.enabled !== 'boolean' || !(Number(rg.limitMB) >= RAM_LIMIT_MIN_MB && Number(rg.limitMB) <= RAM_LIMIT_MAX_MB)) {
+      return res.status(400).json({ error: `Batas RAM tidak valid (harus ${RAM_LIMIT_MIN_MB}–${RAM_LIMIT_MAX_MB} MB)` });
+    }
+    patch.ramGuard = { enabled: rg.enabled, limitMB: Math.round(Number(rg.limitMB)) };
   }
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'Tidak ada pengaturan yang diubah' });
   res.json(saveSettings(patch));
@@ -1579,7 +1617,7 @@ function startTimer(p, loop = 1) {
 }
 async function timerTick() {
   for (const [id, t] of timers) {
-    if (t.busy) continue;
+    if (t.busy || ramState.get(id)?.restarting) continue;
     const p = load().find((x) => x.id === id);
     // Timer dimatikan, profil dihapus, atau jendela ditutup manual -> berhenti
     if (!p || !p.timerOn || (t.phase === 'on' && !running.has(id))) { timers.delete(id); continue; }
@@ -1614,16 +1652,35 @@ async function timerTick() {
 }
 setInterval(() => timerTick().catch((e) => console.error(e)), 5000);
 
-const withStatus = (p) => ({
-  ...p,
-  timer: timers.get(p.id) || null,
-  running: running.has(p.id),
-  manualLogin: manualRunning.has(p.id),
-  startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
-  cookieCount: readCookies(p.id).length,
-});
+const withStatus = (p) => {
+  const st = ramState.get(p.id);
+  const guard = effectiveRamGuard(p);
+  return {
+    ...p,
+    timer: timers.get(p.id) || null,
+    running: running.has(p.id),
+    manualLogin: manualRunning.has(p.id),
+    startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
+    cookieCount: readCookies(p.id).length,
+    ram: {
+      bytes: running.has(p.id) && st ? st.bytes : null,
+      limitMB: guard.limitMB,
+      guardEnabled: guard.enabled,
+      restarting: !!(st && st.restarting),
+      lastRestartAt: st && st.lastRestartAt ? new Date(st.lastRestartAt).toISOString() : null,
+      lastError: (st && st.lastError) || '',
+    },
+  };
+};
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
+// Monitor RAM per profil (di balik token sesi yang sama seperti /api/* lain;
+// hanya angka RAM & status restart, tanpa PID/path).
+app.get('/api/ram', (req, res) => {
+  const out = {};
+  for (const p of load()) out[p.id] = withStatus(p).ram;
+  res.json({ profiles: out, settings: loadSettings().ramGuard, checkMs: RAM_CHECK_MS });
+});
 
 // --- Aksi massal (profil yang dicentang) ---
 const idsOf = (req) => (Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
@@ -1830,6 +1887,8 @@ app.post('/api/profiles', (req, res) => {
   p.browserLock = normBrowser(p.browserLock);
   if ('deviceMemory' in p) p.deviceMemory = normDeviceMemory(p.deviceMemory, p.os);
   if ('titlePrefix' in p) p.titlePrefix = !!p.titlePrefix;
+  p.ramGuard = normRamGuardField(p.ramGuard);
+  p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1848,6 +1907,8 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('browserLock' in patch) patch.browserLock = normBrowser(patch.browserLock);
   if ('deviceMemory' in patch) patch.deviceMemory = normDeviceMemory(patch.deviceMemory, patch.os || list[i].os);
   if ('titlePrefix' in patch) patch.titlePrefix = !!patch.titlePrefix;
+  if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
+  if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   // Selama terkunci, pilihan browser tidak bisa diganti lewat Edit Profil;
   // buka kunci dulu lewat tombol kunci / endpoint browser-lock.
   if (lockedBrowser(list[i]) && !('browserLock' in patch && !patch.browserLock)) delete patch.browser;
@@ -1868,7 +1929,7 @@ app.put('/api/profiles/:id', (req, res) => {
 app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
-  timers.delete(id);
+  timers.delete(id); ramState.delete(id);
   if (running.has(id)) await running.get(id).close().catch(() => {});
   save(load().filter((p) => p.id !== id));
   fs.rmSync(path.join(PROFILES_DIR, id), { recursive: true, force: true });
@@ -1969,7 +2030,7 @@ function dirSizeNoFollow(p) {
   return total;
 }
 
-function collectClearTargets(root) {
+function collectClearTargets(root, cacheOnly = false) {
   const targets = [];
   const walk = (dir, depth) => {
     if (depth > 5) return;
@@ -1982,7 +2043,7 @@ function collectClearTargets(root) {
         if (CLEAR_CACHE_DIRS.has(ent.name)) { targets.push(full); continue; }
         if (CLEAR_SKIP_DIRS.has(ent.name)) continue;
         walk(full, depth + 1);
-      } else if (ent.isFile() && CLEAR_HISTORY_FILES.has(ent.name)) {
+      } else if (!cacheOnly && ent.isFile() && CLEAR_HISTORY_FILES.has(ent.name)) {
         targets.push(full);
       }
     }
@@ -2000,26 +2061,33 @@ app.post('/api/profiles/:id/clear-history', (req, res) => {
   if (timers.has(p.id)) {
     return res.status(409).json({ error: 'Timer profil ini sedang aktif. Matikan timer / Stop profil dulu, lalu klik Hapus History lagi.' });
   }
+  const r = clearProfileFiles(p, false);
+  res.status(r.code).json(r.body);
+});
+
+// Dipakai endpoint Hapus History (cacheOnly=false) dan auto-restart RAM
+// (cacheOnly=true: HANYA cache, history/cookies/login tidak disentuh).
+function clearProfileFiles(p, cacheOnly) {
   const profilesRoot = path.resolve(PROFILES_DIR);
   const profileDir = path.resolve(profilesRoot, p.id);
   if (profileDir !== profilesRoot && !profileDir.startsWith(profilesRoot + path.sep)) {
-    return res.status(400).json({ error: 'Folder profil tidak valid.' });
+    return { code: 400, body: { error: 'Folder profil tidak valid.' } };
   }
   if (!fs.existsSync(profileDir)) {
-    return res.json({ ok: true, removed: 0, freedBytes: 0, errors: [], note: 'Folder profil belum ada (profil belum pernah dibuka).' });
+    return { code: 200, body: { ok: true, removed: 0, freedBytes: 0, errors: [], note: 'Folder profil belum ada (profil belum pernah dibuka).' } };
   }
   // Tolak bila folder profil sendiri berupa symlink keluar dari PROFILES_DIR.
   try {
     const realRoot = fs.realpathSync(profilesRoot);
     const realDir = fs.realpathSync(profileDir);
     if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) {
-      return res.status(400).json({ error: 'Folder profil menunjuk ke luar folder data; penghapusan dibatalkan demi keamanan.' });
+      return { code: 400, body: { error: 'Folder profil menunjuk ke luar folder data; penghapusan dibatalkan demi keamanan.' } };
     }
   } catch (e) {
-    return res.status(500).json({ error: 'Tidak bisa memeriksa folder profil: ' + String(e.message || e).split('\n')[0] });
+    return { code: 500, body: { error: 'Tidak bisa memeriksa folder profil: ' + String(e.message || e).split('\n')[0] } };
   }
 
-  const targets = collectClearTargets(profileDir)
+  const targets = collectClearTargets(profileDir, cacheOnly)
     .filter((t) => path.resolve(t).startsWith(profileDir + path.sep));
   let removed = 0;
   let freedBytes = 0;
@@ -2041,8 +2109,8 @@ app.post('/api/profiles/:id/clear-history', (req, res) => {
       });
     }
   }
-  res.json({ ok: errors.length === 0, removed, freedBytes, errors });
-});
+  return { code: 200, body: { ok: errors.length === 0, removed, freedBytes, errors } };
+}
 
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const list = load();
@@ -2149,6 +2217,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
   try {
     const ctx = await launch(p);
+    { const st = ramStateOf(p.id); st.overCount = 0; st.cancelRestart = false; st.lastError = ''; }
     startTimer(p);
     { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
@@ -2171,6 +2240,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
   timers.delete(req.params.id);
+  { const st = ramState.get(req.params.id); if (st) { st.cancelRestart = true; st.overCount = 0; } }
   const ctx = running.get(req.params.id);
   if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
   running.delete(req.params.id);
@@ -2351,6 +2421,202 @@ async function openUi(ownsServer) {
 }
 
 
+// ---------- Monitor RAM per profil + auto-restart bersih (v2) ----------
+// RAM diukur dari pohon proses browser profil itu: proses yang command
+// line-nya memuat folder profil (--user-data-dir=.../data/profiles/<id>)
+// beserta semua turunannya (renderer/GPU/utility/ekstensi). Satu query
+// untuk SEMUA profil berjalan tiap 12 detik (Windows: satu PowerShell CIM;
+// Linux/macOS: satu ps), bukan per profil per detik. PID hanya disimpan
+// internal untuk kill paksa bila close timeout; tidak dikirim ke UI.
+const RAM_CHECK_MS = 12000;
+const RAM_OVER_CHECKS = 3; // ~36 detik di atas batas berturut-turut
+const RAM_RESTART_COOLDOWN_MS = 10 * 60000;
+const RAM_MAX_RESTARTS_PER_HOUR = 3;
+let ramMeasureBusy = false;
+
+function execFileP(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
+      (err, stdout) => resolve(err ? null : String(stdout || '')));
+  });
+}
+
+async function listBrowserProcesses() {
+  if (process.platform === 'win32') {
+    const names = ['chrome.exe', 'msedge.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe'];
+    const filter = names.map((n) => `Name='${n}'`).join(' OR ');
+    const script = `Get-CimInstance Win32_Process -Filter "${filter}" | Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine | ConvertTo-Json -Compress`;
+    const out = await execFileP('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 15000);
+    if (!out) return null;
+    try {
+      const j = JSON.parse(out);
+      return (Array.isArray(j) ? j : [j]).filter(Boolean).map((r) => ({
+        pid: Number(r.ProcessId), ppid: Number(r.ParentProcessId),
+        bytes: Number(r.WorkingSetSize) || 0, cmd: String(r.CommandLine || ''),
+      })).filter((r) => r.pid > 0);
+    } catch (e) { return null; }
+  }
+  const out = await execFileP('ps', ['-axo', 'pid=,ppid=,rss=,args='], 10000);
+  if (!out) return null;
+  const rows = [];
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), bytes: Number(m[3]) * 1024, cmd: m[4] });
+  }
+  return rows;
+}
+
+// -> Map id -> { bytes, rootPids } untuk id yang diminta
+async function measureProfileRam(ids) {
+  const procs = await listBrowserProcesses();
+  const result = new Map();
+  if (!procs) return result;
+  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  const children = new Map();
+  for (const p of procs) {
+    if (!children.has(p.ppid)) children.set(p.ppid, []);
+    children.get(p.ppid).push(p.pid);
+  }
+  const norm = (x) => String(x || '').replace(/\//g, '\\').toLowerCase();
+  for (const id of ids) {
+    const needle = norm(path.join(PROFILES_DIR, id));
+    const roots = procs.filter((p) => norm(p.cmd).includes(needle)).map((p) => p.pid);
+    if (!roots.length) continue;
+    // Akar = proses cocok yang induknya bukan proses cocok lain (proses utama);
+    // jumlahkan akar + seluruh turunannya sekali saja.
+    const rootSet = new Set(roots);
+    const topRoots = roots.filter((pid) => !rootSet.has(byPid.get(pid)?.ppid));
+    const seen = new Set();
+    const stack = [...topRoots];
+    let bytes = 0;
+    while (stack.length) {
+      const pid = stack.pop();
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      const row = byPid.get(pid);
+      if (row) bytes += row.bytes;
+      for (const c of children.get(pid) || []) stack.push(c);
+    }
+    result.set(id, { bytes, rootPids: topRoots });
+  }
+  return result;
+}
+
+async function killProcessTrees(pids) {
+  for (const pid of pids || []) {
+    if (!pid || pid === process.pid) continue;
+    if (process.platform === 'win32') {
+      await execFileP('taskkill.exe', ['/PID', String(pid), '/T', '/F'], 10000);
+    } else {
+      try { process.kill(pid, 'SIGKILL'); } catch (e) {}
+    }
+  }
+}
+
+async function restartProfileForRam(id, bytesAtTrigger) {
+  const st = ramStateOf(id);
+  const p0 = load().find((x) => x.id === id);
+  if (!p0 || st.restarting) return;
+  st.restarting = true;
+  st.cancelRestart = false;
+  st.overCount = 0;
+  st.lastRestartAt = Date.now();
+  st.restartTimes = [...st.restartTimes.filter((t) => Date.now() - t < 3600000), st.lastRestartAt];
+  st.lastError = '';
+  const mb = Math.round(bytesAtTrigger / 1048576);
+  console.log(`[ram-guard] RAM profil "${p0.name}" ${mb} MB melewati batas; restart bersih (simpan tab & cookies, bersihkan cache saja, Start lagi).`);
+  try {
+    const ctx = running.get(id);
+    if (ctx) {
+      // Simpan URL tab terbuka agar launch() memulihkannya berurutan.
+      try {
+        const urls = [...new Set(ctx.pages().map((pg) => pg.url())
+          .filter((u) => /^https?:\/\//i.test(String(u || ''))))].slice(0, 20);
+        if (urls.length) {
+          ctx.lastUrls = urls;
+          const list = load(), i = list.findIndex((x) => x.id === id);
+          if (i >= 0) { list[i].lastUrls = urls; save(list); }
+        }
+      } catch (e) {}
+      await saveCookiesNow(id).catch(() => {});
+      const closed = await Promise.race([
+        ctx.close().then(() => true).catch(() => true),
+        new Promise((r) => setTimeout(() => r(false), 15000)),
+      ]);
+      if (!closed) {
+        console.error(`[ram-guard] tutup profil "${p0.name}" timeout; mengakhiri pohon prosesnya.`);
+        await killProcessTrees(st.rootPids);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      running.delete(id);
+    }
+    if (st.cancelRestart) { console.log(`[ram-guard] restart profil "${p0.name}" dibatalkan user (Stop).`); return; }
+    // Bersihkan CACHE saja; history/cookies/login tetap utuh.
+    await new Promise((r) => setTimeout(r, 500));
+    const p1 = load().find((x) => x.id === id);
+    if (!p1) return;
+    let cleared = clearProfileFiles(p1, true);
+    if (cleared.body && cleared.body.errors && cleared.body.errors.length) {
+      await new Promise((r) => setTimeout(r, 1500));
+      cleared = clearProfileFiles(p1, true); // file mungkin baru lepas kuncinya
+    }
+    if (cleared.body && cleared.body.errors && cleared.body.errors.length) {
+      console.error(`[ram-guard] sebagian cache "${p0.name}" gagal dibersihkan: ${cleared.body.errors.map((e) => e.path).join(', ')}`);
+    }
+    if (st.cancelRestart) return;
+    const fresh = load().find((x) => x.id === id);
+    if (!fresh) return;
+    killState.delete(id);
+    await launch(fresh); // browser terkunci/fingerprint/proxy sama; tab dipulihkan launch()
+    st.bytes = null;
+    console.log(`[ram-guard] profil "${p0.name}" sudah Start lagi setelah restart RAM.`);
+  } catch (e) {
+    st.lastError = `Restart RAM gagal: ${String(e.message || e).split('\n')[0]}`;
+    console.error(`[ram-guard] ${st.lastError} (profil "${p0.name}" berhenti; tidak dicoba ulang otomatis).`);
+    running.delete(id);
+  } finally {
+    st.restarting = false;
+  }
+}
+
+async function ramTick() {
+  if (ramMeasureBusy) return;
+  const ids = [...running.keys()];
+  if (!ids.length) return;
+  ramMeasureBusy = true;
+  try {
+    const measured = await measureProfileRam(ids);
+    const profiles = load();
+    for (const id of ids) {
+      const st = ramStateOf(id);
+      const m = measured.get(id);
+      if (m) { st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; }
+      else if (Date.now() - st.at > RAM_CHECK_MS * 3) st.bytes = null;
+      const p = profiles.find((x) => x.id === id);
+      if (!p || !m || st.restarting || manualRunning.has(id)) continue;
+      const guard = effectiveRamGuard(p);
+      if (!guard.enabled) { st.overCount = 0; continue; }
+      if (m.bytes <= guard.limitMB * 1048576) { st.overCount = 0; continue; }
+      st.overCount++;
+      const now = Date.now();
+      const recent = st.restartTimes.filter((t) => now - t < 3600000).length;
+      if (st.overCount < RAM_OVER_CHECKS) continue;
+      if (timers.get(id)?.busy) continue; // timer sedang transisi nyala/jeda
+      if (now - st.lastRestartAt < RAM_RESTART_COOLDOWN_MS) continue;
+      if (recent >= RAM_MAX_RESTARTS_PER_HOUR) {
+        if (!st.lastError) {
+          st.lastError = `RAM masih di atas batas, tapi restart otomatis sudah ${recent}× dalam 1 jam; dihentikan sementara agar tidak loop.`;
+          console.error(`[ram-guard] profil "${p.name}": ${st.lastError}`);
+        }
+        continue;
+      }
+      restartProfileForRam(id, m.bytes).catch((e) => console.error('[ram-guard]', e.message));
+    }
+  } finally {
+    ramMeasureBusy = false;
+  }
+}
+
 // ---------- Kill switch proxy ----------
 // Profil yang sedang berjalan DAN memakai proxy dicek berkala lewat proxy-nya sendiri. Jika gagal
 // KILL_FAILS kali berturut-turut, profil langsung dihentikan (cookies disimpan dulu). Profil Direct diabaikan.
@@ -2385,6 +2651,7 @@ async function killSwitchTick() {
 
 if (require.main === module) {
   setInterval(() => killSwitchTick().catch(() => {}), KILL_INTERVAL);
+  setInterval(() => ramTick().catch((e) => console.error('[ram-guard]', e.message)), RAM_CHECK_MS);
   const server = app.listen(PORT, '127.0.0.1');
   server.once('listening', () => {
     console.log(`Profile Manager: http://127.0.0.1:${PORT} (headless=${HEADLESS})`);
