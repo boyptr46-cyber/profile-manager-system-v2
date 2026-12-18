@@ -46,3 +46,28 @@ Aplikasi terbuka sebagai jendela sendiri; menutup jendela mematikan server.
 - File backup hasil tombol "Backup" berisi password proxy dan cookies login dalam
   bentuk terbaca (untuk portabilitas antar-RDP): simpan dengan aman, jangan di-commit.
 - Menutup aplikasi otomatis menyimpan cookies dan menutup semua profil.
+
+## Pilihan browser
+
+Profil bisa memakai salah satu dari 6 browser Chromium umum: **Chrome, Edge,
+Brave, Opera, Opera GX, Vivaldi**.
+
+- Pilihan per profil ada di Edit Profil → tab **Browser & FP**. Opsi
+  "Ikuti default" memakai browser default global (selector **Browser default**
+  di header dashboard, tersimpan di `data/settings.json`; bawaan: Chrome).
+  Profil lama tanpa pilihan browser otomatis ikut default.
+- Browser terdeteksi otomatis dari path install standar Windows
+  (`Program Files`, `Program Files (x86)`, `%LOCALAPPDATA%`) dan registry
+  App Paths. Browser yang tidak terinstall tampil abu-abu "(tidak terinstall)"
+  dan tidak bisa dipilih.
+- Start dan Login Manual memakai browser pilihan profil (semua flag profil,
+  proxy, fingerprint, dan ekstensi tetap dipakai). Bila browser pilihan tidak
+  ditemukan, Start fallback ke browser default, lalu Chrome, lalu Chromium
+  bawaan Playwright. Login Manual tidak fallback: install dulu browsernya
+  atau pilih yang lain.
+- Catatan: Chrome dengan ekstensi tetap memakai Chromium bawaan Playwright
+  (perilaku lama, agar ekstensi/Widevine jalan); Edge memakai channel `msedge`;
+  Brave/Opera/Opera GX/Vivaldi memakai executable aslinya. Opera & Opera GX
+  berbagi nama executable `opera.exe`, jadi deteksinya murni dari folder
+  install (`Programs\Opera` vs `Programs\Opera GX`).
+- Pilihan browser ikut tersimpan di Backup/Restore.

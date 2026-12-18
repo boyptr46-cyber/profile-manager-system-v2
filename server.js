@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const ProxyChain = require('proxy-chain');
 
 const PORT = process.env.PORT || 3000;
@@ -125,6 +125,99 @@ const FIELDS = [
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
+
+// ---------- Pilihan browser (v2): Chrome, Edge, Brave, Opera, Opera GX, Vivaldi ----------
+// Field profil `browser` kosong = ikut default global (data/settings.json), yang
+// bawaannya Chrome. Browser yang tidak terinstall tidak bisa dipilih di UI; saat
+// Start, bila browser pilihan profil tidak ditemukan, fallback ke default global,
+// lalu Chrome terdeteksi, lalu Chromium bawaan Playwright (perilaku lama).
+const BROWSER_DEFS = [
+  { id: 'chrome', label: 'Google Chrome', reg: 'chrome.exe',
+    win: [['Google', 'Chrome', 'Application', 'chrome.exe']],
+    mac: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
+    linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'] },
+  { id: 'edge', label: 'Microsoft Edge', reg: 'msedge.exe',
+    win: [['Microsoft', 'Edge', 'Application', 'msedge.exe']],
+    mac: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+    linux: ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable'] },
+  { id: 'brave', label: 'Brave', reg: 'brave.exe',
+    win: [['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe']],
+    mac: ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'],
+    linux: ['/usr/bin/brave-browser', '/usr/bin/brave'] },
+  { id: 'opera', label: 'Opera', reg: 'opera.exe',
+    win: [['Programs', 'Opera', 'opera.exe'], ['Opera', 'opera.exe']],
+    mac: ['/Applications/Opera.app/Contents/MacOS/Opera'],
+    linux: ['/usr/bin/opera'] },
+  { id: 'opera-gx', label: 'Opera GX', reg: null,
+    win: [['Programs', 'Opera GX', 'opera.exe'], ['Opera GX', 'opera.exe']],
+    mac: ['/Applications/Opera GX.app/Contents/MacOS/Opera GX'],
+    linux: [] },
+  { id: 'vivaldi', label: 'Vivaldi', reg: 'vivaldi.exe',
+    win: [['Vivaldi', 'Application', 'vivaldi.exe']],
+    mac: ['/Applications/Vivaldi.app/Contents/MacOS/Vivaldi'],
+    linux: ['/usr/bin/vivaldi', '/usr/bin/vivaldi-stable'] },
+];
+const BROWSER_IDS = BROWSER_DEFS.map((b) => b.id);
+const browserLabel = (id) => (BROWSER_DEFS.find((b) => b.id === id) || {}).label || id;
+const normBrowser = (v) => (BROWSER_IDS.includes(v) ? v : '');
+
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+function loadSettings() {
+  try {
+    const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome' };
+  } catch (e) { return { defaultBrowser: 'chrome' }; }
+}
+function saveSettings(st) {
+  writeFileAtomic(SETTINGS_FILE, JSON.stringify({ defaultBrowser: normBrowser(st.defaultBrowser) || 'chrome' }, null, 2));
+}
+
+function registryAppPath(exeName) {
+  if (process.platform !== 'win32' || !exeName) return null;
+  for (const hive of ['HKCU', 'HKLM']) {
+    try {
+      const r = spawnSync('reg', ['query', `${hive}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exeName}`, '/ve'],
+        { encoding: 'utf8', timeout: 4000, windowsHide: true });
+      const m = String(r.stdout || '').match(/REG_(?:EXPAND_)?SZ\s+(.+)/);
+      if (m) {
+        const p = m[1].trim().replace(/^"|"$/g, '').replace(/%([^%]+)%/g, (_, k) => process.env[k] || '');
+        if (p && fs.existsSync(p)) return p;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+
+function findBrowserExecutable(id) {
+  const def = BROWSER_DEFS.find((b) => b.id === id);
+  if (!def) return null;
+  let candidates = [];
+  if (process.platform === 'win32') {
+    const roots = [process.env.PROGRAMFILES || 'C:\\Program Files',
+      process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)',
+      process.env.LOCALAPPDATA || ''].filter(Boolean);
+    for (const rel of def.win) for (const root of roots) candidates.push(path.join(root, ...rel));
+  } else if (process.platform === 'darwin') candidates = def.mac;
+  else candidates = def.linux;
+  const found = candidates.find((p) => p && fs.existsSync(p));
+  return found || registryAppPath(def.reg);
+}
+
+let browserCache = null, browserCacheAt = 0;
+function detectBrowsers() {
+  if (browserCache && Date.now() - browserCacheAt < 30000) return browserCache;
+  browserCache = BROWSER_DEFS.map((b) => {
+    const exe = findBrowserExecutable(b.id);
+    return { id: b.id, label: b.label, installed: !!exe, path: exe || null };
+  });
+  browserCacheAt = Date.now();
+  return browserCache;
+}
+
+// Browser efektif profil: pilihan profil -> default global -> Chrome.
+function effectiveBrowser(profile) {
+  return normBrowser(profile && profile.browser) || loadSettings().defaultBrowser || 'chrome';
+}
 
 // Script injected into every page/frame of the profile to apply the basic fingerprint.
 function fingerprintScript(p) {
@@ -470,8 +563,9 @@ async function launch(profile) {
     let uaMeta = null;
     const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
     const isMobileOs = osKey === 'android' || osKey === 'ios';
-    if (profile.browser) {
-      const b = buildUA(profile.browser, osKey, profile.deviceModel);
+    const effBrowser = effectiveBrowser(profile);
+    if (effBrowser) {
+      const b = buildUA(effBrowser, osKey, profile.deviceModel);
       eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta; eff.os = osKey;
     }
     const opts = {
@@ -529,8 +623,9 @@ async function launch(profile) {
     const extArgs = extensionArgs(profile);
     if (extArgs) opts.args.push(...extArgs);
     opts.ignoreDefaultArgs = ignore;
-    const ch = resolveBrowserChannel(profile, extArgs);
-    if (ch) opts.channel = ch;
+    const launchExe = resolveLaunchExecutable(profile, extArgs);
+    if (launchExe && launchExe.channel) opts.channel = launchExe.channel;
+    else if (launchExe && launchExe.executablePath) opts.executablePath = launchExe.executablePath;
     const profileDir = path.join(PROFILES_DIR, profile.id);
     // Salin WidevineCdm dari Chrome/Edge lokal (Windows) agar pemutaran DRM (Spotify, dll.) langsung aktif sejak buka pertama.
     const wvDst = path.join(profileDir, 'WidevineCdm');
@@ -664,21 +759,21 @@ function chromeMajor() {
 }
 
 // ---------- Versi browser terbaru + pembuat User-Agent ----------
-const BROWSERS = ['chrome', 'edge', 'brave', 'opera'];
+const BROWSERS = BROWSER_IDS;
 const VERS_FILE = path.join(DATA_DIR, 'versions.json');
 let versions = null;
 try { versions = JSON.parse(fs.readFileSync(VERS_FILE, 'utf8')); } catch (e) {}
 function currentMajors() {
   const chrome = versions ? parseInt(versions.chrome, 10) : parseInt(chromeMajor(), 10);
   const opera = versions && versions.opera ? parseInt(versions.opera, 10) : chrome - 15;
-  return { chrome, edge: versions && versions.edge ? parseInt(versions.edge, 10) : chrome, opera };
+  return { chrome, edge: versions && versions.edge ? parseInt(versions.edge, 10) : chrome, opera, vivaldi: versions && versions.vivaldi ? parseInt(versions.vivaldi, 10) : chrome };
 }
 // Brave memakai UA yang identik dengan Chrome (memang begitu aslinya). Opera: OPR/<versi Opera>.
 async function updateVersions() {
   const r = await fetch('https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json', { signal: AbortSignal.timeout(12000) });
   const j = await r.json();
   const chrome = j.channels.Stable.version, major = parseInt(chrome, 10);
-  versions = { chrome, edge: chrome, brave: chrome, opera: `${major - 15}.0.0.0`, updatedAt: new Date().toISOString() };
+  versions = { chrome, edge: chrome, brave: chrome, opera: `${major - 15}.0.0.0`, 'opera-gx': `${major - 15}.0.0.0`, vivaldi: chrome, updatedAt: new Date().toISOString() };
   fs.writeFileSync(VERS_FILE, JSON.stringify(versions, null, 2));
   return versions;
 }
@@ -694,7 +789,8 @@ function buildUA(browser, osKey, deviceModel) {
   const full = [{ brand: 'Not.A/Brand', version: '24.0.0.0' }, { brand: 'Chromium', version: `${m.chrome}.0.0.0` }];
   const add = (brand, v) => { brands.push({ brand, version: String(v) }); full.push({ brand, version: `${v}.0.0.0` }); };
   if (!isMobile && browser === 'edge') { ua += ` Edg/${m.edge}.0.0.0`; add('Microsoft Edge', m.edge); }
-  else if (!isMobile && browser === 'opera') { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
+  else if (!isMobile && (browser === 'opera' || browser === 'opera-gx')) { ua += ` OPR/${m.opera}.0.0.0`; add('Opera', m.opera); }
+  else if (!isMobile && browser === 'vivaldi') { ua += ` Vivaldi/${m.vivaldi}.0.0.0`; add('Vivaldi', m.vivaldi); }
   else if (browser === 'brave') add('Brave', m.chrome);
   else add('Google Chrome', m.chrome);
   const meta = {
@@ -904,6 +1000,15 @@ require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => 
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
 const SERVER_VERSION = 4;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
+app.get('/api/browsers', (req, res) => res.json({ browsers: detectBrowsers(), defaultBrowser: loadSettings().defaultBrowser }));
+app.get('/api/settings', (req, res) => res.json(loadSettings()));
+app.put('/api/settings', (req, res) => {
+  const b = normBrowser(req.body && req.body.defaultBrowser);
+  if (!b) return res.status(400).json({ error: 'Browser tidak dikenal' });
+  if (!findBrowserExecutable(b)) return res.status(400).json({ error: `${browserLabel(b)} tidak terinstall di PC ini` });
+  saveSettings({ defaultBrowser: b });
+  res.json(loadSettings());
+});
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
   const os = OS_PRESETS[req.query.os] ? req.query.os : HOST_OS;
@@ -1182,13 +1287,14 @@ app.post('/api/profiles', (req, res) => {
     id: crypto.randomUUID(),
     seed: Math.floor(Math.random() * 200) + 1,
     createdAt: new Date().toISOString(),
-    width: 1366, height: 768, browser: 'chrome',
+    width: 1366, height: 768, browser: '',
     canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
     ...pick(req.body),
   };
   if ('country' in p) p.country = normCountry(p.country);
   if ('startUrl' in p) p.startUrl = normStartUrls(p.startUrl);
   if ('zoom' in p) p.zoom = normZoom(p.zoom);
+  p.browser = normBrowser(p.browser);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1203,6 +1309,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('country' in patch) patch.country = normCountry(patch.country);
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
+  if ('browser' in patch) patch.browser = normBrowser(patch.browser);
   if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) {
     delete list[i].lastUrls;
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
@@ -1228,38 +1335,29 @@ app.delete('/api/profiles/:id', async (req, res) => {
   res.status(204).end();
 });
 
-function findChromeExecutable() {
-  const candidates = process.platform === 'win32'
-    ? [
-        path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      ]
-    : process.platform === 'darwin'
-      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-      : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
-}
+function findChromeExecutable() { return findBrowserExecutable('chrome'); }
+function findEdgeExecutable() { return findBrowserExecutable('edge'); }
 
-function findEdgeExecutable() {
-  const candidates = process.platform === 'win32'
-    ? [
-        path.join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-      ]
-    : process.platform === 'darwin'
-      ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
-      : ['/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable'];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
-}
-
-// Tentukan channel browser yang sama persis untuk Start dan Login Manual agar pilihan browser & kunci cookie selalu konsisten.
-// Pilihan Chrome tetap memakai Chrome (bukan dialihkan ke Edge). Untuk ekstensi + Widevine DRM (Spotify), pilih browser Edge.
-function resolveBrowserChannel(profile, extArgs) {
-  if (profile.browser === 'edge') return 'msedge';
-  if (profile.browser === 'chrome' && !extArgs) return 'chrome';
-  return undefined;
+// Tentukan executable/channel untuk Start. Chrome & Edge memakai channel Playwright
+// seperti perilaku lama (kunci cookie & Widevine konsisten dengan Login Manual;
+// Chrome+ekstensi tetap Chromium bawaan Playwright). Brave/Opera/Opera GX/Vivaldi
+// memakai executablePath hasil deteksi. Bila browser pilihan profil tidak terinstall:
+// fallback default global -> Chrome terdeteksi -> Chromium bawaan Playwright.
+function resolveLaunchExecutable(profile, extArgs) {
+  const wanted = effectiveBrowser(profile);
+  const chain = [...new Set([wanted, loadSettings().defaultBrowser, 'chrome'])];
+  for (const id of chain) {
+    if (id === 'edge') { if (findBrowserExecutable('edge')) return { channel: 'msedge' }; continue; }
+    if (id === 'chrome') {
+      if (extArgs) return null; // perilaku lama: ekstensi di Chrome memakai Chromium bawaan
+      if (findBrowserExecutable('chrome')) return { channel: 'chrome' };
+      continue;
+    }
+    const exe = findBrowserExecutable(id);
+    if (exe) return { executablePath: exe };
+    console.warn(`Browser ${browserLabel(id)} tidak terinstall, mencoba fallback berikutnya.`);
+  }
+  return null; // Chromium bawaan Playwright
 }
 
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
@@ -1270,15 +1368,15 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
 
-  const reqBrowser = req.body && ['chrome', 'edge'].includes(req.body.browser) ? req.body.browser : null;
+  const reqBrowser = req.body && BROWSER_IDS.includes(req.body.browser) ? req.body.browser : null;
   if (reqBrowser && p.browser !== reqBrowser) {
     p.browser = reqBrowser;
     save(list);
   }
-  const useEdge = reqBrowser ? reqBrowser === 'edge' : resolveBrowserChannel(p, extensionArgs(p)) === 'msedge';
-  const exe = useEdge ? findEdgeExecutable() : findChromeExecutable();
+  const loginBrowser = reqBrowser || effectiveBrowser(p);
+  const exe = findBrowserExecutable(loginBrowser);
   if (!exe) {
-    return res.status(404).json({ error: `${useEdge ? 'Microsoft Edge' : 'Google Chrome'} tidak ditemukan di PC ini.` });
+    return res.status(404).json({ error: `${browserLabel(loginBrowser)} tidak ditemukan di PC ini. Install dulu atau pilih browser lain.` });
   }
 
   const profileDir = path.join(PROFILES_DIR, p.id);
@@ -1472,7 +1570,7 @@ app.get('/api/backup', async (req, res) => {
   for (const p of profiles) { const c = readCookies(p.id); if (c.length) cookies[p.id] = c; }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
-  res.json({ app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies });
+  res.json({ app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings() });
 });
 
 app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
@@ -1492,6 +1590,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (Array.isArray(ck)) writeCookies(prof.id, ck);
   }
   save(list);
+  if (b.settings && normBrowser(b.settings.defaultBrowser)) saveSettings({ defaultBrowser: b.settings.defaultBrowser });
   res.json({ added, updated, skipped, total: list.length });
 });
 

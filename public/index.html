@@ -167,6 +167,7 @@
   <h1>🧭 Profile Manager</h1>
   <div class="hdr">
     <span class="mut" id="verInfo"></span>
+    <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mut);font-size:12px">Browser default <select id="defaultBrowserSel" title="Browser bawaan untuk profil yang belum memilih browser sendiri"></select></label>
     <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
     <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
     <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -229,13 +230,12 @@
         <div class="edlg-pane" data-epane="browser">
           <h3>Browser &amp; Fingerprint
             <span style="display:flex;gap:6px;align-items:center">
-              <select name="browser" id="browserSel">
-                <option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="opera">Opera</option>
-              </select>
+              <select name="browser" id="browserSel" title="Browser yang dipakai profil ini saat Start & Login Manual"></select>
               <select name="os" id="osSel"><option value="">OS komputer ini</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option><option value="android">📱 Android (Mobile)</option><option value="ios">📱 iPhone (iOS)</option></select>
               <button type="button" class="sec" id="randBtn">🎲 Acak</button>
             </span>
           </h3>
+          <div id="browserNote" class="note" style="display:none"></div>
           <div id="osNote" class="note" style="display:none;border-color:var(--warn)"></div>
           <div class="ua" id="uaPrev"></div>
           <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
@@ -430,7 +430,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 4) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: 'chrome', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0 };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0 };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -494,9 +494,44 @@ $('#lookBtn').onclick = openLookDlg;
 
 // ---- Daftar profil & pengelompokan negara ----
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera' };
+const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX', vivaldi: 'Vivaldi' };
+let browserList = [], defaultBrowser = 'chrome';
+const effBrowser = (p) => (p && BR[p.browser]) ? p.browser : defaultBrowser;
+const browserInstalled = (id) => { const b = browserList.find((x) => x.id === id); return !b || b.installed; };
+function fillBrowserSelects() {
+  const opts = (withDefault) => (withDefault ? `<option value="">Ikuti default (${BR[defaultBrowser] || defaultBrowser})</option>` : '') +
+    browserList.map((b) => `<option value="${b.id}"${b.installed ? '' : ' disabled'}>${BR[b.id] || b.label}${b.installed ? '' : ' (tidak terinstall)'}</option>`).join('');
+  const sel = $('#browserSel'); const cur = sel.value;
+  sel.innerHTML = opts(true); sel.value = cur;
+  const dsel = $('#defaultBrowserSel'); dsel.innerHTML = opts(false); dsel.value = defaultBrowser;
+  updateBrowserNote();
+}
+function updateBrowserNote() {
+  const n = $('#browserNote'); if (!n) return;
+  const v = $('#browserSel').value || defaultBrowser;
+  if (!browserInstalled(v)) {
+    n.style.display = 'block'; n.style.borderColor = 'var(--warn)';
+    n.textContent = `⚠ ${BR[v] || v} tidak terinstall di PC ini. Saat Start akan dipakai browser default/Chrome yang tersedia.`;
+  } else n.style.display = 'none';
+}
+async function loadBrowsers() {
+  try {
+    const r = await api('/api/browsers');
+    browserList = r.browsers || []; defaultBrowser = r.defaultBrowser || 'chrome';
+  } catch (e) {
+    browserList = Object.keys(BR).map((id) => ({ id, label: BR[id], installed: true }));
+  }
+  fillBrowserSelects();
+}
+$('#defaultBrowserSel').onchange = async (e) => {
+  try {
+    const r = await api('/api/settings', 'PUT', { defaultBrowser: e.target.value });
+    defaultBrowser = r.defaultBrowser; fillBrowserSelects(); refresh();
+    toast(`Browser default: ${BR[defaultBrowser] || defaultBrowser}`);
+  } catch (err) { alert(err.message); e.target.value = defaultBrowser; }
+};
 let vers = null;
-const brVer = (b) => vers ? (vers[b === 'brave' ? 'chrome' : b] || '') : '';
+const brVer = (b) => vers ? (vers[b === 'brave' || b === 'vivaldi' ? 'chrome' : b] || '') : '';
 const flag = (cc) => cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '🌐';
 
 const COUNTRY_NAMES = {
@@ -639,7 +674,7 @@ function profileRow(p) {
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
       <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
-    <td>${p.browser ? `<span class="chip">${BR[p.browser] || p.browser} ${brVer(p.browser)}</span>` : '<span class="mut">custom</span>'}</td>
+    <td><span class="chip" title="${p.browser ? 'Browser profil ini' : 'Mengikuti browser default'}">${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browser ? '' : ' · default'}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
     <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
@@ -770,33 +805,29 @@ async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST');
 function manualLoginDlg(id) {
   const p = profiles.find((x) => x.id === id);
   if (!p) return;
-  const cur = p.browser === 'edge' ? 'edge' : 'chrome';
+  const cur = effBrowser(p);
   const hasExt = Array.isArray(p.extensions) && p.extensions.length > 0;
   const d = document.createElement('dialog');
-  d.style.width = '440px';
+  d.style.width = '480px';
+  const btns = (browserList.length ? browserList : Object.keys(BR).map((id) => ({ id, installed: true }))).map((b) => `
+      <button type="button" class="${cur === b.id ? '' : 'sec'}" data-br="${b.id}" ${b.installed ? '' : 'disabled'} style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px${b.installed ? '' : ';opacity:.45;cursor:not-allowed'}">
+        <span style="font-size:14px;font-weight:700">${BR[b.id] || b.label}${cur === b.id ? ' ✓' : ''}</span>
+        <span style="font-size:11px;opacity:.85;font-weight:400">${b.installed ? 'Terinstall di PC ini' : 'Tidak terinstall'}</span>
+      </button>`).join('');
   d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🔑 Login Manual — ${esc(p.name)}</div>
     <div class="mut" style="margin-bottom:12px">Pilih browser untuk masuk akun (Google, Spotify, dll.). Browser yang dipilih otomatis disimpan untuk profil ini agar saat klik <b>Start</b> akun tetap terhubung.</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
-      <button type="button" class="${cur === 'chrome' ? '' : 'sec'}" data-br="chrome" style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px">
-        <span style="font-size:14px;font-weight:700">Google Chrome${cur === 'chrome' ? ' ✓' : ''}</span>
-        <span style="font-size:11px;opacity:.85;font-weight:400">Cocok untuk Import Chrome &amp; Spotify (tanpa ekstensi)</span>
-      </button>
-      <button type="button" class="${cur === 'edge' ? '' : 'sec'}" data-br="edge" style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px">
-        <span style="font-size:14px;font-weight:700">Microsoft Edge${cur === 'edge' ? ' ✓' : ''}</span>
-        <span style="font-size:11px;opacity:.85;font-weight:400">Cocok untuk Spotify + Ekstensi sekaligus</span>
-      </button>
-    </div>
-    ${hasExt ? '<div class="note" style="margin-bottom:10px;border-color:var(--warn)">ℹ Profil ini memakai ekstensi. Disarankan pilih <b>Microsoft Edge</b> agar ekstensi &amp; Spotify sama-sama jalan.</div>' : ''}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">${btns}</div>
+    ${hasExt ? '<div class="note" style="margin-bottom:10px;border-color:var(--warn)">ℹ Profil ini memakai ekstensi. Di Chrome ekstensi memakai Chromium bawaan; Edge/Brave/Opera/Vivaldi memakai browser aslinya.</div>' : ''}
     <div style="display:flex;justify-content:flex-end"><button type="button" class="sec" data-v="0">Batal</button></div>`;
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const brBtn = e.target.closest('[data-br]');
-    if (brBtn) {
+    if (brBtn && !brBtn.disabled) {
       const browser = brBtn.dataset.br;
       close();
       try {
         await api(`/api/profiles/${id}/manual-login`, 'POST', { browser });
-        toast(`🔑 Login Manual dibuka di ${browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome'}. Tutup jendela setelah selesai login, lalu klik Start.`);
+        toast(`🔑 Login Manual dibuka di ${BR[browser] || browser}. Tutup jendela setelah selesai login, lalu klik Start.`);
       } catch (err) { alert(err.message); }
       refresh();
       return;
@@ -1136,10 +1167,10 @@ $('#form').elements.followScreen.onchange = syncScreen;
 function showUA() { syncScreen(); $('#uaPrev').textContent = 'User-Agent: ' + ($('#form').elements.userAgent.value || '(default Chromium)'); }
 async function refreshUA() {
   const f = $('#form').elements;
-  try { const r = await api(`/api/ua?browser=${f.browser.value}&os=${f.os.value}`); f.userAgent.value = r.userAgent; f.platform.value = r.platform; } catch (e) {}
+  try { const r = await api(`/api/ua?browser=${f.browser.value || defaultBrowser}&os=${f.os.value}`); f.userAgent.value = r.userAgent; f.platform.value = r.platform; } catch (e) {}
   showUA();
 }
-$('#browserSel').onchange = refreshUA;
+$('#browserSel').onchange = () => { updateBrowserNote(); refreshUA(); };
 $('#osSel').onchange = () => { updateOsNote(); randomize(); };
 
 let fpExtra = {};
@@ -1155,7 +1186,8 @@ function fill(p) {
 }
 async function randomize() {
   const f = $('#form').elements;
-  try { fill(await api(`/api/random?os=${f.os.value}&browser=${f.browser.value}`)); updateOsNote(); }
+  const keepBrowser = f.browser.value;
+  try { fill(await api(`/api/random?os=${f.os.value}&browser=${keepBrowser || defaultBrowser}`)); f.browser.value = keepBrowser; updateBrowserNote(); updateOsNote(); }
   catch (e) { alert('Gagal mengacak fingerprint: ' + e.message + '\nPastikan server.js versi terbaru.'); }
 }
 $('#randBtn').onclick = randomize;
@@ -1183,7 +1215,7 @@ async function edit(id) {
     const p = profiles.find((x) => x.id === id);
     const c = profileCountry(p);
     $('#dlgTitle').textContent = `Edit Profil — ${p.name}`;
-    $('#dlgSub').textContent = `${c ? flag(c) + ' ' + countryName(c) + ' · ' : ''}${BR[p.browser] || p.browser || 'custom'}${p.zoom ? ' · ' + p.zoom + '%' : ''}`;
+    $('#dlgSub').textContent = `${c ? flag(c) + ' ' + countryName(c) + ' · ' : ''}${BR[effBrowser(p)] || effBrowser(p)}${p.browser ? '' : ' (default)'}${p.zoom ? ' · ' + p.zoom + '%' : ''}`;
     fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
       if (!el.name) continue;
@@ -1193,7 +1225,7 @@ async function edit(id) {
     fpExtra = pickExtra(p);
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
-    syncMode(); showUA(); updateOsNote();
+    syncMode(); showUA(); updateOsNote(); updateBrowserNote();
   } else {
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
     pendingCountry = null;
@@ -1236,7 +1268,7 @@ $('#form').onsubmit = async (e) => {
   $('#dlg').close(); refresh();
 };
 
-loadVers().then(refresh).then(() => { if (profiles.length) checkAll(); });
+loadBrowsers().then(loadVers).then(refresh).then(() => { if (profiles.length) checkAll(); });
 setInterval(refresh, 4000);
 setInterval(() => profiles.length && checkAll(), 5 * 60 * 1000);
 </script>
