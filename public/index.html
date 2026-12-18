@@ -700,6 +700,7 @@ function profileRow(p) {
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
       <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
+      <button class="sec" onclick="clearHistory('${p.id}')" ${p.running || p.manualLogin || p.timer ? 'disabled title="Tutup profil dulu untuk menghapus history + cache"' : 'title="Hapus history + cache profil ini (login/cookies tetap aman)"'}>🧹 History</button>
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
@@ -829,6 +830,28 @@ async function toggleBrowserLock(id) {
     renderDashboard();
     return r;
   } catch (e) { alert(e.message); return null; }
+}
+// ---- Hapus History + cache per profil (login tetap aman) ----
+function fmtBytes(n) {
+  if (!n) return '0 MB';
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+async function clearHistory(id) {
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return;
+  if (p.running || p.manualLogin || p.timer) { alert('Profil ini sedang terbuka. Tutup profil dulu (Stop / tutup jendela Login Manual), lalu klik Hapus History lagi.'); return; }
+  if (!await askConfirm(`Hapus history + cache profil "${p.name}"?\n\nYang dihapus: riwayat browsing (history) dan cache profil ini saja.\nYang TIDAK dihapus: cookies/login, bookmark, password, dan ekstensi — akun tetap terhubung.`)) return;
+  try {
+    const r = await api(`/api/profiles/${id}/clear-history`, 'POST');
+    const errs = (r.errors || []).map((e) => e.error || e.path);
+    if (errs.length) {
+      alert(`History + cache profil "${p.name}" sebagian terhapus: ${fmtBytes(r.freedBytes)} dibebaskan (${r.removed} item).\n\nYang gagal:\n- ${errs.join('\n- ')}`);
+    } else {
+      toast(`🧹 History + cache "${p.name}" terhapus — ${fmtBytes(r.freedBytes)} dibebaskan. Login tetap aman.`);
+    }
+  } catch (e) { alert(e.message); }
+  refresh();
 }
 function gpuName(r) {
   const m = /ANGLE \([^,]*,\s*(.*?)(?:\s+Direct3D|\s*\/PCIe|,\s*OpenGL|\s*\(|,|\))/.exec(r || '');

@@ -101,3 +101,22 @@ Edge/browser lain:
   dan jam refresh terakhir.
 - Refresh **jeda otomatis** saat dialog/modal terbuka atau saat sedang fokus
   mengetik/memilih di input, lalu lanjut setelahnya — edit form tidak diganggu.
+
+## Hapus History + cache per profil (🧹)
+
+Tombol **🧹 History** di daftar profil menghapus **history + cache profil
+itu saja**, setelah konfirmasi. Login tetap aman.
+
+- **Dihapus:** file `History` (+journal), `Visited Links`, `Top Sites`,
+  `Shortcuts`, dan folder cache (`Cache`, `Code Cache`, `GPUCache`,
+  `DawnCache`/`GrShaderCache`/`ShaderCache`, `Service Worker/CacheStorage`
+  & `ScriptCache`, `blob_storage`, `Media Cache`) di dalam folder profil
+  (`data/profiles/<id>`, termasuk subfolder `Default/` bila ada).
+- **Tidak dihapus:** cookies/login, bookmark, password/autofill
+  (`Login Data`, `Web Data`), ekstensi, `Local Storage`/`Session Storage`,
+  `IndexedDB`, `Preferences`, dan `Favicons` (sengaja dipertahankan agar
+  ikon bookmark tetap tampil).
+- Profil yang sedang terbuka (Start/Login Manual/timer aktif) ditolak:
+  tutup profil dulu. File yang terkunci browser di luar aplikasi dilaporkan
+  per file, file lain tetap dihapus, dan UI menampilkan berapa MB yang
+  dibebaskan.

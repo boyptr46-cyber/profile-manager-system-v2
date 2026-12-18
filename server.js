@@ -1434,6 +1434,118 @@ app.post('/api/profiles/:id/browser-lock', (req, res) => {
   res.json(withStatus(list[i]));
 });
 
+// ---------- Hapus History + cache per profil (v2) ----------
+// Hanya history & cache di user-data-dir profil ini yang dihapus; cookies/
+// login, bookmark, password, ekstensi, Local/Session Storage, IndexedDB,
+// Preferences, Web Data, dan Favicons TIDAK disentuh (login tetap aman,
+// ikon bookmark tetap ada). Pencarian rekursif terbatas dengan allowlist
+// nama persis (struktur bisa root/Default/beda antar-browser), symlink
+// tidak diikuti, dan semua target wajib di dalam folder profil terdaftar.
+const CLEAR_HISTORY_FILES = new Set([
+  'History', 'History-journal', 'Visited Links',
+  'Top Sites', 'Top Sites-journal', 'Shortcuts', 'Shortcuts-journal',
+]);
+const CLEAR_CACHE_DIRS = new Set([
+  'Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'DawnGraphiteCache',
+  'DawnWebGPUCache', 'GrShaderCache', 'ShaderCache', 'CacheStorage',
+  'ScriptCache', 'blob_storage', 'Media Cache',
+]);
+// Folder yang tidak perlu dimasuki saat mencari target (isinya dipertahankan).
+// 'Service Worker' sengaja TIDAK di sini: CacheStorage/ScriptCache di
+// dalamnya adalah target, file lain di dalamnya tidak disentuh.
+const CLEAR_SKIP_DIRS = new Set([
+  'Extensions', 'Local Extension Settings', 'Sync Extension Settings',
+  'Local Storage', 'Session Storage', 'IndexedDB', 'WidevineCdm',
+  'Network', 'File System', 'databases', 'shared_proto_db',
+]);
+
+function dirSizeNoFollow(p) {
+  let total = 0;
+  let st;
+  try { st = fs.lstatSync(p); } catch (e) { return 0; }
+  if (st.isSymbolicLink() || st.isFile()) return st.size || 0;
+  if (!st.isDirectory()) return 0;
+  let names = [];
+  try { names = fs.readdirSync(p); } catch (e) { return 0; }
+  for (const n of names) total += dirSizeNoFollow(path.join(p, n));
+  return total;
+}
+
+function collectClearTargets(root) {
+  const targets = [];
+  const walk = (dir, depth) => {
+    if (depth > 5) return;
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isSymbolicLink()) continue; // jangan ikuti/hapus lewat symlink
+      if (ent.isDirectory()) {
+        if (CLEAR_CACHE_DIRS.has(ent.name)) { targets.push(full); continue; }
+        if (CLEAR_SKIP_DIRS.has(ent.name)) continue;
+        walk(full, depth + 1);
+      } else if (ent.isFile() && CLEAR_HISTORY_FILES.has(ent.name)) {
+        targets.push(full);
+      }
+    }
+  };
+  walk(root, 0);
+  return targets;
+}
+
+app.post('/api/profiles/:id/clear-history', (req, res) => {
+  const p = load().find((x) => x.id === req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  if (running.has(p.id) || manualRunning.has(p.id)) {
+    return res.status(409).json({ error: 'Profil ini sedang terbuka. Tutup profil dulu (Stop / tutup jendela Login Manual), lalu klik Hapus History lagi.' });
+  }
+  if (timers.has(p.id)) {
+    return res.status(409).json({ error: 'Timer profil ini sedang aktif. Matikan timer / Stop profil dulu, lalu klik Hapus History lagi.' });
+  }
+  const profilesRoot = path.resolve(PROFILES_DIR);
+  const profileDir = path.resolve(profilesRoot, p.id);
+  if (profileDir !== profilesRoot && !profileDir.startsWith(profilesRoot + path.sep)) {
+    return res.status(400).json({ error: 'Folder profil tidak valid.' });
+  }
+  if (!fs.existsSync(profileDir)) {
+    return res.json({ ok: true, removed: 0, freedBytes: 0, errors: [], note: 'Folder profil belum ada (profil belum pernah dibuka).' });
+  }
+  // Tolak bila folder profil sendiri berupa symlink keluar dari PROFILES_DIR.
+  try {
+    const realRoot = fs.realpathSync(profilesRoot);
+    const realDir = fs.realpathSync(profileDir);
+    if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) {
+      return res.status(400).json({ error: 'Folder profil menunjuk ke luar folder data; penghapusan dibatalkan demi keamanan.' });
+    }
+  } catch (e) {
+    return res.status(500).json({ error: 'Tidak bisa memeriksa folder profil: ' + String(e.message || e).split('\n')[0] });
+  }
+
+  const targets = collectClearTargets(profileDir)
+    .filter((t) => path.resolve(t).startsWith(profileDir + path.sep));
+  let removed = 0;
+  let freedBytes = 0;
+  const errors = [];
+  for (const t of targets) {
+    const size = dirSizeNoFollow(t);
+    try {
+      fs.rmSync(t, { recursive: true, force: false, maxRetries: 2, retryDelay: 200 });
+      removed++;
+      freedBytes += size;
+    } catch (e) {
+      const rel = path.relative(profileDir, t);
+      const locked = ['EBUSY', 'EPERM', 'EACCES'].includes(e.code);
+      errors.push({
+        path: rel,
+        error: locked
+          ? `${rel} terkunci (mungkin browser profil ini masih terbuka di luar aplikasi). Tutup browser itu lalu coba lagi.`
+          : `${rel}: ${String(e.message || e).split('\n')[0]}`,
+      });
+    }
+  }
+  res.json({ ok: errors.length === 0, removed, freedBytes, errors });
+});
+
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const list = load();
   const idx = list.findIndex((x) => x.id === req.params.id);
