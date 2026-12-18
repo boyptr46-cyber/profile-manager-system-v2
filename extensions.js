@@ -25,7 +25,7 @@ const CATALOG = [
   { id: 'kbfnbcaeplbcioakkpcpgfkobkghlhen', name: 'Grammarly', desc: 'Pemeriksa tata bahasa' },
 ];
 
-module.exports = function setupExtensions({ app, load, save, DATA_DIR, chromeMajor }) {
+module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor }) {
   const EXT_DIR = path.join(DATA_DIR, 'extensions');
   const SOURCES_FILE = path.join(EXT_DIR, '.local-sources.json');
   fs.mkdirSync(EXT_DIR, { recursive: true });
@@ -73,6 +73,49 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, chromeMaj
   }
   const installed = () => fs.readdirSync(EXT_DIR).filter(validId).map(readExt).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 
+  // ID browser ekstensi dari manifest key (ekstensi Store) bila ada.
+  function browserIdOfManifest(m) {
+    try {
+      if (!m || !m.key) return null;
+      const der = Buffer.from(String(m.key), 'base64');
+      const hex = crypto.createHash('sha256').update(der).digest('hex').slice(0, 32);
+      return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
+    } catch (e) { return null; }
+  }
+  function manifestOf(dir) {
+    try { return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8').replace(/^\uFEFF/, '')); }
+    catch (e) { return null; }
+  }
+  // ID ekstensi yang sudah terpasang LANGSUNG di profil (dari Web Store di
+  // browser): folder Default/Extensions/<id> (atau Extensions/<id>).
+  function directInstalledIds(profileDir) {
+    const ids = new Set();
+    if (!profileDir) return ids;
+    for (const sub of [path.join('Default', 'Extensions'), 'Extensions']) {
+      try {
+        for (const name of fs.readdirSync(path.join(profileDir, sub))) {
+          if (/^[a-p]{32}$/.test(name)) ids.add(name);
+        }
+      } catch (e) {}
+    }
+    return ids;
+  }
+  // Folder ekstensi suntik yang perlu dimuat untuk profil ini. Ekstensi
+  // yang ID browser-nya sudah terpasang langsung di profil TIDAK disuntik
+  // duplikat (versi langsung yang menang, storage-nya sama-sama di profil).
+  function injectDirs(profile, profileDir) {
+    const direct = directInstalledIds(profileDir);
+    const dirs = [];
+    for (const id of (profile.extensions || []).filter(validId)) {
+      const dir = extDir(id);
+      if (!fs.existsSync(path.join(dir, 'manifest.json'))) continue;
+      const bid = /^[a-p]{32}$/.test(id) ? id : browserIdOfManifest(manifestOf(dir));
+      if (bid && direct.has(bid)) continue;
+      dirs.push(dir);
+    }
+    return dirs;
+  }
+
   function findManifestRoot(baseDir) {
     if (fs.existsSync(path.join(baseDir, 'manifest.json'))) return baseDir;
     const entries = fs.readdirSync(baseDir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== '__MACOSX');
@@ -93,11 +136,21 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, chromeMaj
       if (!m || typeof m !== 'object' || !m.manifest_version) {
         throw new Error('manifest.json tidak memiliki manifest_version.');
       }
+      // Upload ulang ekstensi lokal yang sama (nama manifest sama, satu
+      // kandidat) memakai ulang ID lama agar storage/akun di profil tidak
+      // mulai dari nol. ID baru hanya bila benar-benar ekstensi berbeda.
+      let reusedId = null;
+      if (!fixedId && !sourcePath) {
+        const sameName = installed().filter((e) => e.local && e.name === (m.name || ''));
+        if (sameName.length === 1) reusedId = sameName[0].id;
+      }
       const id = fixedId && validId(fixedId)
         ? fixedId
-        : sourcePath
-          ? 'local-' + crypto.createHash('sha1').update(path.resolve(sourcePath).toLowerCase()).digest('hex').slice(0, 16)
-          : 'local-' + crypto.randomBytes(8).toString('hex');
+        : reusedId
+          ? reusedId
+          : sourcePath
+            ? 'local-' + crypto.createHash('sha1').update(path.resolve(sourcePath).toLowerCase()).digest('hex').slice(0, 16)
+            : 'local-' + crypto.randomBytes(8).toString('hex');
       const target = extDir(id);
       fs.rmSync(target, { recursive: true, force: true });
       if (root === tmpDir) {
@@ -113,6 +166,7 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, chromeMaj
       }
       const info = readExt(id);
       if (!info) throw new Error('Gagal membaca manifest.json ekstensi.');
+      if (reusedId) info.reusedId = true; // update: ID & data profil dipertahankan
       return info;
     } catch (e) {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -274,12 +328,102 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, chromeMaj
     res.json({ updated: n });
   });
 
-  // Argumen Chromium untuk memuat ekstensi profil (hanya jika tidak headless).
-  return function extensionArgs(profile) {
+  // --- Backup data ekstensi (folder kode + storage per profil) ---
+  // Storage ekstensi (akun/wallet) ada di user-data-dir profil:
+  // Local/Sync Extension Settings/<id> dan IndexedDB/chrome-extension_<id>_*.
+  // File backup berisi data ini bersifat SANGAT sensitif (wallet/2FA).
+  const EXT_BACKUP_MAX = 150 * 1024 * 1024;
+  function zipDirB64(dir) {
+    const zip = new AdmZip();
+    zip.addLocalFolder(dir);
+    return zip.toBuffer().toString('base64');
+  }
+  function collectExtBackup(profiles) {
+    let total = 0; const skipped = [];
+    const pack = (dir) => {
+      try {
+        if (!fs.existsSync(dir)) return null;
+        const b64 = zipDirB64(dir);
+        total += b64.length;
+        if (total > EXT_BACKUP_MAX) { skipped.push(path.basename(dir)); return null; }
+        return b64;
+      } catch (e) { skipped.push(path.basename(dir)); return null; }
+    };
+    const extensions = {};
+    for (const e of installed()) { const b = pack(extDir(e.id)); if (b) extensions[e.id] = b; }
+    const storage = {};
+    for (const p of profiles || []) {
+      if (!p || !/^[\w-]{1,64}$/.test(p.id) || !PROFILES_DIR) continue;
+      const base = path.join(PROFILES_DIR, p.id);
+      const parts = {};
+      for (const sub of ['Local Extension Settings', 'Sync Extension Settings']) {
+        for (const root of [path.join(base, 'Default', sub), path.join(base, sub)]) {
+          try {
+            for (const name of fs.readdirSync(root)) {
+              const b = pack(path.join(root, name));
+              if (b) parts[`${sub}/${name}`] = b;
+            }
+          } catch (e) {}
+        }
+      }
+      for (const root of [path.join(base, 'Default', 'IndexedDB'), path.join(base, 'IndexedDB')]) {
+        try {
+          for (const name of fs.readdirSync(root)) {
+            if (!name.startsWith('chrome-extension_')) continue;
+            const full = path.join(root, name);
+            if (fs.statSync(full).isDirectory()) { const b = pack(full); if (b) parts[`IndexedDB/${name}`] = b; }
+          }
+        } catch (e) {}
+      }
+      if (Object.keys(parts).length) storage[p.id] = parts;
+    }
+    return { extensions, storage, skipped };
+  }
+  function restoreExtBackup(data, allowedProfileIds) {
+    let extCount = 0, storageCount = 0;
+    const unpack = (b64, dest) => {
+      const resolved = path.resolve(dest);
+      fs.rmSync(resolved, { recursive: true, force: true });
+      fs.mkdirSync(resolved, { recursive: true });
+      const zip = new AdmZip(Buffer.from(String(b64 || ''), 'base64'));
+      for (const entry of zip.getEntries()) {
+        const rel = entry.entryName.replace(/\\/g, '/');
+        if (!rel || rel.split('/').some((seg) => seg === '..')) continue;
+        const out = path.resolve(resolved, rel);
+        if (!out.startsWith(resolved + path.sep) && out !== resolved) continue;
+        if (entry.isDirectory) fs.mkdirSync(out, { recursive: true });
+        else { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, entry.getData()); }
+      }
+    };
+    for (const [id, b64] of Object.entries((data && data.extensions) || {})) {
+      if (!validId(id)) continue;
+      try { unpack(b64, extDir(id)); extCount++; } catch (e) {}
+    }
+    for (const [pid, parts] of Object.entries((data && data.storage) || {})) {
+      if (!/^[\w-]{1,64}$/.test(pid) || !PROFILES_DIR) continue;
+      if (allowedProfileIds && !allowedProfileIds.has(pid)) continue;
+      for (const [rel, b64] of Object.entries(parts || {})) {
+        const segs = rel.split('/');
+        if (segs.length !== 2 || segs.some((x) => !x || x === '.' || x === '..')) continue;
+        const dest = segs[0] === 'IndexedDB'
+          ? path.join(PROFILES_DIR, pid, 'Default', 'IndexedDB', segs[1])
+          : path.join(PROFILES_DIR, pid, 'Default', segs[0], segs[1]);
+        try { unpack(b64, dest); storageCount++; } catch (e) {}
+      }
+    }
+    return { extCount, storageCount };
+  }
+
+  // Argumen Chromium untuk memuat ekstensi suntik profil (hanya jika tidak
+  // headless). TANPA --disable-extensions-except: ekstensi yang dipasang
+  // langsung di profil tetap jalan bersama ekstensi suntik dashboard.
+  function extensionArgs(profile, profileDir) {
     if (process.env.HEADLESS === '1') return null;
-    const dirs = (profile.extensions || []).filter(validId).map(extDir).filter((d) => fs.existsSync(path.join(d, 'manifest.json')));
+    const dirs = injectDirs(profile, profileDir || (PROFILES_DIR && profile.id ? path.join(PROFILES_DIR, profile.id) : null));
     if (!dirs.length) return null;
-    const j = dirs.join(',');
-    return [`--disable-extensions-except=${j}`, `--load-extension=${j}`];
-  };
+    return [`--load-extension=${dirs.join(',')}`];
+  }
+  extensionArgs.collectExtBackup = collectExtBackup;
+  extensionArgs.restoreExtBackup = restoreExtBackup;
+  return extensionArgs;
 };

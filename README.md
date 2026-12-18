@@ -302,3 +302,33 @@ timer sebentar lagi mematikan profil. Mode Ringan tidak menyentuh timer.
 ⚠ Refresh/restart memuat ulang tab: streaming bisa terputus dan pekerjaan
 belum tersimpan di tab itu bisa hilang (form terisi dideteksi dan dilewati
 di mode Ringan/Bertahap tahap pertama).
+
+## Ekstensi: suntik dashboard + pasang langsung
+
+- Ekstensi yang disuntik dari dashboard (tombol 🧩 Ekstensi) dan ekstensi
+  yang dipasang langsung di profil dari Web Store bisa jalan **bersamaan**
+  saat Start maupun Login Manual.
+- Bila ekstensi yang sama (ID sama) sudah terpasang langsung di profil,
+  versi langsung yang dipakai dan suntikannya dilewati agar tidak duplikat.
+  Data/akun ekstensi sama-sama tersimpan di folder profil.
+- **Update ekstensi aman:** tombol ↻ Update (Store), Reload (lokal dari
+  path), atau upload ulang ZIP/folder ekstensi lokal yang sama hanya
+  mengganti file kode ekstensi. Storage ekstensi di profil
+  (`Local Extension Settings`, IndexedDB ekstensi) dan cookies akun situs
+  tidak dihapus. Upload ulang ekstensi lokal dengan nama sama memakai ulang
+  ID lama agar akun di dalamnya tidak mulai dari nol.
+- Menghapus ekstensi dari dashboard melepasnya dari semua profil, tetapi
+  data ekstensi di folder profil tidak ikut terhapus; pasang lagi ekstensi
+  yang sama untuk memakai datanya kembali.
+- **Backup data ekstensi:** dialog Backup/Restore punya centang
+  "Sertakan data ekstensi" (bawaan aktif). Backup lalu membawa folder
+  ekstensi dashboard + storage ekstensi tiap profil, sehingga pindah RDP
+  akun/wallet/2FA ikut terbawa. File backup seperti itu **sangat sensitif**
+  (berisi wallet/2FA dan cookies): simpan aman, jangan dibagikan/di-commit.
+  Seed phrase wallet tetap wajib disimpan di luar aplikasi.
+- Catatan: Chrome dengan ekstensi suntik memakai Chromium bawaan Playwright
+  (agar ekstensi/Widevine jalan); browser lain memakai executable aslinya.
+
+## Log update
+
+Ringkasan semua update per tanggal ada di [CHANGELOG.md](CHANGELOG.md).

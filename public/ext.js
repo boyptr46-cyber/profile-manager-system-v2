@@ -73,7 +73,7 @@
         <div class="list" id="xInst"></div>
       </div>
     </div>
-    <div class="note" style="margin-top:12px">Ekstensi dipasang ke profil lewat tombol <b>Terpilih</b> (profil yang dicentang) atau <b>Semua</b>. Profil yang sedang berjalan: Stop lalu Start agar ekstensi aktif.</div>`;
+    <div class="note" style="margin-top:12px">Ekstensi suntik dashboard dan ekstensi yang dipasang langsung di profil bisa jalan <b>bersamaan</b> (Start &amp; Login Manual). Bila ekstensi yang sama sudah terpasang langsung di profil, versi langsung yang dipakai (tidak disuntik duplikat). Update ekstensi tidak menghapus akun/data ekstensi maupun cookies profil. Ekstensi dipasang ke profil lewat tombol <b>Terpilih</b> atau <b>Semua</b>. Profil yang sedang berjalan: Stop lalu Start agar ekstensi aktif.</div>`;
   document.body.appendChild(dlg);
 
   let exts = [], cat = [];
@@ -126,7 +126,7 @@
       }
       setDevStatus(`Mengunggah ${files.length} file ke Profile Manager…`);
       const ext = await api('/api/extensions/local-files', 'POST', { files });
-      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).`);
+      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).${ext.reusedId ? ' ID lama dipakai ulang, data/akun ekstensi di profil dipertahankan.' : ''}`);
       await load();
     } catch (e) {
       setDevStatus(e.message || String(e), true);
@@ -144,7 +144,7 @@
       setDevStatus(`Mengekstrak ${f.name}…`);
       const data = await fileToBase64(f);
       const ext = await api('/api/extensions/local-zip', 'POST', { filename: f.name, data });
-      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).`);
+      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).${ext.reusedId ? ' ID lama dipakai ulang, data/akun ekstensi di profil dipertahankan.' : ''}`);
       await load();
     } catch (e) {
       setDevStatus(e.message || String(e), true);
@@ -162,7 +162,7 @@
       setDevStatus('Memuat ekstensi dari folder lokal…');
       const ext = await api('/api/extensions/local-path', 'POST', { dir });
       $('#xPath').value = '';
-      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).`);
+      setDevStatus(`Berhasil memuat "${ext.name}" (v${ext.version || '-'}).${ext.reusedId ? ' ID lama dipakai ulang, data/akun ekstensi di profil dipertahankan.' : ''}`);
       await load();
     } catch (e) {
       setDevStatus(e.message || String(e), true);
@@ -198,6 +198,7 @@
         <button class="ok" data-act="add-all" data-id="${e.id}">+ Semua</button>
         <button class="sec" data-act="rm-sel" data-id="${e.id}">− Terpilih</button>
         <button class="sec" data-act="rm-all" data-id="${e.id}">− Semua</button>
+        ${e.local ? '' : `<button class="sec" data-act="update" data-id="${e.id}" title="Unduh versi terbaru dari Chrome Web Store; akun/data ekstensi & cookies profil tidak dihapus">↻ Update</button>`}
         ${e.sourcePath ? `<button class="sec" data-act="reload" data-id="${e.id}">↻ Reload</button>` : ''}
         <button class="bad" data-act="del" data-id="${e.id}">Hapus</button>
       </div></div>`).join('') : '<div class="empty">Belum ada ekstensi terpasang.</div>';
@@ -212,8 +213,12 @@
         await load(); return;
       }
       const id = b.dataset.id, act = b.dataset.act; if (!act) return;
-      if (act === 'del') {
-        if (!await askConfirm('Hapus ekstensi ini dari semua profil?')) return;
+      if (act === 'update') {
+        b.disabled = true; b.textContent = 'Mengunduh…';
+        const ext = await api('/api/extensions', 'POST', { id });
+        setDevStatus(`Ekstensi "${ext.name}" diperbarui ke v${ext.version || '-'}. Akun/data ekstensi & cookies profil tetap.`);
+      } else if (act === 'del') {
+        if (!await askConfirm('Hapus ekstensi ini dari dashboard dan semua profil?\n\nData/akun ekstensi di folder profil TIDAK ikut terhapus, dan cookies profil tetap. Pasang lagi ekstensi yang sama untuk memakai datanya kembali.')) return;
         await api(`/api/extensions/${id}`, 'DELETE');
       } else if (act === 'reload') {
         b.disabled = true; b.textContent = 'Reload…';

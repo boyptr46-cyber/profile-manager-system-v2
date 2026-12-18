@@ -1,0 +1,118 @@
+# Log Update — Profile Manager Versi 2
+
+Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
+pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
+
+## 2026-12-18
+
+### Duplikat menjadi Versi 2
+- Repo `profile-manager-system` diduplikat menjadi
+  `profile-manager-system-v2`. Semua renovasi dikerjakan di v2 saja; repo
+  asli tidak diubah.
+
+### Renovasi keamanan, data, auto-update — commit `d4a1b2d`
+- Simpan `profiles.json`/cookies atomik + backup rotasi 10 terakhir,
+  pemulihan otomatis dari backup valid bila file rusak.
+- Auto-update menunjuk repo v2, ada prompt konfirmasi, backup versi lama,
+  rollback `node update.js --rollback`.
+- Token sesi lokal otomatis (tanpa PIN harian), password proxy & cookies
+  terenkripsi, kunci di luar repo (`~/.profile-manager/secret.key`).
+- `.gitignore` menutup file sensitif; deteksi geo memakai HTTPS.
+- Cara pakai: seperti biasa; pindah RDP lewat Backup/Restore aplikasi.
+
+### Pilihan browser, kunci browser, auto refresh — commit `da1603d`, `80b93ec`
+- 6 browser umum: Chrome, Edge, Brave, Opera, Opera GX, Vivaldi. Browser
+  harus terinstall dulu di RDP; yang tidak terinstall ditandai dan tidak
+  bisa dipilih. Pilihan per profil + browser default global di header.
+- Kunci browser 🔒: Login Manual otomatis mengunci profil ke browser yang
+  dipakai login (mis. Chrome, bukan Edge). Start selalu browser terkunci;
+  bila browser terkunci tidak terinstall, muncul error jelas.
+- Auto refresh dashboard ON/OFF + interval 5/10/30/60 detik, jeda otomatis
+  saat dialog/edit terbuka.
+
+### Hapus history + cache per profil — commit `451bad5`
+- Tombol 🧹 History per profil dengan konfirmasi. Yang dihapus hanya
+  history + cache profil itu; cookies/login, bookmark, password, ekstensi
+  tetap aman. Profil yang sedang berjalan harus ditutup dulu.
+- Hasil menampilkan berapa MB yang dibebaskan.
+
+### Dashboard Profil Versi 2 — commit `ba0d214`, `0071a21`, `651470c`
+- Branding Profile Manager Versi 2, header terkelompok, toolbar rapi.
+- Opsi tampilan lama dipertahankan dan dikombinasikan: 8 tema warna
+  (Dark, Light, Ocean, Purple, Forest, Sunset, Midnight, Rose) dan
+  5 tata letak (Tabel Klasik, Ringkas, Kartu Grid, Sidebar Negara,
+  Minimalis) lewat tombol 🎨 Tampilan.
+- Kartu statistik (total profil/berjalan/terkunci/grup negara) dihilangkan
+  atas permintaan. Header dirapatkan agar ruang kosong di bawah judul
+  hilang dan daftar profil naik ke atas.
+
+### Edit Profil 5 tab — commit `d077adf`
+- Dialog Edit Profil/Profil Baru dibagi 5 tab: Umum, Browser &
+  Fingerprint, Proxy & Jaringan, Ekstensi & Data, Timer & Lainnya.
+- Semua field lama tetap ada; tombol Simpan/Batal selalu terlihat.
+
+### Fingerprint — commit `b986905`, `a9cd54e`, `b81d515`
+- Prinsip: tiap profil beda fingerprint (seed sendiri), stabil tiap Start,
+  hanya berubah saat 🎲 Acak/profil baru.
+- UA + Client Hints sesuai browser dan versi yang benar-benar jalan,
+  termasuk saat fallback browser.
+- `deviceMemory` maksimal 8, kombinasi core/RAM/GPU/layar realistis.
+- Canvas & audio noise halus dan stabil; nama driver sound asli tidak
+  bocor di daftar media devices; screen/WebGL/fonts/battery/voices
+  diselaraskan; WebRTC tidak bocor juga di mode direct.
+- Login Manual memakai UA/bahasa yang sama dengan Start.
+- Flag otomasi tak lazim dibuang; banner "unsupported command-line flag"
+  di bawah address bar dihilangkan.
+- Catatan: IP proxy datacenter, latensi jauh (middleman by delay), dan
+  network stack server proxy adalah faktor proxy, bukan fingerprint
+  browser; saring proxy dengan cek ms dan ambil yang paling kecil.
+
+### RAM guard — commit `c387286`, `605a4ae`, `bec66f2`, `350cdaad`, `cbf2b119`, `b81d515`
+- Monitor RAM per profil berjalan, angka bergerak tiap ±2,5 detik
+  (angka saja, tanpa grafik), akurat mendekati Task Manager
+  (Private Working Set), plus RAM puncak sesi untuk analisa.
+- Mode ON/OFF dengan pilihan: Ringan (refresh tab saja, profil tidak
+  ditutup), Bertahap (refresh tab dulu, masih bengkak baru restart bersih),
+  Penuh (langsung restart bersih, cache saja dibersihkan, tab/login tetap).
+- Batas RAM isi angka manual dalam MB (256–16384), global atau per profil;
+  bawaan 2048 MB dan guard bawaan nonaktif.
+- Popup setting 🧠 RAM Guard di menu Aksi Massal: ON/OFF, mode, batas MB,
+  tombol Simpan; cakupan profil terpilih/semua profil/global.
+- Berkoordinasi dengan timer looping: restart hanya di periode nyala,
+  sisa waktu dan hitungan looping tidak direset, fase jeda tidak
+  dihidupkan di luar jadwal.
+- Catatan: angka RAM sekarang lebih kecil/realistis dari cara hitung lama,
+  batas lama mungkin perlu diturunkan. Amati RAM puncak saat streaming
+  sebelum menentukan batas.
+
+### Parser proxy format bebas — commit `f2d4a1f`, `9a2c9c6`
+- Copas proxy urutan apa pun terbaca: `ip:port:user:pass`,
+  `ip:port:pass:user`, `user:pass:ip:port`, `socks5://user:pass@host:port`.
+  Username/password tertukar dicoba sebaliknya saat cek; yang berhasil
+  yang disimpan. Preview hasil parse tampil sebelum simpan.
+- Pilihan protokol HTTP / SOCKS5 / Otomatis di Edit Profil dan Set Proxy
+  massal. Cek ms menampilkan latensi, IP keluar, negara, ISP/DC.
+- Massal: tempel banyak baris, dibagi berurutan ke profil terpilih, yang
+  gagal cek tidak disimpan tanpa persetujuan.
+- Label contoh format panjang di dialog proxy disingkat.
+
+### Ekstensi suntik + langsung bersamaan — commit update ini
+- Ekstensi suntik dashboard dan ekstensi pasang langsung di profil kini
+  jalan bersamaan saat Start dan Login Manual (sebelumnya yang langsung
+  dimatikan). Bila ID sama sudah terpasang langsung, versi langsung yang
+  dipakai dan suntikan duplikat dilewati.
+- Update ekstensi (↻ Update dari Store, Reload lokal, upload ulang
+  ZIP/folder yang sama) tidak menghapus akun/data ekstensi maupun cookies
+  profil. Upload ulang ekstensi lokal bernama sama memakai ulang ID lama.
+- Hapus ekstensi dari dashboard tidak menghapus data ekstensi di profil.
+- Backup/Restore: centang "Sertakan data ekstensi" (bawaan aktif) membawa
+  folder ekstensi + storage ekstensi per profil (wallet/2FA) untuk pindah
+  RDP. File backup sangat sensitif; seed wallet tetap simpan di luar.
+
+### Risiko & yang perlu dites di RDP
+- Kode baru dicek sintaks dan dibaca ulang dari GitHub, belum dijalankan
+  langsung di RDP. Tes: Start profil tiap browser, google.com di profil
+  fresh berproxy, WebRTC leak test, situs cek fingerprint dua profil,
+  streaming Spotify dengan RAM guard, copas proxy tiga urutan format,
+  ekstensi suntik + langsung bersamaan termasuk wallet, dan
+  Backup/Restore dengan data ekstensi.

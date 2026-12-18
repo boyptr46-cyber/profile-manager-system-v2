@@ -1663,7 +1663,7 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
-const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, chromeMajor });
+const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
 const SERVER_VERSION = 6;
@@ -2369,6 +2369,11 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
     const mh = Number(p.winHeight) || (isMobileOs ? 920 : Number(p.height) || 0);
     if (mw > 0 && mh > 0) args.push(`--window-size=${mw},${mh}`);
     if (proxyServer) args.push(`--proxy-server=${proxyServer}`);
+    // Ekstensi suntik dashboard ikut dimuat di Login Manual (sama seperti
+    // Start, tanpa --disable-extensions-except) agar wallet dll. muncul
+    // konsisten dan ekstensi pasang langsung tetap jalan.
+    const manExt = extensionArgs(p, profileDir);
+    if (manExt) args.push(...manExt);
     args.push('https://accounts.google.com');
 
     const proc = spawn(exe, args, { stdio: 'ignore', detached: false });
@@ -2536,7 +2541,13 @@ app.get('/api/backup', async (req, res) => {
   for (const p of profiles) { const c = readCookies(p.id); if (c.length) cookies[p.id] = c; }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
-  res.json({ app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings() });
+  const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings() };
+  // ?ext=1: sertakan folder ekstensi dashboard + storage ekstensi per
+  // profil (akun/wallet/2FA). File backup jadi SANGAT sensitif.
+  if (req.query.ext === '1' && extensionArgs.collectExtBackup) {
+    out.extData = extensionArgs.collectExtBackup(profiles);
+  }
+  res.json(out);
 });
 
 app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
@@ -2558,13 +2569,18 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (Array.isArray(ck)) writeCookies(prof.id, ck);
   }
   save(list);
+  let extRestored = null;
+  if (b.extData && extensionArgs.restoreExtBackup) {
+    const allowed = new Set(list.map((x) => x.id).filter((id) => !running.has(id)));
+    extRestored = extensionArgs.restoreExtBackup(b.extData, allowed);
+  }
   if (b.settings) {
     const patch = {};
     if (normBrowser(b.settings.defaultBrowser)) patch.defaultBrowser = b.settings.defaultBrowser;
     if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
     if (Object.keys(patch).length) saveSettings(patch);
   }
-  res.json({ added, updated, skipped, total: list.length });
+  res.json({ added, updated, skipped, total: list.length, extRestored });
 });
 
 // ---------- Jendela aplikasi (bukan tab Chrome biasa) + shutdown otomatis ----------

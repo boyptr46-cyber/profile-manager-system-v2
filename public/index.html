@@ -1597,6 +1597,7 @@ function openBackupDlg() {
       <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
         <div style="font-weight:600;font-size:13px">⬇ Backup Data</div>
         <div class="mut" style="flex:1">Unduh semua pengaturan profil &amp; cookies ke 1 file <code>.json</code> di folder Downloads.</div>
+        <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="bkExt" checked style="margin-top:3px"><span>Sertakan data ekstensi (folder ekstensi + akun/wallet/2FA di profil)<div class="mut">File backup jadi sangat sensitif — simpan aman, jangan dibagikan.</div></span></label>
         <button type="button" data-act="backup">⬇ Download Backup</button>
       </div>
       <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
@@ -1610,9 +1611,10 @@ function openBackupDlg() {
   d.onclick = (e) => {
     const act = e.target.dataset && e.target.dataset.act;
     if (act === 'backup') {
+      const withExt = !!(d.querySelector('#bkExt') && d.querySelector('#bkExt').checked);
       close();
       toast('⬇ Menyimpan file backup ke folder Downloads…');
-      location.href = '/api/backup';
+      location.href = '/api/backup' + (withExt ? '?ext=1' : '');
       return;
     }
     if (act === 'restore') {
@@ -1636,7 +1638,7 @@ $('#restoreFile').onchange = async (e) => {
   if (!await askConfirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
   try {
     const r = await api('/api/backup', 'POST', data);
-    alert(`Restore selesai: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati` : ''}.`);
+    alert(`Restore selesai: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
     await refresh();
   } catch (err) { alert('Restore gagal: ' + err.message); }
 };
