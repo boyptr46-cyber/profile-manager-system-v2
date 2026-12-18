@@ -96,7 +96,7 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
   gagal cek tidak disimpan tanpa persetujuan.
 - Label contoh format panjang di dialog proxy disingkat.
 
-### Ekstensi suntik + langsung bersamaan — commit update ini
+### Ekstensi suntik + langsung bersamaan — commit `32f9bab`
 - Ekstensi suntik dashboard dan ekstensi pasang langsung di profil kini
   jalan bersamaan saat Start dan Login Manual (sebelumnya yang langsung
   dimatikan). Bila ID sama sudah terpasang langsung, versi langsung yang
