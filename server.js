@@ -120,7 +120,7 @@ const timers = new Map(); // id -> { phase: 'on'|'off', until, busy }
 const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
-  'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
+  'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
   'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode',
 ];
 
@@ -729,31 +729,115 @@ const COUNTRY_LOCALE = {
   SE: 'sv-SE', NO: 'nb-NO', DK: 'da-DK', FI: 'fi-FI', TR: 'tr-TR', SA: 'ar-SA', AE: 'ar-AE', EG: 'ar-EG', IL: 'he-IL', PK: 'ur-PK', BD: 'bn-BD',
 };
 
-// ---------- Proxy (HTTP / HTTPS / SOCKS5) ----------
+// ---------- Proxy (HTTP / SOCKS5) ----------
+// Parser pintar bersama: user boleh copas proxy dalam berbagai urutan format,
+// aplikasi mengenali mana host:port dan mana username/password.
+// Format yang diterima (contoh dummy):
+//   1.2.3.4:8080:user:pass        host:port:user:pass
+//   1.2.3.4:8080:pass:user        urutan user/pass ambigu -> dicoba tertukar saat cek
+//   user:pass:1.2.3.4:8080        user:pass:host:port
+//   socks5://user:pass@host:port  scheme://user:pass@host:port
+//   user:pass@host:port           host:port (tanpa login)
+// Pemisah boleh titik dua, koma, titik koma, tab, spasi, atau pipa; host boleh
+// IPv4 atau hostname. Protokol dipilih eksplisit (http/socks5/auto) atau
+// mengikuti scheme pada teks copas.
+const PROXY_PROTOCOLS = ['http', 'socks5', 'auto'];
+const normProxyProtocol = (v, fallback) => (PROXY_PROTOCOLS.includes(String(v || '').toLowerCase()) ? String(v).toLowerCase() : (fallback || ''));
+const PROXY_FORMAT_HINT = 'Format proxy tidak dikenali. Contoh yang diterima: 1.2.3.4:8080:user:pass · user:pass:1.2.3.4:8080 · socks5://user:pass@host:port · host:port';
+const isIPv4 = (t) => /^(\d{1,3}\.){3}\d{1,3}$/.test(t) && t.split('.').every((n) => Number(n) <= 255);
+const isHostname = (t) => t === 'localhost' || (/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(t) && /[a-z]/i.test(t));
+const isPort = (t) => /^\d{1,5}$/.test(t) && Number(t) >= 1 && Number(t) <= 65535;
+const hostScore = (t) => (isIPv4(t) ? 3 : isHostname(t) ? 2 : 0);
+
+function parseProxyInput(raw, protocolHint) {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+  let scheme = '';
+  const sm = text.match(/^(https?|socks5h?|socks):\/\/(.+)$/i);
+  if (sm) {
+    const sc = sm[1].toLowerCase();
+    scheme = sc.startsWith('socks') ? 'socks5' : sc; // http/https dipertahankan apa adanya
+    text = sm[2].trim();
+  }
+  let host = '', port = '', user = '', pass = '', ambiguous = false;
+  if (text.includes('@')) {
+    const i = text.lastIndexOf('@');
+    const cred = text.slice(0, i), hp = text.slice(i + 1).replace(/\/+$/, '');
+    const j = cred.indexOf(':');
+    try {
+      user = decodeURIComponent(j < 0 ? cred : cred.slice(0, j));
+      pass = j < 0 ? '' : decodeURIComponent(cred.slice(j + 1));
+    } catch (e) { user = j < 0 ? cred : cred.slice(0, j); pass = j < 0 ? '' : cred.slice(j + 1); }
+    const parts = hp.split(':');
+    if (parts.length !== 2) throw new Error(PROXY_FORMAT_HINT);
+    [host, port] = parts;
+  } else {
+    const tokens = text.split(/[:;,\t |]+/).map((t) => t.trim()).filter(Boolean);
+    // Cari pasangan host:port dengan skor tertinggi (IPv4 > hostname).
+    let best = null;
+    for (let i = 0; i + 1 < tokens.length; i++) {
+      const sc = hostScore(tokens[i]);
+      if (sc && isPort(tokens[i + 1]) && (!best || sc > best.sc)) best = { i, sc };
+    }
+    if (!best) throw new Error(PROXY_FORMAT_HINT);
+    host = tokens[best.i]; port = tokens[best.i + 1];
+    const before = tokens.slice(0, best.i), after = tokens.slice(best.i + 2);
+    if (before.length && after.length) throw new Error(PROXY_FORMAT_HINT);
+    if (after.length) {
+      // host:port:A:B — A/B bisa user:pass atau pass:user (ambigu).
+      user = after[0]; pass = after.slice(1).join(':');
+      ambiguous = after.length >= 2;
+    } else if (before.length) {
+      // user:pass:host:port — urutan user lalu pass.
+      user = before[0]; pass = before.slice(1).join(':');
+    }
+  }
+  if (!hostScore(host) || !isPort(port)) throw new Error(PROXY_FORMAT_HINT);
+  const hint = normProxyProtocol(protocolHint, '');
+  const protocol = scheme === 'socks5' ? 'socks5' : scheme ? 'http' : (hint || 'http');
+  const serverScheme = scheme || (protocol === 'socks5' ? 'socks5' : 'http');
+  return {
+    proxyServer: `${serverScheme}://${host}:${port}`,
+    proxyUsername: user || '', proxyPassword: pass || '',
+    proxyProtocol: protocol, host, port: Number(port), ambiguous,
+  };
+}
+
+// Normalisasi field proxy profil (data lama & input baru) ke bentuk kanonis:
+// proxyServer = scheme://host:port, username/password terpisah, proxyProtocol
+// http|socks5|auto (data lama tanpa field = mengikuti scheme, bawaan http).
+function normalizeProxyFields(p) {
+  if (!p || !p.proxyServer) return { proxyServer: '', proxyUsername: '', proxyPassword: '', proxyProtocol: normProxyProtocol(p && p.proxyProtocol, 'http') };
+  const parsed = parseProxyInput(p.proxyServer, p.proxyProtocol);
+  return {
+    proxyServer: parsed.proxyServer,
+    proxyUsername: p.proxyUsername || parsed.proxyUsername,
+    proxyPassword: p.proxyPassword || parsed.proxyPassword,
+    proxyProtocol: normProxyProtocol(p.proxyProtocol, parsed.proxyProtocol),
+    ambiguous: parsed.ambiguous && !p.proxyUsername,
+    host: parsed.host, port: parsed.port,
+  };
+}
+
 // Mengembalikan konfigurasi proxy yang siap dipakai Playwright.
 // Chromium TIDAK mendukung SOCKS5 dengan username/password, jadi untuk kasus itu
 // kita buat penerus HTTP lokal (proxy-chain) yang meneruskan ke SOCKS5 tersebut.
-async function resolveProxy(p) {
-  if (!p.proxyServer) return { proxy: undefined, cleanup: async () => {} };
-  const u = new URL(p.proxyServer.includes('://') ? p.proxyServer : 'http://' + p.proxyServer);
+async function resolveProxy(p, override) {
+  const n = normalizeProxyFields({ ...p, ...(override || {}) });
+  if (!n.proxyServer) return { proxy: undefined, cleanup: async () => {}, norm: n };
+  const u = new URL(n.proxyServer);
   const scheme = u.protocol.replace(':', '').toLowerCase();
-  if (!['http', 'https', 'socks5', 'socks5h', 'socks4', 'socks'].includes(scheme)) {
-    throw new Error(`Tipe proxy "${scheme}" tidak didukung (pakai http, https, atau socks5)`);
-  }
-  if (!u.hostname || !u.port) throw new Error('Proxy harus berformat host:port');
-  const user = p.proxyUsername || decodeURIComponent(u.username || '');
-  const pass = p.proxyPassword || decodeURIComponent(u.password || '');
-  const isSocks = scheme.startsWith('socks');
-  const normScheme = scheme === 'socks' ? 'socks5' : scheme;
-
-  if (isSocks && user) {
-    const upstream = `${normScheme}://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${u.hostname}:${u.port}`;
+  const protocol = n.proxyProtocol === 'auto' ? (scheme === 'socks5' ? 'socks5' : 'http') : n.proxyProtocol;
+  const isSocks = protocol === 'socks5';
+  const serverScheme = isSocks ? 'socks5' : (scheme === 'https' ? 'https' : 'http');
+  if (isSocks && n.proxyUsername) {
+    const upstream = `socks5://${encodeURIComponent(n.proxyUsername)}:${encodeURIComponent(n.proxyPassword)}@${u.hostname}:${u.port}`;
     const local = await ProxyChain.anonymizeProxy(upstream);
-    return { proxy: { server: local }, cleanup: () => ProxyChain.closeAnonymizedProxy(local, true).catch(() => {}) };
+    return { proxy: { server: local }, cleanup: () => ProxyChain.closeAnonymizedProxy(local, true).catch(() => {}), norm: n, protocol };
   }
-  const proxy = { server: `${normScheme}://${u.hostname}:${u.port}` };
-  if (user) { proxy.username = user; proxy.password = pass; }
-  return { proxy, cleanup: async () => {} };
+  const proxy = { server: `${serverScheme}://${u.hostname}:${u.port}` };
+  if (n.proxyUsername) { proxy.username = n.proxyUsername; proxy.password = n.proxyPassword; }
+  return { proxy, cleanup: async () => {}, norm: n, protocol };
 }
 
 async function detectGeo(proxy, hasProxy, deep) {
@@ -810,15 +894,35 @@ async function detectGeo(proxy, hasProxy, deep) {
 }
 
 // Cek proxy: kembalikan IP keluar, lokasi, dan latensi (ms).
-async function checkProxy(p, deep) {
-  const t0 = Date.now();
-  const { proxy, cleanup } = await resolveProxy(p);
-  try {
-    const geo = await detectGeo(proxy, !!p.proxyServer, deep);
-    return { ok: true, ms: Date.now() - t0, ...geo };
-  } finally {
-    await cleanup();
+// Mode smart (cek manual dari UI): bila urutan user/pass ambigu
+// (host:port:A:B) dan percobaan pertama gagal, coba urutan tertukar;
+// bila protokol auto, coba HTTP lalu SOCKS5. Urutan/protokol yang berhasil
+// dikembalikan agar UI menyimpannya. Password tidak pernah dikembalikan.
+async function checkProxy(p, deep, smart) {
+  const n = normalizeProxyFields(p);
+  if (!n.proxyServer) {
+    const t0 = Date.now();
+    const geo = await detectGeo(undefined, false, deep);
+    return { ok: true, ms: Date.now() - t0, direct: true, ...geo };
   }
+  const protocols = smart && n.proxyProtocol === 'auto' ? ['http', 'socks5'] : [n.proxyProtocol === 'auto' ? 'http' : n.proxyProtocol];
+  const orders = smart && n.proxyUsername && n.proxyPassword
+    ? [{ user: n.proxyUsername, pass: n.proxyPassword, swapped: false }, { user: n.proxyPassword, pass: n.proxyUsername, swapped: true }]
+    : [{ user: n.proxyUsername, pass: n.proxyPassword, swapped: false }];
+  let lastErr = null;
+  for (const protocol of protocols) {
+    for (const ord of orders) {
+      const t0 = Date.now();
+      let cleanup = async () => {};
+      try {
+        const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
+        cleanup = r.cleanup;
+        const geo = await detectGeo(r.proxy, true, deep);
+        return { ok: true, ms: Date.now() - t0, ...geo, protocol, swapped: ord.swapped, username: ord.user, host: n.host, port: n.port };
+      } catch (e) { lastErr = e; } finally { await cleanup(); }
+    }
+  }
+  throw lastErr || new Error('Cek proxy gagal');
 }
 
 // ---------- Cookies per profil (cadangan di luar folder Chromium) ----------
@@ -1609,13 +1713,40 @@ app.post('/api/versions/update', async (req, res) => {
   catch (e) { res.status(502).json({ error: 'Gagal mengambil versi terbaru (cek internet): ' + String(e.message || e).split('\n')[0] }); }
 });
 app.post('/api/proxy/check', async (req, res) => {
-  const { proxyServer, proxyUsername, proxyPassword } = req.body || {};
-  if (!proxyServer && !(req.body && req.body.direct)) return res.json({ ok: false, error: 'Proxy kosong' });
+  const b = req.body || {};
+  if (b.direct) {
+    try { return res.json(await checkProxy({}, true)); }
+    catch (e) { return res.json({ ok: false, error: String(e.message || e).split('\n')[0] }); }
+  }
   try {
-    res.json(await checkProxy({ proxyServer, proxyUsername, proxyPassword }, true));
+    const parsed = b.raw ? parseProxyInput(b.raw, b.protocol)
+      : normalizeProxyFields({ proxyServer: b.proxyServer, proxyUsername: b.proxyUsername, proxyPassword: b.proxyPassword, proxyProtocol: b.protocol });
+    if (!parsed || !parsed.proxyServer) return res.json({ ok: false, error: 'Proxy kosong' });
+    res.json(await checkProxy(parsed, true, true));
   } catch (e) {
     res.json({ ok: false, error: String(e.message || e).split('\n')[0] });
   }
+});
+// Cek banyak proxy sekaligus (Set Proxy massal): satu baris per proxy,
+// hasil per baris berisi ms/IP/protokol/urutan yang berhasil (tanpa password).
+app.post('/api/proxy/check-bulk', async (req, res) => {
+  const lines = (Array.isArray(req.body && req.body.lines) ? req.body.lines : []).map((l) => String(l || '').trim()).filter(Boolean).slice(0, 100);
+  const protocol = normProxyProtocol(req.body && req.body.protocol, 'auto');
+  const results = new Array(lines.length);
+  let idx = 0;
+  async function worker() {
+    while (idx < lines.length) {
+      const i = idx++;
+      try {
+        const parsed = parseProxyInput(lines[i], protocol);
+        results[i] = { index: i, ...(await checkProxy(parsed, true, true)) };
+      } catch (e) {
+        results[i] = { index: i, ok: false, error: String(e.message || e).split('\n')[0] };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(5, lines.length || 1) }, worker));
+  res.json({ results });
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -1829,8 +1960,10 @@ app.post('/api/profiles/proxy', (req, res) => {
   for (const id of ids) {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
-    const p = req.body.direct ? { proxyServer: '', proxyUsername: '', proxyPassword: '' } : px[n % px.length];
-    list[i] = { ...list[i], proxyServer: p.proxyServer || '', proxyUsername: p.proxyUsername || '', proxyPassword: p.proxyPassword || '' };
+    const p = req.body.direct ? { proxyServer: '', proxyUsername: '', proxyPassword: '', proxyProtocol: 'http' } : px[n % px.length];
+    let norm;
+    try { norm = normalizeProxyFields(p); } catch (e) { return res.status(400).json({ error: e.message }); }
+    list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
     delete list[i].lastCheck; n++;
   }
   save(list);
@@ -1921,6 +2054,8 @@ app.post('/api/profiles', (req, res) => {
   p.ramGuard = normRamGuardField(p.ramGuard);
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   p.ramMode = normRamMode(p.ramMode, '');
+  try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
+  delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1942,6 +2077,13 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
+  if ('proxyServer' in patch || 'proxyUsername' in patch || 'proxyPassword' in patch || 'proxyProtocol' in patch) {
+    try {
+      const norm = normalizeProxyFields({ ...list[i], ...patch });
+      patch.proxyServer = norm.proxyServer; patch.proxyUsername = norm.proxyUsername;
+      patch.proxyPassword = norm.proxyPassword; patch.proxyProtocol = norm.proxyProtocol;
+    } catch (e) { return res.status(400).json({ error: e.message }); }
+  }
   // Selama terkunci, pilihan browser tidak bisa diganti lewat Edit Profil;
   // buka kunci dulu lewat tombol kunci / endpoint browser-lock.
   if (lockedBrowser(list[i]) && !('browserLock' in patch && !patch.browserLock)) delete patch.browser;
@@ -2371,13 +2513,18 @@ app.post('/api/profiles/:id/check', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
   let result;
-  try { result = await checkProxy(p, true); }
+  try { result = await checkProxy(p, true, true); }
   catch (e) { result = { ok: false, error: String(e.message || e).split('\n')[0] }; }
   result.at = new Date().toISOString();
   result.direct = !p.proxyServer;
   const list = load();
   const i = list.findIndex((x) => x.id === p.id);
-  if (i >= 0) { list[i].lastCheck = result; save(list); }
+  if (i >= 0) {
+    // Simpan urutan user/pass & protokol yang terbukti berhasil.
+    if (result.ok && result.swapped) { const t = list[i].proxyUsername; list[i].proxyUsername = list[i].proxyPassword; list[i].proxyPassword = t; }
+    if (result.ok && result.protocol) list[i].proxyProtocol = result.protocol;
+    list[i].lastCheck = result; save(list);
+  }
   res.json(result);
 });
 

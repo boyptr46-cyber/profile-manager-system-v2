@@ -344,9 +344,16 @@
           <label>Mode
             <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
           </label>
-          <label id="proxyBox">Proxy (satu kolom)
-            <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:password   (socks5:// di depan untuk SOCKS5)">
+          <label id="proxyBox">Proxy (copas format apa saja)
+            <input id="proxyLine" autocomplete="off" placeholder="ip:port:user:pass  ·  user:pass:ip:port  ·  socks5://user:pass@host:port">
+            <span class="mut" id="proxyPreview" style="font-size:11px"></span>
           </label>
+          <div class="full" id="proxyProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+            <span class="mut">Protokol:</span>
+            <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="proxyProtoUi" value="http"> HTTP</label>
+            <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="proxyProtoUi" value="socks5"> SOCKS5</label>
+            <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="proxyProtoUi" value="auto" checked> Otomatis (cek keduanya)</label>
+          </div>
           <div class="full" style="display:flex;gap:10px;align-items:center">
             <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
             <span id="proxyResult" class="mut"></span>
@@ -422,11 +429,18 @@
   <form id="pxForm" onsubmit="return false">
     <h3 id="pxTitle">Set proxy</h3>
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
-    <label class="full" id="pxBox">Daftar proxy, satu per baris (<code>ip:port:user:password</code>)
-      <textarea id="pxText" rows="8" placeholder="1.2.3.4:8080:user:pass&#10;socks5://5.6.7.8:1080:user:pass"></textarea>
+    <label class="full" id="pxBox">Daftar proxy, satu per baris (format bebas: <code>ip:port:user:pass</code>, <code>user:pass:ip:port</code>, <code>socks5://user:pass@host:port</code>)
+      <textarea id="pxText" rows="8" placeholder="1.2.3.4:8080:user:pass&#10;user:pass:5.6.7.8:1080"></textarea>
     </label>
-    <div class="note">1 proxy → dipakai semua profil terpilih. Beberapa proxy → dibagi berurutan ke profil terpilih (berulang jika kurang).</div>
-    <div class="row"><button type="button" class="sec" id="pxCancel">Batal</button><button type="button" id="pxOk">Terapkan</button></div>
+    <div class="full" id="pxProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <span class="mut">Protokol:</span>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="http"> HTTP</label>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="socks5"> SOCKS5</label>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
+    </div>
+    <div class="note">1 proxy → dipakai semua profil terpilih. Beberapa proxy → dibagi berurutan ke profil terpilih (berulang jika kurang). Terapkan akan mengecek ms tiap proxy dulu; yang gagal tidak disimpan tanpa persetujuanmu.</div>
+    <div id="pxResults" class="mut" style="font-size:12px;white-space:pre-line;max-height:180px;overflow:auto"></div>
+    <div class="row"><button type="button" class="sec" id="pxCancel">Batal</button><button type="button" class="sec" id="pxCheck">🔍 Cek ms</button><button type="button" id="pxOk">Terapkan</button></div>
   </form>
 </dialog>
 
@@ -1351,65 +1365,176 @@ function urlDlg(ids) {
   window.addEventListener('resize', syncHdr);
 })();
 
-// ---- Proxy: satu kolom ip:port:user:password ----
-// Menerima: host:port | host:port:user:pass | user:pass@host:port | scheme://...
-function parseProxy(raw) {
-  raw = (raw || '').trim();
-  if (!raw) return null;
-  let scheme = 'http', user = '', pass = '', rest = raw;
-  const m = raw.match(/^([a-z0-9]+):\/\/(.*)$/i);
-  if (m) { scheme = m[1].toLowerCase(); rest = m[2]; }
-  if (rest.includes('@')) {
-    const i = rest.lastIndexOf('@'), cred = rest.slice(0, i); rest = rest.slice(i + 1);
+// ---- Proxy: parser pintar, copas format apa saja ----
+// Menerima: host:port:user:pass | host:port:pass:user (ambigu, dicoba
+// tertukar saat cek) | user:pass:host:port | user:pass@host:port |
+// scheme://user:pass@host:port | host:port. Pemisah : , ; tab spasi |.
+const PROXY_HINT = 'Format proxy tidak dikenali.\nContoh: 1.2.3.4:8080:user:pass · user:pass:1.2.3.4:8080 · socks5://user:pass@host:port · host:port';
+const isIPv4 = (t) => /^(\d{1,3}\.){3}\d{1,3}$/.test(t) && t.split('.').every((n) => Number(n) <= 255);
+const isHostname = (t) => t === 'localhost' || (/^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(t) && /[a-z]/i.test(t));
+const isPortTok = (t) => /^\d{1,5}$/.test(t) && Number(t) >= 1 && Number(t) <= 65535;
+const hostScore = (t) => (isIPv4(t) ? 3 : isHostname(t) ? 2 : 0);
+function parseProxy(raw, protocolHint) {
+  let text = (raw || '').trim();
+  if (!text) return null;
+  let scheme = '';
+  const sm = text.match(/^(https?|socks5h?|socks):\/\/(.+)$/i);
+  if (sm) { const sc = sm[1].toLowerCase(); scheme = sc.startsWith('socks') ? 'socks5' : sc; text = sm[2].trim(); }
+  let host = '', port = '', user = '', pass = '', ambiguous = false;
+  if (text.includes('@')) {
+    const i = text.lastIndexOf('@'), cred = text.slice(0, i), hp = text.slice(i + 1).replace(/\/+$/, '');
     const j = cred.indexOf(':');
-    user = decodeURIComponent(j < 0 ? cred : cred.slice(0, j)); pass = j < 0 ? '' : decodeURIComponent(cred.slice(j + 1));
+    try { user = decodeURIComponent(j < 0 ? cred : cred.slice(0, j)); pass = j < 0 ? '' : decodeURIComponent(cred.slice(j + 1)); }
+    catch (e) { user = j < 0 ? cred : cred.slice(0, j); pass = j < 0 ? '' : cred.slice(j + 1); }
+    const parts = hp.split(':');
+    if (parts.length !== 2) throw new Error(PROXY_HINT);
+    [host, port] = parts;
   } else {
-    const parts = rest.split(':');
-    if (parts.length >= 4) { rest = parts[0] + ':' + parts[1]; user = parts[2]; pass = parts.slice(3).join(':'); }
+    const tokens = text.split(/[:;,\t |]+/).map((t) => t.trim()).filter(Boolean);
+    let best = null;
+    for (let i = 0; i + 1 < tokens.length; i++) {
+      const sc = hostScore(tokens[i]);
+      if (sc && isPortTok(tokens[i + 1]) && (!best || sc > best.sc)) best = { i, sc };
+    }
+    if (!best) throw new Error(PROXY_HINT);
+    host = tokens[best.i]; port = tokens[best.i + 1];
+    const before = tokens.slice(0, best.i), after = tokens.slice(best.i + 2);
+    if (before.length && after.length) throw new Error(PROXY_HINT);
+    if (after.length) { user = after[0]; pass = after.slice(1).join(':'); ambiguous = after.length >= 2; }
+    else if (before.length) { user = before[0]; pass = before.slice(1).join(':'); }
   }
-  rest = rest.replace(/\/+$/, '');
-  if (!/^[^:\s\/]+:\d{1,5}$/.test(rest)) throw new Error('Format proxy tidak valid: ' + raw + '\nContoh: 1.2.3.4:8080:user:password');
-  if (scheme === 'socks') scheme = 'socks5';
-  if (!['http', 'https', 'socks5'].includes(scheme)) throw new Error('Tipe proxy harus http, https, atau socks5');
-  return { proxyServer: `${scheme}://${rest}`, proxyUsername: user, proxyPassword: pass };
+  if (!hostScore(host) || !isPortTok(port)) throw new Error(PROXY_HINT);
+  const protocol = scheme === 'socks5' ? 'socks5' : scheme ? 'http' : (['http', 'socks5', 'auto'].includes(protocolHint) ? protocolHint : 'auto');
+  const serverScheme = scheme || (protocol === 'socks5' ? 'socks5' : 'http');
+  return { proxyServer: `${serverScheme}://${host}:${port}`, proxyUsername: user, proxyPassword: pass, proxyProtocol: protocol, host, port: Number(port), ambiguous };
 }
 function formatProxy(p) {
   if (!p.proxyServer) return '';
   const m = p.proxyServer.match(/^([a-z0-9]+):\/\/(.*)$/i);
-  const scheme = m ? m[1] : 'http', hp = m ? m[2] : p.proxyServer;
-  return (scheme === 'http' ? '' : scheme + '://') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
+  const scheme = m ? m[1].toLowerCase() : 'http', hp = m ? m[2] : p.proxyServer;
+  const proto = p.proxyProtocol || (scheme === 'socks5' ? 'socks5' : 'http');
+  return (proto === 'socks5' ? 'socks5://' : '') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
 }
-function readProxy() { return $('#proxyMode').value === 'direct' ? null : parseProxy($('#proxyLine').value); }
-function syncMode() { $('#proxyBox').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#killRow').style.display = $('#proxyMode').value === 'direct' ? 'none' : ''; $('#checkProxyBtn').textContent = $('#proxyMode').value === 'direct' ? '🔍 Cek IP asli' : '🔍 Cek proxy'; $('#proxyResult').textContent = ''; }
+const protoOf = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || 'auto';
+const setProto = (name, v) => { document.querySelectorAll(`input[name="${name}"]`).forEach((r) => { r.checked = r.value === v; }); };
+function readProxy() { return $('#proxyMode').value === 'direct' ? null : parseProxy($('#proxyLine').value, protoOf('proxyProtoUi')); }
+function proxyPreview() {
+  const el = $('#proxyPreview'), raw = $('#proxyLine').value.trim();
+  if (!raw || $('#proxyMode').value === 'direct') { el.textContent = ''; return; }
+  try {
+    const px = parseProxy(raw, protoOf('proxyProtoUi'));
+    if (/^(https?|socks5h?|socks):\/\//i.test(raw)) setProto('proxyProtoUi', px.proxyProtocol);
+    el.style.color = 'var(--mut)';
+    el.textContent = `Terdeteksi: ${px.host}:${px.port} · ${px.proxyProtocol === 'auto' ? 'HTTP/SOCKS5 otomatis' : px.proxyProtocol.toUpperCase()}${px.proxyUsername ? ` · user ${px.proxyUsername} · password ••••` : ' · tanpa login'}${px.ambiguous ? ' · urutan user/pass dicoba dua arah saat cek' : ''}`;
+  } catch (e) { el.style.color = 'var(--bad)'; el.textContent = e.message.split('\n')[0]; }
+}
+function syncMode() {
+  const direct = $('#proxyMode').value === 'direct';
+  $('#proxyBox').style.display = direct ? 'none' : '';
+  $('#proxyProtoRow').style.display = direct ? 'none' : 'flex';
+  $('#killRow').style.display = direct ? 'none' : '';
+  $('#checkProxyBtn').textContent = direct ? '🔍 Cek IP asli' : '🔍 Cek proxy + ms';
+  $('#proxyResult').textContent = ''; proxyPreview();
+}
 $('#proxyMode').onchange = syncMode;
+$('#proxyLine').addEventListener('input', proxyPreview);
+document.querySelectorAll('input[name="proxyProtoUi"]').forEach((r) => r.addEventListener('change', proxyPreview));
 
+// Terapkan hasil cek yang berhasil (protokol/urutan user-pass) ke objek proxy.
+function applyCheckResult(px, r) {
+  if (!px || !r || !r.ok) return px;
+  const out = { ...px };
+  if (r.swapped) { out.proxyUsername = px.proxyPassword; out.proxyPassword = px.proxyUsername; }
+  if (r.protocol) {
+    out.proxyProtocol = r.protocol;
+    out.proxyServer = `${r.protocol === 'socks5' ? 'socks5' : 'http'}://${px.host}:${px.port}`;
+  }
+  return out;
+}
 function showResult(r) {
   const el = $('#proxyResult');
   el.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
-  el.textContent = r.ok ? `✅ OK · IP ${r.ip} · ${r.city || '?'}, ${r.country || '?'} · ${r.timezone || ''} · ${r.ms} ms` : `❌ ${r.error}`;
+  el.textContent = r.ok
+    ? `✅ OK · ${r.ms} ms · IP ${r.ip} · ${r.city || '?'}, ${r.country || '?'}${r.ipType ? ' · ' + r.ipType : ''}${r.protocol ? ' · ' + r.protocol.toUpperCase() : ''}${r.swapped ? ' · urutan user/pass tertukar (sudah dibetulkan)' : ''}`
+    : `❌ ${r.error}`;
 }
-const runProxyCheck = (px) => api('/api/proxy/check', 'POST', px || { direct: true });
+const runProxyCheck = (px) => px
+  ? api('/api/proxy/check', 'POST', { raw: $('#proxyLine').value, protocol: protoOf('proxyProtoUi') })
+  : api('/api/proxy/check', 'POST', { direct: true });
 $('#checkProxyBtn').onclick = async () => {
   const btn = $('#checkProxyBtn'), el = $('#proxyResult');
   let px;
   try { px = readProxy(); } catch (e) { el.style.color = 'var(--bad)'; el.textContent = '❌ ' + e.message; return; }
   if (!px && $('#proxyMode').value === 'proxy') { el.style.color = 'var(--bad)'; el.textContent = 'Isi proxy dulu'; return; }
   btn.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa…';
-  try { showResult(await runProxyCheck(px)); } catch (e) { showResult({ ok: false, error: e.message }); }
+  try {
+    const r = await runProxyCheck(px); showResult(r);
+    if (r.ok && px) { const fixed = applyCheckResult(px, r); $('#proxyLine').value = formatProxy(fixed); setProto('proxyProtoUi', fixed.proxyProtocol); proxyPreview(); }
+  } catch (e) { showResult({ ok: false, error: e.message }); }
   btn.disabled = false;
 };
 
-// Dialog proxy massal
-function openProxyDlg() { $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`; $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxBox').style.display = ''; $('#dlgProxy').showModal(); }
-$('#pxDirect').onchange = (e) => { $('#pxBox').style.display = e.target.checked ? 'none' : ''; };
+// Dialog proxy massal: cek ms tiap baris dulu, yang gagal tidak disimpan
+// tanpa persetujuan user.
+let pxLastCheck = null;
+function pxLines() { return $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
+function pxAssignNames(n) {
+  const names = [...selected].map((id) => (profiles.find((p) => p.id === id) || {}).name || id);
+  return names.map((nm, i) => `${nm} ← proxy #${(i % n) + 1}`);
+}
+async function pxCheckAll() {
+  const lines = pxLines();
+  if (!lines.length) throw new Error('Isi minimal satu proxy');
+  const parsed = lines.map((l) => parseProxy(l, protoOf('pxProtoUi'))); // validasi format dulu
+  const r = await api('/api/proxy/check-bulk', 'POST', { lines, protocol: protoOf('pxProtoUi') });
+  pxLastCheck = { lines, parsed, results: r.results };
+  const names = pxAssignNames(lines.length);
+  $('#pxResults').textContent = r.results.map((x, i) => x.ok
+    ? `✅ #${i + 1} ${x.host}:${x.port} · ${x.ms} ms · IP ${x.ip} · ${x.city || '?'}, ${x.country || '?'}${x.ipType ? ' · ' + x.ipType : ''} · ${x.protocol.toUpperCase()}${x.swapped ? ' · user/pass tertukar (dibetulkan)' : ''}`
+    : `❌ #${i + 1} gagal: ${x.error}`).join('\n') + '\nPembagian: ' + names.join(' · ');
+  return pxLastCheck;
+}
+function openProxyDlg() {
+  $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`;
+  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxResults').textContent = ''; pxLastCheck = null;
+  $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex'; $('#pxCheck').style.display = '';
+  $('#dlgProxy').showModal();
+}
+$('#pxDirect').onchange = (e) => {
+  $('#pxBox').style.display = e.target.checked ? 'none' : '';
+  $('#pxProtoRow').style.display = e.target.checked ? 'none' : 'flex';
+  $('#pxCheck').style.display = e.target.checked ? 'none' : '';
+  $('#pxResults').textContent = '';
+};
 $('#pxCancel').onclick = () => $('#dlgProxy').close();
+$('#pxCheck').onclick = async () => {
+  const btn = $('#pxCheck'); btn.disabled = true; $('#pxResults').textContent = 'Memeriksa ms tiap proxy…';
+  try { await pxCheckAll(); } catch (e) { $('#pxResults').textContent = '❌ ' + e.message; }
+  btn.disabled = false;
+};
 $('#pxOk').onclick = async () => {
+  const btn = $('#pxOk'); btn.disabled = true;
   try {
     const direct = $('#pxDirect').checked;
-    const proxies = direct ? [] : $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(parseProxy);
-    const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct, proxies });
-    $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (${direct ? 'Direct' : 'proxy diterapkan'}).`); refresh();
+    if (direct) {
+      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [] });
+      $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).`); refresh(); return;
+    }
+    $('#pxResults').textContent = 'Memeriksa ms tiap proxy…';
+    const { parsed, results } = await pxCheckAll();
+    const okIdx = results.filter((x) => x.ok).map((x) => x.index);
+    if (!okIdx.length) { alert('Semua proxy gagal dicek, tidak ada yang disimpan.'); return; }
+    if (okIdx.length < results.length
+      && !await askConfirm(`${results.length - okIdx.length} proxy gagal cek dan TIDAK akan disimpan.\nSimpan ${okIdx.length} proxy yang berhasil saja?`)) return;
+    const proxies = okIdx.map((i) => {
+      const fixed = applyCheckResult(parsed[i], results[i]);
+      return { proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername, proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol };
+    });
+    const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: false, proxies });
+    $('#dlgProxy').close();
+    alert(`${r.updated} profil diperbarui (${proxies.length} proxy berhasil cek, dibagi berurutan).`); refresh();
   } catch (e) { alert(e.message); }
+  finally { btn.disabled = false; }
 };
 
 // ---- IP / Negara ----
@@ -1669,13 +1794,14 @@ async function edit(id) {
     editingLock = BR[p.browserLock] ? p.browserLock : '';
     fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
-      if (!el.name) continue;
+      if (!el.name || el.name === 'proxyProtoUi') continue;
       const v = p[el.name] ?? DEFAULTS[el.name];
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
     }
     fpExtra = pickExtra(p);
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
+    setProto('proxyProtoUi', p.proxyProtocol || (String(p.proxyServer || '').startsWith('socks5') ? 'socks5' : 'http'));
     syncMode(); showUA(); updateOsNote(); syncBrowserLockUI();
   } else {
     editingLock = '';
@@ -1684,7 +1810,7 @@ async function edit(id) {
     $('#dlgTitle').textContent = 'Profil Baru';
     $('#dlgSub').textContent = preset ? `${flag(preset)} ${countryName(preset)}` : '';
     fillCountrySelect(preset);
-    $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; syncMode();
+    $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
     fill({ width: 1366, height: 768 });
     syncBrowserLockUI();
     $('#dlg').showModal(); updateCookiePanel();
@@ -1702,6 +1828,7 @@ $('#form').onsubmit = async (e) => {
     if (!el.name) continue;
     body[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' && el.value ? Number(el.value) : el.value;
   }
+  delete body.proxyProtoUi;
   body.autoGeo = true; Object.assign(body, fpExtra);
   if (editingLock) delete body.browser; // terkunci: pilihan browser tidak diubah dari form
   let px;
@@ -1714,9 +1841,10 @@ $('#form').onsubmit = async (e) => {
     let r;
     try { r = await runProxyCheck(px); } catch (err) { r = { ok: false, error: err.message }; }
     showResult(r); save.disabled = false;
+    if (r.ok) Object.assign(body, applyCheckResult(px, r));
     if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
     if (!body.country && r.ok && r.country) body.country = r.country;
-  } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; }
+  } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; body.proxyProtocol = 'http'; }
   await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
   if (body.country) { collapsedGroups.delete(body.country); saveCollapsed(); }
   $('#dlg').close(); refresh();

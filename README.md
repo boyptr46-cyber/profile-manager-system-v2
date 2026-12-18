@@ -180,6 +180,34 @@ Start). Yang diperbaiki adalah hal yang tidak masuk akal / bocor:
 Catatan: profil iOS tetap pada dasarnya rapuh (engine Chromium desktop
 mengaku iPhone); untuk akun penting pakai profil Windows/Android.
 
+### Format proxy, protokol HTTP/SOCKS5, dan cek ms
+
+Proxy bisa di-copas dalam berbagai urutan format (contoh dummy), aplikasi
+mengenali mana host:port dan mana username/password:
+
+- `1.2.3.4:8080:user:pass` — host:port:user:pass
+- `1.2.3.4:8080:pass:user` — urutan user/pass ambigu; saat **Cek proxy + ms**
+  aplikasi mencoba urutan pertama, lalu tertukar bila gagal, dan menyimpan
+  urutan yang berhasil
+- `user:pass:1.2.3.4:8080` — user:pass:host:port
+- `socks5://user:pass@host:port`, `user:pass@host:port`, `host:port`
+- Host boleh IPv4 atau hostname; pemisah boleh titik dua, koma, titik koma,
+  tab, spasi, atau pipa. Format yang tidak dikenali ditolak dengan pesan jelas.
+
+Di Edit Profil → Proxy & Jaringan ada pilihan protokol **HTTP / SOCKS5 /
+Otomatis** (Otomatis mencoba HTTP lalu SOCKS5 saat cek dan menyimpan yang
+berhasil; teks copas yang mengandung `socks5://` otomatis memilih SOCKS5).
+Hasil parse terdeteksi (host, port, username, password tersamar) tampil di
+bawah kolom sebelum disimpan. Cek menampilkan latensi **ms**, IP keluar,
+negara/kota, ISP/DC, dan protokol yang berhasil.
+
+**Set proxy massal** (Aksi Massal): tempel banyak baris proxy, pilih protokol,
+klik **Cek ms** untuk melihat hasil per baris, atau langsung **Terapkan** —
+aplikasi mengecek dulu, membagi proxy berurutan ke profil terpilih (satu proxy
+untuk semua bila hanya satu baris), dan proxy yang gagal cek tidak disimpan
+tanpa persetujuan. Password proxy tetap terenkripsi at-rest dan tidak pernah
+ditampilkan plaintext. Proxy lama tanpa pilihan protokol dianggap HTTP.
+
 ### Profil fresh + proxy langsung dituduh bot
 
 Sebagian penyebabnya dari kode dan sudah dikurangi: flag otomasi Playwright
