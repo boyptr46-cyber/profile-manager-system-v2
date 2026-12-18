@@ -203,7 +203,7 @@ function effectiveRamGuard(profile) {
 const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelRestart, lastRestartAt, restartTimes[], lastError, rootPids[] }
 const ramStateOf = (id) => {
   let st = ramState.get(id);
-  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
+  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, history: [], overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
   return st;
 };
 function loadSettings() {
@@ -1676,6 +1676,8 @@ const withStatus = (p) => {
       bytes: running.has(p.id) && st ? st.bytes : null,
       peakBytes: st ? st.peakBytes : null,
       peakAt: st && st.peakAt ? new Date(st.peakAt).toISOString() : null,
+      history: st ? (st.history || []) : [],
+      metric: (st && st.metric) || '',
       limitMB: guard.limitMB,
       guardEnabled: guard.enabled,
       mode: guard.mode,
@@ -2240,7 +2242,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
   try {
     const ctx = await launch(p);
-    { const st = ramStateOf(p.id); st.overCount = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
+    { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.history = []; st.stagedLightAt = 0; }
     startTimer(p);
     { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
@@ -2263,7 +2265,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
   timers.delete(req.params.id);
-  { const st = ramState.get(req.params.id); if (st) { st.cancelRestart = true; st.overCount = 0; } }
+  { const st = ramState.get(req.params.id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
   const ctx = running.get(req.params.id);
   if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
   running.delete(req.params.id);
@@ -2447,12 +2449,26 @@ async function openUi(ownsServer) {
 // ---------- Monitor RAM per profil + auto-restart bersih (v2) ----------
 // RAM diukur dari pohon proses browser profil itu: proses yang command
 // line-nya memuat folder profil (--user-data-dir=.../data/profiles/<id>)
-// beserta semua turunannya (renderer/GPU/utility/ekstensi). Satu query
-// untuk SEMUA profil berjalan tiap 12 detik (Windows: satu PowerShell CIM;
-// Linux/macOS: satu ps), bukan per profil per detik. PID hanya disimpan
-// internal untuk kill paksa bila close timeout; tidak dikirim ke UI.
-const RAM_CHECK_MS = 12000;
-const RAM_OVER_CHECKS = 3; // ~36 detik di atas batas berturut-turut
+// beserta semua turunannya (renderer/GPU/utility/ekstensi).
+//
+// Metrik Windows: Private Working Set per proses
+// (Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate, dipetakan
+// lewat IDProcess) — metrik yang sama dengan kolom Memory Task Manager
+// per grup proses. WorkingSetSize mentah TIDAK dijumlah lagi: shared
+// pages antar-proses Chromium terhitung berulang sehingga angka lama
+// membengkak jauh di atas Task Manager. Linux/macOS: RSS dari ps
+// (shared pages ikut terhitung, jadi angkanya cenderung lebih besar).
+//
+// Agar bergerak seperti Task Manager tanpa membebani CPU RDP: sampel
+// ringan tiap 2,5 detik (Windows: satu PowerShell berisi satu query
+// perf-counter untuk semua profil; pohon proses/command line hanya
+// di-discovery ulang tiap 15 detik atau saat daftar profil berjalan
+// berubah). RAM guard tidak ikut jadi sensitif: aksi hanya bila RAM
+// di atas batas terus-menerus ±30 detik. PID hanya disimpan internal
+// untuk kill paksa bila close timeout; tidak dikirim ke UI.
+const RAM_CHECK_MS = 2500;
+const RAM_DISCOVERY_MS = 15000;
+const RAM_OVER_MS = 30000; // di atas batas terus-menerus sebelum aksi guard
 const RAM_RESTART_COOLDOWN_MS = 10 * 60000;
 const RAM_MAX_RESTARTS_PER_HOUR = 3;
 const RAM_LIGHT_COOLDOWN_MS = 3 * 60000; // refresh tab jauh lebih ringan dari restart penuh
@@ -2466,36 +2482,64 @@ function execFileP(cmd, args, timeoutMs) {
   });
 }
 
-async function listBrowserProcesses() {
-  if (process.platform === 'win32') {
-    const names = ['chrome.exe', 'msedge.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe'];
-    const filter = names.map((n) => `Name='${n}'`).join(' OR ');
-    const script = `Get-CimInstance Win32_Process -Filter "${filter}" | Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine | ConvertTo-Json -Compress`;
-    const out = await execFileP('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], 15000);
-    if (!out) return null;
-    try {
-      const j = JSON.parse(out);
-      return (Array.isArray(j) ? j : [j]).filter(Boolean).map((r) => ({
-        pid: Number(r.ProcessId), ppid: Number(r.ParentProcessId),
-        bytes: Number(r.WorkingSetSize) || 0, cmd: String(r.CommandLine || ''),
-      })).filter((r) => r.pid > 0);
-    } catch (e) { return null; }
+const RAM_BROWSER_EXES = ['chrome.exe', 'msedge.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe'];
+// Cache pohon proses per profil hasil discovery (PID saja); sampel cepat
+// di antaranya hanya membaca Private Working Set PID-PID itu.
+let ramTreeCache = { at: 0, idsKey: '', trees: new Map() }; // id -> { pids:[], rootPids:[] }
+const ramPidBytes = new Map(); // pid -> bytes terakhir diketahui (proses hilang sesaat di tengah query)
+const ramPidMiss = new Map(); // pid -> berapa sampel berturut-turut tidak muncul di perf-counter
+
+// Satu PowerShell untuk semua profil. discovery=true sekalian mengambil
+// command line (Win32_Process) untuk memetakan pohon proses per profil;
+// discovery=false hanya query perf Private Working Set (ringan).
+// -> { procs: [{pid,ppid,ws,cmd}]|null, priv: Map pid->bytes } | null
+async function queryWindowsRam(discovery) {
+  const bases = RAM_BROWSER_EXES.map((n) => n.replace(/\.exe$/, ''));
+  const perfFilter = bases.map((b) => `Name='${b}' OR Name LIKE '${b}#%'`).join(' OR ');
+  const parts = [
+    `$priv = @(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${perfFilter}" -ErrorAction SilentlyContinue | Select-Object IDProcess,WorkingSetPrivate)`,
+  ];
+  if (discovery) {
+    const filter = RAM_BROWSER_EXES.map((n) => `Name='${n}'`).join(' OR ');
+    parts.push(`$procs = @(Get-CimInstance Win32_Process -Filter "${filter}" -ErrorAction SilentlyContinue | Select-Object ProcessId,ParentProcessId,WorkingSetSize,CommandLine)`);
+    parts.push(`[pscustomobject]@{ procs = $procs; priv = $priv } | ConvertTo-Json -Compress -Depth 3`);
+  } else {
+    parts.push(`[pscustomobject]@{ priv = $priv } | ConvertTo-Json -Compress -Depth 3`);
   }
+  const out = await execFileP('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parts.join('; ')], 15000);
+  if (!out) return null;
+  try {
+    const j = JSON.parse(out);
+    const priv = new Map();
+    for (const r of [].concat(j.priv || [])) {
+      const pid = Number(r && r.IDProcess), bytes = Number(r && r.WorkingSetPrivate);
+      if (pid > 0 && Number.isFinite(bytes) && bytes >= 0) priv.set(pid, bytes);
+    }
+    const procs = discovery ? [].concat(j.procs || []).filter(Boolean).map((r) => ({
+      pid: Number(r.ProcessId), ppid: Number(r.ParentProcessId),
+      ws: Number(r.WorkingSetSize) || 0, cmd: String(r.CommandLine || ''),
+    })).filter((r) => r.pid > 0) : null;
+    return { procs, priv };
+  } catch (e) { return null; }
+}
+
+async function listBrowserProcessesPs() {
   const out = await execFileP('ps', ['-axo', 'pid=,ppid=,rss=,args='], 10000);
   if (!out) return null;
   const rows = [];
   for (const line of out.split('\n')) {
     const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), bytes: Number(m[3]) * 1024, cmd: m[4] });
+    if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), ws: Number(m[3]) * 1024, cmd: m[4] });
   }
   return rows;
 }
 
-// -> Map id -> { bytes, rootPids } untuk id yang diminta
-async function measureProfileRam(ids) {
-  const procs = await listBrowserProcesses();
-  const result = new Map();
-  if (!procs) return result;
+// Pohon proses per profil dari daftar proses: akar = proses yang command
+// line-nya memuat folder profil itu persis (batas path dicek agar id
+// profil lain yang berawalan sama tidak ikut, dan browser pribadi user
+// di luar profil tidak terhitung), lalu seluruh turunannya sekali saja
+// (seen-set: proses yang cocok dua kriteria tidak dobel hitung).
+function buildRamTrees(procs, ids) {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const children = new Map();
   for (const p of procs) {
@@ -2503,26 +2547,88 @@ async function measureProfileRam(ids) {
     children.get(p.ppid).push(p.pid);
   }
   const norm = (x) => String(x || '').replace(/\//g, '\\').toLowerCase();
+  const trees = new Map();
   for (const id of ids) {
     const needle = norm(path.join(PROFILES_DIR, id));
-    const roots = procs.filter((p) => norm(p.cmd).includes(needle)).map((p) => p.pid);
+    const matches = (cmd) => {
+      const c = norm(cmd);
+      let i = c.indexOf(needle);
+      while (i >= 0) {
+        const after = c[i + needle.length];
+        if (after === undefined || !/[a-z0-9_-]/.test(after)) return true;
+        i = c.indexOf(needle, i + 1);
+      }
+      return false;
+    };
+    const roots = procs.filter((p) => matches(p.cmd)).map((p) => p.pid);
     if (!roots.length) continue;
-    // Akar = proses cocok yang induknya bukan proses cocok lain (proses utama);
-    // jumlahkan akar + seluruh turunannya sekali saja.
     const rootSet = new Set(roots);
     const topRoots = roots.filter((pid) => !rootSet.has(byPid.get(pid)?.ppid));
     const seen = new Set();
     const stack = [...topRoots];
-    let bytes = 0;
     while (stack.length) {
       const pid = stack.pop();
       if (seen.has(pid)) continue;
       seen.add(pid);
-      const row = byPid.get(pid);
-      if (row) bytes += row.bytes;
       for (const c of children.get(pid) || []) stack.push(c);
     }
-    result.set(id, { bytes, rootPids: topRoots });
+    trees.set(id, { pids: [...seen], rootPids: topRoots });
+  }
+  return trees;
+}
+
+// -> Map id -> { bytes, rootPids, metric } untuk id yang diminta
+async function measureProfileRam(ids) {
+  const result = new Map();
+  if (process.platform !== 'win32') {
+    const procs = await listBrowserProcessesPs();
+    if (!procs) return result;
+    const wsByPid = new Map(procs.map((p) => [p.pid, p.ws]));
+    for (const [id, tree] of buildRamTrees(procs, ids)) {
+      let bytes = 0;
+      for (const pid of tree.pids) bytes += wsByPid.get(pid) || 0;
+      result.set(id, { bytes, rootPids: tree.rootPids, metric: 'rss' });
+    }
+    return result;
+  }
+  const idsKey = [...ids].sort().join(',');
+  const needDiscovery = ramTreeCache.idsKey !== idsKey
+    || Date.now() - ramTreeCache.at > RAM_DISCOVERY_MS
+    || ids.some((id) => !ramTreeCache.trees.has(id));
+  const q = await queryWindowsRam(needDiscovery);
+  if (!q) return result;
+  if (needDiscovery) {
+    if (!q.procs) return result;
+    ramTreeCache = { at: Date.now(), idsKey, trees: buildRamTrees(q.procs, ids) };
+    // Fallback per PID bila perf-counter tidak memberi angka (proses
+    // hilang di tengah query / kelas perf tidak tersedia): WorkingSetSize
+    // proses itu saja, bukan jumlah mentah seluruh pohon.
+    for (const p of q.procs) if (!q.priv.has(p.pid) && !ramPidBytes.has(p.pid)) ramPidBytes.set(p.pid, p.ws);
+  }
+  for (const [pid, bytes] of q.priv) { ramPidBytes.set(pid, bytes); ramPidMiss.delete(pid); }
+  // PID pohon yang tidak muncul lagi di perf-counter: prosesnya kemungkinan
+  // sudah mati (tab ditutup). Beri toleransi 1 sampel hilang di tengah
+  // query, setelah 2x berturut-turut (~5 detik) berhenti dihitung agar
+  // angka cepat turun seperti Task Manager, tidak menunggu discovery.
+  for (const tree of ramTreeCache.trees.values()) for (const pid of tree.pids) {
+    if (q.priv.has(pid)) continue;
+    const miss = (ramPidMiss.get(pid) || 0) + 1;
+    ramPidMiss.set(pid, miss);
+    if (miss >= 2) ramPidBytes.delete(pid);
+  }
+  // Buang ingatan PID yang sudah tidak ada di pohon mana pun.
+  const alive = new Set();
+  for (const tree of ramTreeCache.trees.values()) for (const pid of tree.pids) alive.add(pid);
+  for (const pid of [...ramPidBytes.keys()]) if (!alive.has(pid) && !q.priv.has(pid)) { ramPidBytes.delete(pid); ramPidMiss.delete(pid); }
+  for (const id of ids) {
+    const tree = ramTreeCache.trees.get(id);
+    if (!tree) continue;
+    let bytes = 0, usedPriv = false;
+    for (const pid of tree.pids) {
+      if (q.priv.has(pid)) usedPriv = true;
+      bytes += ramPidBytes.get(pid) || 0;
+    }
+    result.set(id, { bytes, rootPids: tree.rootPids, metric: usedPriv ? 'private-working-set' : 'working-set' });
   }
   return result;
 }
@@ -2544,7 +2650,7 @@ async function restartProfileForRam(id, bytesAtTrigger) {
   if (!p0 || st.restarting) return;
   st.restarting = true;
   st.cancelRestart = false;
-  st.overCount = 0;
+  st.overCount = 0; st.overSince = 0;
   st.lastRestartAt = Date.now();
   st.lastActionAt = st.lastRestartAt; st.lastActionKind = 'full'; st.lastActionBytes = bytesAtTrigger;
   st.actionTimes = [...(st.actionTimes || []).filter((t) => Date.now() - t < 3600000), st.lastRestartAt];
@@ -2617,7 +2723,7 @@ async function refreshTabsForRam(id, bytesAtTrigger, mode) {
   const ctx = running.get(id);
   if (!p0 || !ctx || st.acting || st.restarting) return;
   st.acting = true;
-  st.overCount = 0;
+  st.overCount = 0; st.overSince = 0;
   st.lastActionAt = Date.now();
   st.lastActionKind = 'light';
   st.lastActionMode = mode;
@@ -2675,17 +2781,24 @@ async function ramTick() {
     for (const id of ids) {
       const st = ramStateOf(id);
       const m = measured.get(id);
-      if (m) { st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; if (st.peakBytes == null || m.bytes > st.peakBytes) { st.peakBytes = m.bytes; st.peakAt = st.at; } }
-      else if (Date.now() - st.at > RAM_CHECK_MS * 3) st.bytes = null;
+      if (m) {
+        st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; st.metric = m.metric || '';
+        if (st.peakBytes == null || m.bytes > st.peakBytes) { st.peakBytes = m.bytes; st.peakAt = st.at; }
+        st.history = [...(st.history || []).filter(([t]) => st.at - t <= 75000), [st.at, m.bytes]];
+      }
+      else if (Date.now() - st.at > RAM_CHECK_MS * 4) st.bytes = null;
       const p = profiles.find((x) => x.id === id);
       if (!p || !m || st.restarting || st.acting || manualRunning.has(id)) continue;
       const guard = effectiveRamGuard(p);
-      if (!guard.enabled) { st.overCount = 0; continue; }
-      if (m.bytes <= guard.limitMB * 1048576) { st.overCount = 0; st.stagedLightAt = 0; continue; }
-      st.overCount++;
+      if (!guard.enabled) { st.overCount = 0; st.overSince = 0; continue; }
+      if (m.bytes <= guard.limitMB * 1048576) { st.overCount = 0; st.overSince = 0; st.stagedLightAt = 0; continue; }
       const now = Date.now();
+      if (!st.overSince) st.overSince = now;
+      st.overCount++;
       const recent = st.restartTimes.filter((t) => now - t < 3600000).length;
-      if (st.overCount < RAM_OVER_CHECKS) continue;
+      // Sampel kini tiap 2,5 detik, tapi aksi guard tetap tidak sensitif
+      // lonjakan sesaat: harus di atas batas terus-menerus ±30 detik.
+      if (now - st.overSince < RAM_OVER_MS) continue;
       // Koordinasi timer looping: restart RAM hanya di dalam periode NYALA
       // yang sama. Fase jeda/off = profil memang harus mati, jangan
       // dihidupkan di luar jadwal. Timer yang sebentar lagi mematikan
@@ -2694,7 +2807,7 @@ async function ramTick() {
       // restart RAM; timerTick juga jeda selama restarting.
       const tm = timers.get(id);
       if (tm?.busy) continue; // timer sedang transisi nyala/jeda
-      if (tm && tm.phase === 'off') { st.overCount = 0; continue; }
+      if (tm && tm.phase === 'off') { st.overCount = 0; st.overSince = 0; continue; }
       if (tm && tm.phase === 'on' && tm.until - now < 2 * 60000) continue;
       const recentActions = (st.actionTimes || []).filter((t) => now - t < 3600000).length;
       if (recentActions >= RAM_MAX_ACTIONS_PER_HOUR) {
@@ -2706,7 +2819,7 @@ async function ramTick() {
       }
       // Pilihan mode: light = refresh tab saja; full = restart bersih;
       // staged = refresh tab dulu, bila cek berikutnya RAM masih di atas
-      // batas (overCount terisi lagi ±36 detik) baru restart penuh.
+      // batas (terus-menerus ±30 detik lagi) baru restart penuh.
       const stagedReadyForFull = guard.mode === 'staged' && st.stagedLightAt && now - st.stagedLightAt < 10 * 60000;
       if (guard.mode === 'light' || (guard.mode === 'staged' && !stagedReadyForFull)) {
         if (st.lastActionKind === 'light' && now - st.lastActionAt < RAM_LIGHT_COOLDOWN_MS) continue;

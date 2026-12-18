@@ -200,10 +200,26 @@ Faktor **di luar kode** yang tidak bisa dihilangkan dari aplikasi ini:
 
 Streaming lama (mis. Spotify) membuat RAM tab Chromium membesar terus.
 Dashboard menampilkan **RAM per profil berjalan + RAM puncak** sesi ini di
-kolom Status (pohon proses browser profil itu), diukur server tiap ±12 detik
-dengan satu query untuk semua profil (Windows: PowerShell CIM; Linux/macOS:
-`ps`). RAM puncak direset saat Start manual — pakai angka puncak itu untuk
-menganalisa bengkaknya di berapa, lalu isi batas sendiri.
+kolom Status (pohon proses browser profil itu), **bergerak seperti Task
+Manager**: ter-update tiap ±2,5 detik dengan transisi angka halus dan
+grafik kecil (sparkline) riwayat ±1 menit terakhir, terpisah dari Auto
+refresh dashboard (tetap bergerak walau Auto refresh OFF; jeda saat dialog
+edit terbuka). Agar CPU RDP tidak terbebani, server memakai satu query
+ringan untuk semua profil berjalan per sampel dan hanya memetakan ulang
+pohon proses tiap ±15 detik. RAM puncak direset saat Start manual — pakai
+angka puncak itu untuk menganalisa bengkaknya di berapa, lalu isi batas
+sendiri.
+
+**Metrik RAM:** di Windows memakai **Private Working Set** per proses
+(`Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate`), metrik
+yang sama dengan kolom Memory Task Manager per grup proses, dijumlah
+hanya untuk pohon proses profil itu (browser pribadi di luar profil tidak
+ikut). Angka lama yang menjumlah `WorkingSetSize` mentah menghitung
+shared pages antar-proses Chromium berulang sehingga membengkak jauh di
+atas Task Manager — **angka sekarang akan lebih kecil dan mendekati Task
+Manager, jadi batas RAM lama mungkin perlu diturunkan/disesuaikan**.
+Di Linux/macOS metriknya RSS dari `ps` (shared pages ikut terhitung,
+angkanya cenderung lebih besar dari Private Working Set).
 
 **Batas RAM angka manual:** global di header (input MB bebas **256–16384**,
 padanan GB tampil di sampingnya; bawaan 2048 MB) dan override per profil di
@@ -213,7 +229,8 @@ Edit Profil → Timer & Lainnya (kosong = ikut global). Tidak terpaku pilihan
 **Pilihan mode** (global di header, override per profil; bawaan **Bertahap**,
 setting lama tanpa mode otomatis Bertahap dengan batas lama tetap). RAM guard
 bawaan tetap **nonaktif** sampai dinyalakan. Aksi hanya bila RAM melewati
-batas 3 cek berturut-turut (±36 detik, bukan lonjakan sesaat):
+batas terus-menerus ±30 detik (sampel 2,5 detik tidak membuat guard
+sensitif terhadap lonjakan sesaat):
 
 - **Ringan** — refresh tab streaming/aktif saja; profil/browser **tidak
   ditutup**, timer/looping tidak disentuh sama sekali, beban prosesor kecil.

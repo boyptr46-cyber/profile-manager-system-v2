@@ -402,7 +402,7 @@
           <label>Batas RAM profil ini (MB, angka bebas 256–16384, kosong = ikut global)
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
-          <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Bila RAM melewati batas ±36 detik berturut-turut, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
+          <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik + grafik kecil ±1 menit di kolom Status, tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
     </div>
@@ -808,7 +808,7 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}${ramInfo(p)}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span></td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
@@ -988,6 +988,21 @@ function fmtRam(bytes) {
   const mb = bytes / 1048576;
   return mb >= 1024 ? (mb / 1024).toFixed(2).replace('.', ',') + ' GB' : Math.round(mb) + ' MB';
 }
+function ramSparkline(hist, color) {
+  const pts = (hist || []).filter((x) => Array.isArray(x) && x[1] != null);
+  if (pts.length < 2) return '';
+  const w = 76, h = 18, t1 = pts[pts.length - 1][0], t0 = t1 - 60000;
+  const vals = pts.map((x) => x[1]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 1048576) { hi += 524288; lo = Math.max(0, lo - 524288); }
+  const xy = pts.map(([t, v]) => [
+    Math.max(0, Math.min(w, ((t - t0) / 60000) * w)),
+    h - 2 - ((v - lo) / (hi - lo)) * (h - 4),
+  ]);
+  const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const [lx, ly] = xy[xy.length - 1];
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;margin-top:2px" aria-hidden="true"><polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity="0.85"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2" fill="${color}"/></svg>`;
+}
 function ramInfo(p) {
   const r = p.ram || {};
   const parts = [];
@@ -997,7 +1012,9 @@ function ramInfo(p) {
     const limitBytes = (r.limitMB || 2048) * 1048576;
     const ratio = r.bytes != null ? r.bytes / limitBytes : 0;
     const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
-    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM pohon proses browser profil ini${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM ${fmtRam(r.bytes)}${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}</div>`);
+    const metricNote = r.metric === 'private-working-set' ? 'Private Working Set, mendekati kolom Memory Task Manager'
+      : r.metric === 'rss' ? 'RSS (Linux/macOS, shared pages ikut terhitung)' : 'pohon proses browser profil ini';
+    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM profil ini (${metricNote})${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM <span class="ram-num" data-bytes="${r.bytes == null ? '' : r.bytes}">${fmtRam(r.bytes)}</span>${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}${ramSparkline(r.history, color)}</div>`);
   } else {
     parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
   }
@@ -1006,6 +1023,41 @@ function ramInfo(p) {
   if (r.lastError) parts.push(`<div style="font-size:11px;color:var(--bad)" title="${esc(r.lastError)}">⚠ ${esc(r.lastError)}</div>`);
   return parts.join('');
 }
+// Monitor RAM bergerak seperti Task Manager: poll /api/ram tiap 2,5 detik,
+// TERPISAH dari Auto refresh dashboard (tetap jalan walau auto refresh
+// OFF). Hanya sel RAM profil berjalan yang diperbarui (angka di-tween
+// halus + sparkline ±1 menit), dashboard tidak di-render ulang. Jeda
+// saat dialog terbuka agar tidak mengganggu edit.
+let ramPolling = false;
+function tweenRamNum(el, fromBytes, toBytes) {
+  if (!el || fromBytes == null || toBytes == null || fromBytes === toBytes) return;
+  const t0 = performance.now(), dur = 700;
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / dur);
+    el.textContent = fmtRam(fromBytes + (toBytes - fromBytes) * (1 - Math.pow(1 - k, 2)));
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+setInterval(async () => {
+  if (ramPolling || document.querySelector('dialog[open]')) return;
+  if (!profiles.some((p) => p.running)) return;
+  ramPolling = true;
+  try {
+    const r = await api('/api/ram');
+    for (const p of profiles) {
+      const nr = r.profiles && r.profiles[p.id];
+      if (!nr) continue;
+      const oldBytes = p.ram ? p.ram.bytes : null;
+      p.ram = nr;
+      const cell = document.getElementById('ram-' + p.id);
+      if (!cell) continue;
+      cell.innerHTML = ramInfo(p);
+      tweenRamNum(cell.querySelector('.ram-num'), oldBytes, nr.bytes);
+    }
+  } catch (e) { /* server sibuk/mati: coba lagi 2,5 detik lagi */ }
+  ramPolling = false;
+}, 2500);
 function timerInfo(p) {
   const parts = [];
   if (p.startedAt && (p.running || p.manualLogin)) {
