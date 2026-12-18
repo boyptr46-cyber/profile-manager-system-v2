@@ -203,7 +203,7 @@ function effectiveRamGuard(profile) {
 const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelRestart, lastRestartAt, restartTimes[], lastError, rootPids[] }
 const ramStateOf = (id) => {
   let st = ramState.get(id);
-  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, history: [], overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
+  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
   return st;
 };
 function loadSettings() {
@@ -1039,7 +1039,13 @@ async function launch(profile) {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-search-engine-choice-screen',
-        '--disable-blink-features=AutomationControlled',
+        // JANGAN pakai --disable-blink-features=AutomationControlled: flag
+        // blink-features ada di daftar bad-flags Chromium, memicu infobar
+        // "unsupported command-line flag" di Chrome/Edge/Brave/Opera/Vivaldi.
+        // navigator.webdriver tetap false karena --enable-automation
+        // diabaikan (ignoreDefaultArgs di bawah) + patch init script
+        // fingerprint (berlaku frame utama & iframe; worker native false
+        // selama --enable-automation tidak dipakai).
         '--disable-features=WebGPU', // WebGPU membocorkan GPU asli; matikan konsisten
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
@@ -1089,7 +1095,10 @@ async function launch(profile) {
       '--disable-popup-blocking', '--disable-client-side-phishing-detection', '--metrics-recording-only',
       '--disable-default-apps', '--disable-hang-monitor', '--disable-prompt-on-repost',
       '--password-store=basic', '--use-mock-keychain', '--disable-field-trial-config',
-      '--disable-back-forward-cache', '--disable-ipc-flooding-protection', '--no-service-autorun'];
+      '--disable-back-forward-cache', '--disable-ipc-flooding-protection', '--no-service-autorun',
+      // Jaga-jaga bila Playwright kelak menambahkan flag blink-features:
+      // flag itu memicu infobar unsupported, jadi selalu abaikan.
+      '--disable-blink-features', '--enable-blink-features'];
     if (extArgsEarly) opts.args.push(...extArgsEarly);
     opts.ignoreDefaultArgs = ignore;
     if (launchExe.channel) opts.channel = launchExe.channel;
@@ -1676,7 +1685,6 @@ const withStatus = (p) => {
       bytes: running.has(p.id) && st ? st.bytes : null,
       peakBytes: st ? st.peakBytes : null,
       peakAt: st && st.peakAt ? new Date(st.peakAt).toISOString() : null,
-      history: st ? (st.history || []) : [],
       metric: (st && st.metric) || '',
       limitMB: guard.limitMB,
       guardEnabled: guard.enabled,
@@ -2204,6 +2212,8 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       } finally { await rp2.cleanup(); }
     } catch (e) { /* geo gagal: pakai locale profil, login tetap bisa jalan */ }
     const manualUA = buildUA(loginBrowser, osKey, p.deviceModel, versionInfoFor(loginBrowser, exe)).userAgent;
+    // Tanpa flag blink-features/automation apa pun: Login Manual bebas
+    // infobar unsupported dan navigator.webdriver native false.
     const args = [
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
@@ -2242,7 +2252,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
   try {
     const ctx = await launch(p);
-    { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.history = []; st.stagedLightAt = 0; }
+    { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
     startTimer(p);
     { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
@@ -2784,7 +2794,6 @@ async function ramTick() {
       if (m) {
         st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; st.metric = m.metric || '';
         if (st.peakBytes == null || m.bytes > st.peakBytes) { st.peakBytes = m.bytes; st.peakAt = st.at; }
-        st.history = [...(st.history || []).filter(([t]) => st.at - t <= 75000), [st.at, m.bytes]];
       }
       else if (Date.now() - st.at > RAM_CHECK_MS * 4) st.bytes = null;
       const p = profiles.find((x) => x.id === id);

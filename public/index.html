@@ -403,7 +403,7 @@
           <label>Batas RAM profil ini (MB, angka bebas 256–16384, kosong = ikut global)
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
-          <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik + grafik kecil ±1 menit di kolom Status, tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
+          <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik di kolom Status (angka saja, tanpa grafik), tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
     </div>
@@ -989,21 +989,6 @@ function fmtRam(bytes) {
   const mb = bytes / 1048576;
   return mb >= 1024 ? (mb / 1024).toFixed(2).replace('.', ',') + ' GB' : Math.round(mb) + ' MB';
 }
-function ramSparkline(hist, color) {
-  const pts = (hist || []).filter((x) => Array.isArray(x) && x[1] != null);
-  if (pts.length < 2) return '';
-  const w = 76, h = 18, t1 = pts[pts.length - 1][0], t0 = t1 - 60000;
-  const vals = pts.map((x) => x[1]);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (hi - lo < 1048576) { hi += 524288; lo = Math.max(0, lo - 524288); }
-  const xy = pts.map(([t, v]) => [
-    Math.max(0, Math.min(w, ((t - t0) / 60000) * w)),
-    h - 2 - ((v - lo) / (hi - lo)) * (h - 4),
-  ]);
-  const line = xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const [lx, ly] = xy[xy.length - 1];
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;margin-top:2px" aria-hidden="true"><polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity="0.85"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2" fill="${color}"/></svg>`;
-}
 function ramInfo(p) {
   const r = p.ram || {};
   const parts = [];
@@ -1015,7 +1000,7 @@ function ramInfo(p) {
     const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
     const metricNote = r.metric === 'private-working-set' ? 'Private Working Set, mendekati kolom Memory Task Manager'
       : r.metric === 'rss' ? 'RSS (Linux/macOS, shared pages ikut terhitung)' : 'pohon proses browser profil ini';
-    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM profil ini (${metricNote})${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM <span class="ram-num" data-bytes="${r.bytes == null ? '' : r.bytes}">${fmtRam(r.bytes)}</span>${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}${ramSparkline(r.history, color)}</div>`);
+    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM profil ini (${metricNote})${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM <span class="ram-num" data-bytes="${r.bytes == null ? '' : r.bytes}">${fmtRam(r.bytes)}</span>${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}</div>`);
   } else {
     parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
   }
@@ -1027,7 +1012,7 @@ function ramInfo(p) {
 // Monitor RAM bergerak seperti Task Manager: poll /api/ram tiap 2,5 detik,
 // TERPISAH dari Auto refresh dashboard (tetap jalan walau auto refresh
 // OFF). Hanya sel RAM profil berjalan yang diperbarui (angka di-tween
-// halus + sparkline ±1 menit), dashboard tidak di-render ulang. Jeda
+// halus), dashboard tidak di-render ulang. Jeda
 // saat dialog terbuka agar tidak mengganggu edit.
 let ramPolling = false;
 function tweenRamNum(el, fromBytes, toBytes) {

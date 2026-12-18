@@ -165,6 +165,15 @@ Start). Yang diperbaiki adalah hal yang tidak masuk akal / bocor:
   Flag `--test-type` dan autoplay paksa dihapus.
 - **Login Manual konsisten dengan Start:** UA, bahasa (geo IP), policy
   WebRTC, dan ukuran jendela yang sama.
+- **Tanpa infobar unsupported flag:** flag
+  `--disable-blink-features=AutomationControlled` tidak dipakai lagi karena
+  memicu banner "You're using an unsupported command-line flag" di
+  Chrome/Edge/Brave/Opera/Vivaldi. `navigator.webdriver` tetap `false`:
+  `--enable-automation` bawaan Playwright diabaikan dan patch init script
+  fingerprint tetap dipasang (frame utama & iframe; worker native `false`
+  selama `--enable-automation` tidak dipakai). Login Manual juga bebas
+  banner. Verifikasi: Start profil Edge/Chrome — tidak ada infobar di bawah
+  address bar; di console situs tes, `navigator.webdriver` terbaca `false`.
 - **WebRTC:** policy `disable_non_proxied_udp` berlaku juga mode direct
   (bukan hanya saat proxy); mode block juga menutup worker klasik.
 
@@ -201,8 +210,8 @@ Faktor **di luar kode** yang tidak bisa dihilangkan dari aplikasi ini:
 Streaming lama (mis. Spotify) membuat RAM tab Chromium membesar terus.
 Dashboard menampilkan **RAM per profil berjalan + RAM puncak** sesi ini di
 kolom Status (pohon proses browser profil itu), **bergerak seperti Task
-Manager**: ter-update tiap ±2,5 detik dengan transisi angka halus dan
-grafik kecil (sparkline) riwayat ±1 menit terakhir, terpisah dari Auto
+Manager**: ter-update tiap ±2,5 detik dengan transisi angka halus
+(angka saja, tanpa grafik), terpisah dari Auto
 refresh dashboard (tetap bergerak walau Auto refresh OFF; jeda saat dialog
 edit terbuka). Agar CPU RDP tidak terbebani, server memakai satu query
 ringan untuk semua profil berjalan per sampel dan hanya memetakan ulang
