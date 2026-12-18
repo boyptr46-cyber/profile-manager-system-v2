@@ -196,37 +196,46 @@ Faktor **di luar kode** yang tidak bisa dihilangkan dari aplikasi ini:
 - Kecepatan/ pola aksi (klik sangat cepat, banyak akun dari IP sama) juga
   sinyal perilaku di sisi situs.
 
-### Monitor RAM & auto-restart bersih
+### Monitor RAM & RAM guard (mode Ringan / Bertahap / Penuh)
 
 Streaming lama (mis. Spotify) membuat RAM tab Chromium membesar terus.
-Dashboard kini menampilkan **RAM per profil berjalan** di kolom Status
-(pohon proses browser profil itu: utama + renderer/GPU/utility/ekstensi),
-diukur server tiap ±12 detik dengan satu query untuk semua profil
-(Windows: PowerShell CIM; Linux/macOS: `ps`). Profil berhenti tampil `–`.
-Warna berubah kuning di ≥75% batas dan merah di ≥100% batas.
+Dashboard menampilkan **RAM per profil berjalan + RAM puncak** sesi ini di
+kolom Status (pohon proses browser profil itu), diukur server tiap ±12 detik
+dengan satu query untuk semua profil (Windows: PowerShell CIM; Linux/macOS:
+`ps`). RAM puncak direset saat Start manual — pakai angka puncak itu untuk
+menganalisa bengkaknya di berapa, lalu isi batas sendiri.
 
-**Auto-restart bersih** (tombol **🧠 RAM guard** di header + batas global
-0,5–8 GB, bawaan **nonaktif** dengan batas 2 GB (Spotify + beberapa
-tab normal umumnya di bawah itu, jadi restart hanya untuk RAM yang
-benar-benar membengkak, bukan pemakaian wajar); per profil bisa
-dioverride di Edit Profil → Timer & Lainnya): bila RAM melewati batas pada
-3 cek berturut-turut (±36 detik, bukan lonjakan sesaat), profil di-restart
-bersih — URL tab & cookies disimpan, browser ditutup rapi (kill pohon
-proses hanya bila tutup timeout 15 detik), **cache saja** dibersihkan
-(history/cookies/login tidak disentuh), lalu profil Start lagi dengan
-browser terkunci/fingerprint/proxy yang sama dan tab dibuka kembali
-berurutan. Pengaman: cooldown 10 menit, maks 3 restart/jam, tidak restart
-saat Login Manual atau timer sedang transisi, Stop membatalkan restart,
-dan kegagalan restart dicatat di dashboard tanpa loop tanpa henti.
+**Batas RAM angka manual:** global di header (input MB bebas **256–16384**,
+padanan GB tampil di sampingnya; bawaan 2048 MB) dan override per profil di
+Edit Profil → Timer & Lainnya (kosong = ikut global). Tidak terpaku pilihan
+0,5–8 GB lagi.
 
-Koordinasi dengan **timer looping**: restart RAM memang menutup lalu
-membuka lagi profil, tetapi hanya di dalam periode nyala timer yang sama.
-Saat fase jeda/off profil tidak dihidupkan di luar jadwal, sisa waktu
-nyala/jeda dan hitungan looping timer tidak direset (waktu restart ikut
-menghabiskan sisa periode nyala), restart dilewati bila timer akan
-mematikan profil dalam 2 menit, dan mengubah pengaturan timer saat
-restart berjalan tidak menimpa state timer yang sedang berjalan.
+**Pilihan mode** (global di header, override per profil; bawaan **Bertahap**,
+setting lama tanpa mode otomatis Bertahap dengan batas lama tetap). RAM guard
+bawaan tetap **nonaktif** sampai dinyalakan. Aksi hanya bila RAM melewati
+batas 3 cek berturut-turut (±36 detik, bukan lonjakan sesaat):
 
-⚠ Restart memutus streaming/tab sesaat (Spotify akan reload dan mungkin
-tidak lanjut otomatis) dan pekerjaan belum tersimpan di halaman bisa
-hilang — karena itu bawaannya nonaktif sampai kamu menyalakannya.
+- **Ringan** — refresh tab streaming/aktif saja; profil/browser **tidak
+  ditutup**, timer/looping tidak disentuh sama sekali, beban prosesor kecil.
+  Tab dengan dialog terbuka/form terisi dilewati. Cooldown 3 menit.
+- **Bertahap** — refresh tab dulu; bila cek berikutnya RAM masih di atas
+  batas, baru restart bersih. Paling tidak mengganggu kefungsian profil.
+- **Penuh** — langsung restart bersih: URL tab & cookies disimpan, browser
+  ditutup rapi (kill pohon proses hanya bila tutup timeout 15 detik),
+  **cache saja** dibersihkan (history/cookies/login tidak disentuh), profil
+  Start lagi (browser terkunci/fingerprint/proxy sama), tab dibuka kembali.
+  Paling bersih, tapi prosesor berat sesaat dan streaming terputus/reload.
+
+Pengaman: cooldown restart 10 menit, maks 3 restart/jam dan maks 6 aksi
+guard/jam, tidak bertindak saat Login Manual, Stop membatalkan restart,
+kegagalan dicatat di dashboard tanpa loop. Aksi terakhir (mode, waktu, RAM
+sebelum) tampil di kolom Status.
+
+Koordinasi **timer looping** tidak berubah: restart penuh/bertahap hanya di
+dalam periode nyala yang sama, fase jeda/off tidak dihidupkan di luar
+jadwal, sisa waktu dan hitungan looping tidak direset, restart dilewati bila
+timer sebentar lagi mematikan profil. Mode Ringan tidak menyentuh timer.
+
+⚠ Refresh/restart memuat ulang tab: streaming bisa terputus dan pekerjaan
+belum tersimpan di tab itu bisa hilang (form terisi dideteksi dan dilewati
+di mode Ringan/Bertahap tahap pertama).

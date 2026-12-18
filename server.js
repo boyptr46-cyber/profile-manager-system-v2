@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -175,7 +175,9 @@ const normAutoRefresh = (v) => ({
 // streaming/tab sesaat) sampai user menyalakannya; batas bawaan 2 GB
 // (Spotify + beberapa tab normal umumnya di bawah itu; restart hanya
 // untuk RAM yang benar-benar membengkak, bukan pemakaian wajar).
-const RAM_LIMIT_MIN_MB = 512, RAM_LIMIT_MAX_MB = 8192, RAM_LIMIT_DEFAULT_MB = 2048;
+const RAM_LIMIT_MIN_MB = 256, RAM_LIMIT_MAX_MB = 16384, RAM_LIMIT_DEFAULT_MB = 2048;
+const RAM_MODES = ['light', 'full', 'staged'];
+const normRamMode = (v, fallback) => (RAM_MODES.includes(v) ? v : (fallback || ''));
 const normRamLimitMB = (v, fallback) => {
   const n = Math.round(Number(v) || 0);
   if (!n) return fallback || 0;
@@ -184,6 +186,8 @@ const normRamLimitMB = (v, fallback) => {
 const normRamGuardSettings = (v) => ({
   enabled: !!(v && v.enabled === true),
   limitMB: normRamLimitMB(v && v.limitMB, RAM_LIMIT_DEFAULT_MB),
+  // Setting lama tanpa mode = Bertahap (paling tidak mengganggu).
+  mode: normRamMode(v && v.mode, 'staged'),
 });
 const normRamGuardField = (v) => (v === 'on' || v === 'off' ? v : '');
 function effectiveRamGuard(profile) {
@@ -191,14 +195,15 @@ function effectiveRamGuard(profile) {
   const enabled = profile && profile.ramGuard === 'on' ? true
     : profile && profile.ramGuard === 'off' ? false : g.enabled;
   const limitMB = normRamLimitMB(profile && profile.ramLimitMB, g.limitMB);
-  return { enabled, limitMB };
+  const mode = normRamMode(profile && profile.ramMode, g.mode);
+  return { enabled, limitMB, mode };
 }
 // State monitor RAM per profil (runtime saja, tidak disimpan ke profiles.json;
 // PID tidak pernah dikirim ke UI).
 const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelRestart, lastRestartAt, restartTimes[], lastError, rootPids[] }
 const ramStateOf = (id) => {
   let st = ramState.get(id);
-  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], lastError: '', rootPids: [] }; ramState.set(id, st); }
+  if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
   return st;
 };
 function loadSettings() {
@@ -1574,9 +1579,12 @@ app.put('/api/settings', (req, res) => {
   if ('ramGuard' in body) {
     const rg = body.ramGuard || {};
     if (typeof rg.enabled !== 'boolean' || !(Number(rg.limitMB) >= RAM_LIMIT_MIN_MB && Number(rg.limitMB) <= RAM_LIMIT_MAX_MB)) {
-      return res.status(400).json({ error: `Batas RAM tidak valid (harus ${RAM_LIMIT_MIN_MB}–${RAM_LIMIT_MAX_MB} MB)` });
+      return res.status(400).json({ error: `Batas RAM tidak valid (harus angka ${RAM_LIMIT_MIN_MB}–${RAM_LIMIT_MAX_MB} MB)` });
     }
-    patch.ramGuard = { enabled: rg.enabled, limitMB: Math.round(Number(rg.limitMB)) };
+    if (rg.mode != null && !RAM_MODES.includes(rg.mode)) {
+      return res.status(400).json({ error: 'Mode RAM guard tidak valid (light/full/staged)' });
+    }
+    patch.ramGuard = { enabled: rg.enabled, limitMB: Math.round(Number(rg.limitMB)), mode: normRamMode(rg.mode, loadSettings().ramGuard.mode) };
   }
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'Tidak ada pengaturan yang diubah' });
   res.json(saveSettings(patch));
@@ -1666,9 +1674,17 @@ const withStatus = (p) => {
     cookieCount: readCookies(p.id).length,
     ram: {
       bytes: running.has(p.id) && st ? st.bytes : null,
+      peakBytes: st ? st.peakBytes : null,
+      peakAt: st && st.peakAt ? new Date(st.peakAt).toISOString() : null,
       limitMB: guard.limitMB,
       guardEnabled: guard.enabled,
+      mode: guard.mode,
       restarting: !!(st && st.restarting),
+      acting: !!(st && st.acting),
+      lastActionAt: st && st.lastActionAt ? new Date(st.lastActionAt).toISOString() : null,
+      lastActionKind: (st && st.lastActionKind) || '',
+      lastActionMode: (st && st.lastActionMode) || '',
+      lastActionBytes: st ? st.lastActionBytes : null,
       lastRestartAt: st && st.lastRestartAt ? new Date(st.lastRestartAt).toISOString() : null,
       lastError: (st && st.lastError) || '',
     },
@@ -1894,6 +1910,7 @@ app.post('/api/profiles', (req, res) => {
   if ('titlePrefix' in p) p.titlePrefix = !!p.titlePrefix;
   p.ramGuard = normRamGuardField(p.ramGuard);
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
+  p.ramMode = normRamMode(p.ramMode, '');
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1914,6 +1931,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('titlePrefix' in patch) patch.titlePrefix = !!patch.titlePrefix;
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
+  if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
   // Selama terkunci, pilihan browser tidak bisa diganti lewat Edit Profil;
   // buka kunci dulu lewat tombol kunci / endpoint browser-lock.
   if (lockedBrowser(list[i]) && !('browserLock' in patch && !patch.browserLock)) delete patch.browser;
@@ -2222,7 +2240,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
   try {
     const ctx = await launch(p);
-    { const st = ramStateOf(p.id); st.overCount = 0; st.cancelRestart = false; st.lastError = ''; }
+    { const st = ramStateOf(p.id); st.overCount = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
     startTimer(p);
     { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
     if (ctx.geo) {
@@ -2437,6 +2455,8 @@ const RAM_CHECK_MS = 12000;
 const RAM_OVER_CHECKS = 3; // ~36 detik di atas batas berturut-turut
 const RAM_RESTART_COOLDOWN_MS = 10 * 60000;
 const RAM_MAX_RESTARTS_PER_HOUR = 3;
+const RAM_LIGHT_COOLDOWN_MS = 3 * 60000; // refresh tab jauh lebih ringan dari restart penuh
+const RAM_MAX_ACTIONS_PER_HOUR = 6;
 let ramMeasureBusy = false;
 
 function execFileP(cmd, args, timeoutMs) {
@@ -2526,6 +2546,9 @@ async function restartProfileForRam(id, bytesAtTrigger) {
   st.cancelRestart = false;
   st.overCount = 0;
   st.lastRestartAt = Date.now();
+  st.lastActionAt = st.lastRestartAt; st.lastActionKind = 'full'; st.lastActionBytes = bytesAtTrigger;
+  st.actionTimes = [...(st.actionTimes || []).filter((t) => Date.now() - t < 3600000), st.lastRestartAt];
+  st.stagedLightAt = 0;
   st.restartTimes = [...st.restartTimes.filter((t) => Date.now() - t < 3600000), st.lastRestartAt];
   st.lastError = '';
   const mb = Math.round(bytesAtTrigger / 1048576);
@@ -2584,6 +2607,63 @@ async function restartProfileForRam(id, bytesAtTrigger) {
   }
 }
 
+
+// Mode Ringan: refresh tab saja, profil/browser TIDAK ditutup dan timer
+// tidak disentuh sama sekali. Tab streaming/media didahulukan; tab dengan
+// dialog terbuka / form terisi dilewati agar pekerjaan user tidak hilang.
+async function refreshTabsForRam(id, bytesAtTrigger, mode) {
+  const st = ramStateOf(id);
+  const p0 = load().find((x) => x.id === id);
+  const ctx = running.get(id);
+  if (!p0 || !ctx || st.acting || st.restarting) return;
+  st.acting = true;
+  st.overCount = 0;
+  st.lastActionAt = Date.now();
+  st.lastActionKind = 'light';
+  st.lastActionMode = mode;
+  st.lastActionBytes = bytesAtTrigger;
+  st.actionTimes = [...(st.actionTimes || []).filter((t) => Date.now() - t < 3600000), st.lastActionAt];
+  if (mode === 'staged') st.stagedLightAt = st.lastActionAt;
+  try {
+    const pages = ctx.pages().filter((pg) => /^https?:\/\//i.test(pg.url() || ''));
+    const mediaRe = /(spotify|youtube|youtu\.be|netflix|twitch|soundcloud|music\.|deezer|tidal|primevideo|disneyplus|hulu)/i;
+    const scored = [];
+    for (const pg of pages) {
+      let info = { visible: false, busy: false };
+      try {
+        info = await pg.evaluate(() => {
+          const dlg = !!document.querySelector('dialog[open]');
+          const dirty = [...document.querySelectorAll('input,textarea,[contenteditable="true"]')].some((el) => {
+            if (el.tagName === 'INPUT' && !['text','search','email','url','tel','number'].includes(el.type)) return false;
+            const v = el.isContentEditable ? el.textContent : el.value;
+            return v != null && String(v).trim() !== '' && el.dataset && el.dataset.ramGuardOk !== '1';
+          });
+          return { visible: document.visibilityState === 'visible', busy: dlg || dirty };
+        });
+      } catch (e) { info = { visible: false, busy: true }; }
+      scored.push({ pg, media: mediaRe.test(pg.url() || ''), ...info });
+    }
+    let targets = scored.filter((x) => x.media && !x.busy);
+    if (!targets.length) targets = scored.filter((x) => x.visible && !x.busy).slice(-1);
+    if (!targets.length) targets = scored.filter((x) => !x.busy).slice(-1);
+    if (!targets.length) {
+      st.lastError = 'RAM di atas batas, tapi semua tab sedang ada form/dialog; refresh tab dilewati.';
+      console.log(`[ram-guard] profil "${p0.name}": ${st.lastError}`);
+      return;
+    }
+    st.lastError = '';
+    console.log(`[ram-guard] RAM profil "${p0.name}" ${Math.round(bytesAtTrigger / 1048576)} MB melewati batas; mode ${mode}: refresh ${targets.length} tab (profil tidak ditutup).`);
+    for (const t of targets) {
+      await t.pg.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    }
+  } catch (e) {
+    st.lastError = `Refresh tab RAM gagal: ${String(e.message || e).split('\n')[0]}`;
+    console.error(`[ram-guard] profil "${p0.name}": ${st.lastError}`);
+  } finally {
+    st.acting = false;
+  }
+}
+
 async function ramTick() {
   if (ramMeasureBusy) return;
   const ids = [...running.keys()];
@@ -2595,13 +2675,13 @@ async function ramTick() {
     for (const id of ids) {
       const st = ramStateOf(id);
       const m = measured.get(id);
-      if (m) { st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; }
+      if (m) { st.bytes = m.bytes; st.at = Date.now(); st.rootPids = m.rootPids; if (st.peakBytes == null || m.bytes > st.peakBytes) { st.peakBytes = m.bytes; st.peakAt = st.at; } }
       else if (Date.now() - st.at > RAM_CHECK_MS * 3) st.bytes = null;
       const p = profiles.find((x) => x.id === id);
-      if (!p || !m || st.restarting || manualRunning.has(id)) continue;
+      if (!p || !m || st.restarting || st.acting || manualRunning.has(id)) continue;
       const guard = effectiveRamGuard(p);
       if (!guard.enabled) { st.overCount = 0; continue; }
-      if (m.bytes <= guard.limitMB * 1048576) { st.overCount = 0; continue; }
+      if (m.bytes <= guard.limitMB * 1048576) { st.overCount = 0; st.stagedLightAt = 0; continue; }
       st.overCount++;
       const now = Date.now();
       const recent = st.restartTimes.filter((t) => now - t < 3600000).length;
@@ -2616,6 +2696,23 @@ async function ramTick() {
       if (tm?.busy) continue; // timer sedang transisi nyala/jeda
       if (tm && tm.phase === 'off') { st.overCount = 0; continue; }
       if (tm && tm.phase === 'on' && tm.until - now < 2 * 60000) continue;
+      const recentActions = (st.actionTimes || []).filter((t) => now - t < 3600000).length;
+      if (recentActions >= RAM_MAX_ACTIONS_PER_HOUR) {
+        if (!st.lastError) {
+          st.lastError = `RAM masih di atas batas, tapi aksi RAM guard sudah ${recentActions}× dalam 1 jam; dihentikan sementara agar tidak loop.`;
+          console.error(`[ram-guard] profil "${p.name}": ${st.lastError}`);
+        }
+        continue;
+      }
+      // Pilihan mode: light = refresh tab saja; full = restart bersih;
+      // staged = refresh tab dulu, bila cek berikutnya RAM masih di atas
+      // batas (overCount terisi lagi ±36 detik) baru restart penuh.
+      const stagedReadyForFull = guard.mode === 'staged' && st.stagedLightAt && now - st.stagedLightAt < 10 * 60000;
+      if (guard.mode === 'light' || (guard.mode === 'staged' && !stagedReadyForFull)) {
+        if (st.lastActionKind === 'light' && now - st.lastActionAt < RAM_LIGHT_COOLDOWN_MS) continue;
+        refreshTabsForRam(id, m.bytes, guard.mode).catch((e) => console.error('[ram-guard]', e.message));
+        continue;
+      }
       if (now - st.lastRestartAt < RAM_RESTART_COOLDOWN_MS) continue;
       if (recent >= RAM_MAX_RESTARTS_PER_HOUR) {
         if (!st.lastError) {
@@ -2624,6 +2721,7 @@ async function ramTick() {
         }
         continue;
       }
+      st.lastActionMode = guard.mode;
       restartProfileForRam(id, m.bytes).catch((e) => console.error('[ram-guard]', e.message));
     }
   } finally {

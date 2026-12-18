@@ -222,11 +222,12 @@
       </select>
       <span class="mut" id="autoRefreshInfo" style="font-size:11px;white-space:nowrap"></span>
     </span>
-    <span class="hdr-group" title="Monitor RAM profil berjalan &amp; auto-restart bersih bila RAM melewati batas">
+    <span class="hdr-group" title="Monitor RAM profil berjalan &amp; RAM guard (mode Ringan/Bertahap/Penuh) bila RAM melewati batas angka manual">
       <button class="sec" id="ramGuardBtn" title="Auto-restart profil bila RAM melewati batas beberapa cek berturut-turut: tab &amp; cookies disimpan, cache dibersihkan, profil Start lagi. Streaming/tab akan terputus sesaat. Bawaan nonaktif.">🧠 RAM guard: OFF</button>
-      <select id="ramLimitSel" title="Batas RAM global (profil bisa override di Edit Profil → Timer &amp; Lainnya)">
-        <option value="512">0,5 GB</option><option value="1024">1 GB</option><option value="1536">1,5 GB</option><option value="2048">2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option><option value="8192">8 GB</option>
+      <select id="ramModeSel" title="Mode RAM guard global: Ringan = refresh tab saja (profil tidak ditutup, beban prosesor kecil); Bertahap = refresh tab dulu, RAM masih bengkak baru restart bersih; Penuh = langsung restart bersih (berat sesaat)">
+        <option value="light">Ringan</option><option value="staged">Bertahap</option><option value="full">Penuh</option>
       </select>
+      <label style="flex-direction:row;align-items:center;gap:4px;color:var(--mut);font-size:12px">Batas <input id="ramLimitInput" type="number" min="256" max="16384" step="1" style="width:76px" title="Batas RAM global dalam MB, isi angka bebas 256–16384 (profil bisa override di Edit Profil → Timer &amp; Lainnya). Lihat RAM puncak di kolom Status untuk menentukan batas sendiri."> MB <span id="ramLimitGB" class="mut"></span></label>
     </span>
     <span class="hdr-group">
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
@@ -390,10 +391,18 @@
               <option value="off">Matikan untuk profil ini</option>
             </select>
           </label>
-          <label>Batas RAM profil ini (MB, kosong = ikut global)
-            <input name="ramLimitMB" type="number" min="512" max="8192" step="256" placeholder="mis. 2048">
+          <label>Mode RAM guard profil ini
+            <select name="ramMode">
+              <option value="">Ikuti global</option>
+              <option value="light">Ringan — refresh tab saja</option>
+              <option value="staged">Bertahap — refresh tab, lalu restart bila perlu</option>
+              <option value="full">Penuh — langsung restart bersih</option>
+            </select>
           </label>
-          <div class="note full">RAM profil berjalan tampil di kolom Status. Bila melewati batas ±36 detik berturut-turut, profil di-restart bersih: tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan (history/login tetap), lalu Start lagi dan tab dibuka kembali. Streaming (mis. Spotify) akan terputus &amp; reload sesaat, pekerjaan belum tersimpan di halaman bisa hilang. Bawaan global nonaktif, batas bawaan 2 GB (pemakaian normal tidak kena restart); cooldown 10 menit, maks 3×/jam. Berkoordinasi dengan timer looping: restart hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer, dan dilewati bila timer sebentar lagi mematikan profil.</div>
+          <label>Batas RAM profil ini (MB, angka bebas 256–16384, kosong = ikut global)
+            <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
+          </label>
+          <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Bila RAM melewati batas ±36 detik berturut-turut, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
     </div>
@@ -512,7 +521,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 6) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '', ramMode: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -578,7 +587,8 @@ $('#lookBtn').onclick = openLookDlg;
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX', vivaldi: 'Vivaldi' };
 let browserList = [], defaultBrowser = 'chrome';
-let ramGuardSettings = { enabled: false, limitMB: 2048 };
+let ramGuardSettings = { enabled: false, limitMB: 2048, mode: 'staged' };
+const RAM_MODE_LABEL = { light: 'Ringan', staged: 'Bertahap', full: 'Penuh' };
 // Browser efektif: kunci (browserLock) menang atas pilihan profil & default.
 const effBrowser = (p) => (p && BR[p.browserLock]) ? p.browserLock : ((p && BR[p.browser]) ? p.browser : defaultBrowser);
 let editingLock = '';
@@ -618,23 +628,31 @@ async function loadBrowsers() {
   fillBrowserSelects();
 }
 function applyRamGuard(rg) {
-  ramGuardSettings = { enabled: !!rg.enabled, limitMB: Number(rg.limitMB) || 2048 };
+  ramGuardSettings = { enabled: !!rg.enabled, limitMB: Number(rg.limitMB) || 2048, mode: RAM_MODE_LABEL[rg.mode] ? rg.mode : 'staged' };
   const btn = $('#ramGuardBtn'); if (btn) btn.textContent = `🧠 RAM guard: ${ramGuardSettings.enabled ? 'ON' : 'OFF'}`;
-  const sel = $('#ramLimitSel'); if (sel) sel.value = String(ramGuardSettings.limitMB);
+  const inp = $('#ramLimitInput'); if (inp && document.activeElement !== inp) inp.value = String(ramGuardSettings.limitMB);
+  const gb = $('#ramLimitGB'); if (gb) gb.textContent = '= ' + fmtRam(ramGuardSettings.limitMB * 1048576);
+  const msel = $('#ramModeSel'); if (msel) msel.value = ramGuardSettings.mode;
 }
 async function saveRamGuard(next) {
   const r = await api('/api/settings', 'PUT', { ramGuard: next });
   applyRamGuard(r.ramGuard || next);
-  toast(`🧠 RAM guard global ${ramGuardSettings.enabled ? 'ON' : 'OFF'} · batas ${fmtRam(ramGuardSettings.limitMB * 1048576)}`);
+  toast(`🧠 RAM guard global ${ramGuardSettings.enabled ? 'ON' : 'OFF'} · mode ${RAM_MODE_LABEL[ramGuardSettings.mode]} · batas ${ramGuardSettings.limitMB} MB (${fmtRam(ramGuardSettings.limitMB * 1048576)})`);
   refresh();
 }
 $('#ramGuardBtn').onclick = async () => {
-  try { await saveRamGuard({ enabled: !ramGuardSettings.enabled, limitMB: ramGuardSettings.limitMB }); }
+  try { await saveRamGuard({ enabled: !ramGuardSettings.enabled, limitMB: ramGuardSettings.limitMB, mode: ramGuardSettings.mode }); }
   catch (err) { alert(err.message); }
 };
-$('#ramLimitSel').onchange = async (e) => {
-  try { await saveRamGuard({ enabled: ramGuardSettings.enabled, limitMB: Number(e.target.value) }); }
+$('#ramLimitInput').onchange = async (e) => {
+  const mb = Math.round(Number(e.target.value));
+  if (!(mb >= 256 && mb <= 16384)) { alert('Batas RAM harus angka 256–16384 MB'); e.target.value = String(ramGuardSettings.limitMB); return; }
+  try { await saveRamGuard({ enabled: ramGuardSettings.enabled, limitMB: mb, mode: ramGuardSettings.mode }); }
   catch (err) { alert(err.message); e.target.value = String(ramGuardSettings.limitMB); }
+};
+$('#ramModeSel').onchange = async (e) => {
+  try { await saveRamGuard({ enabled: ramGuardSettings.enabled, limitMB: ramGuardSettings.limitMB, mode: e.target.value }); }
+  catch (err) { alert(err.message); e.target.value = ramGuardSettings.mode; }
 };
 $('#defaultBrowserSel').onchange = async (e) => {
   try {
@@ -979,11 +997,12 @@ function ramInfo(p) {
     const limitBytes = (r.limitMB || 2048) * 1048576;
     const ratio = r.bytes != null ? r.bytes / limitBytes : 0;
     const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
-    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM pohon proses browser profil ini${r.guardEnabled ? ` · auto-restart aktif di atas ${fmtRam(limitBytes)}` : ' · auto-restart nonaktif'}">🧠 RAM ${fmtRam(r.bytes)}${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}</div>`);
+    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM pohon proses browser profil ini${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM ${fmtRam(r.bytes)}${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}</div>`);
   } else {
     parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
   }
-  if (r.lastRestartAt) parts.push(`<div class="mut" style="font-size:11px">♻ Restart RAM ${esc(ago(r.lastRestartAt))}</div>`);
+  if (r.lastActionAt) parts.push(`<div class="mut" style="font-size:11px">♻ ${r.lastActionKind === 'light' ? 'Refresh tab' : 'Restart'} RAM (${esc(RAM_MODE_LABEL[r.lastActionMode] || r.lastActionMode || '')}) ${esc(ago(r.lastActionAt))}${r.lastActionBytes ? ' · ' + fmtRam(r.lastActionBytes) : ''}</div>`);
+  else if (r.lastRestartAt) parts.push(`<div class="mut" style="font-size:11px">♻ Restart RAM ${esc(ago(r.lastRestartAt))}</div>`);
   if (r.lastError) parts.push(`<div style="font-size:11px;color:var(--bad)" title="${esc(r.lastError)}">⚠ ${esc(r.lastError)}</div>`);
   return parts.join('');
 }
