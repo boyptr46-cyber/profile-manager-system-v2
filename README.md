@@ -170,3 +170,28 @@ Start). Yang diperbaiki adalah hal yang tidak masuk akal / bocor:
 
 Catatan: profil iOS tetap pada dasarnya rapuh (engine Chromium desktop
 mengaku iPhone); untuk akun penting pakai profil Windows/Android.
+
+### Profil fresh + proxy langsung dituduh bot
+
+Sebagian penyebabnya dari kode dan sudah dikurangi: flag otomasi Playwright
+yang tak lazim dibuang (`--enable-automation`, popup-blocker mati,
+phishing-detection mati, metrics-only, dll), first-run/default-browser/
+search-engine-choice tidak muncul, UA sesuai engine, timezone-bahasa-GPS
+mengikuti IP proxy (Start gagal bila geo gagal, bukan diam-diam mismatch),
+WebRTC tidak membocorkan IP asli/lokal, dan tab pemulihan dibuka berurutan
+bukan serentak.
+
+Faktor **di luar kode** yang tidak bisa dihilangkan dari aplikasi ini:
+
+- **Reputasi IP proxy**: IP datacenter/hosting, IP yang dipakai banyak orang,
+  atau IP yang pernah dipakai spam hampir selalu ditandai bot/captcha oleh
+  Google dkk, sebagus apa pun fingerprint-nya. Proxy residential/mobile yang
+  bersih jauh lebih menentukan daripada fingerprint.
+- **Profil tanpa riwayat**: profil fresh tidak punya history, cookies lama,
+  bookmark, atau sesi login bertahap seperti pengguna nyata. Akun/profil baru
+  yang langsung melakukan aksi sensitif wajar dicurigai; pemanasan bertahap
+  (browsing normal beberapa hari) adalah faktor perilaku, bukan kode.
+- **Jejak CDP/Playwright** (mis. `Runtime.enable`) tidak bisa dihilangkan
+  sepenuhnya selama browser dikendalikan Playwright.
+- Kecepatan/ pola aksi (klik sangat cepat, banyak akun dari IP sama) juga
+  sinyal perilaku di sisi situs.

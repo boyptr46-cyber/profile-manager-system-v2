@@ -998,6 +998,9 @@ async function launch(profile) {
       headless: HEADLESS,
       viewport: { width: Number(eff.width) || (isMobileOs ? 390 : 1366), height: Number(eff.height) || (isMobileOs ? 844 : 768) },
       args: [
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-search-engine-choice-screen',
         '--disable-blink-features=AutomationControlled',
         '--disable-features=WebGPU', // WebGPU membocorkan GPU asli; matikan konsisten
         '--disable-background-timer-throttling',
@@ -1044,7 +1047,11 @@ async function launch(profile) {
     // dimatikan sehingga IP lokal/asli tidak bocor lewat STUN.
     if (wmode !== 'real') opts.args.push(...WEBRTC_FLAGS);
     // Abaikan flag bawaan Playwright yang memblokir Widevine DRM dan ekstensi (agar Chrome Web Store / ekstensi manual bisa dipasang & berjalan).
-    const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation', '--disable-extensions'];
+    const ignore = ['--disable-component-update', '--disable-background-networking', '--disable-component-extensions-with-background-pages', '--enable-automation', '--disable-extensions',
+      '--disable-popup-blocking', '--disable-client-side-phishing-detection', '--metrics-recording-only',
+      '--disable-default-apps', '--disable-hang-monitor', '--disable-prompt-on-repost',
+      '--password-store=basic', '--use-mock-keychain', '--disable-field-trial-config',
+      '--disable-back-forward-cache', '--disable-ipc-flooding-protection', '--no-service-autorun'];
     if (extArgsEarly) opts.args.push(...extArgsEarly);
     opts.ignoreDefaultArgs = ignore;
     if (launchExe.channel) opts.channel = launchExe.channel;
@@ -1160,11 +1167,15 @@ async function launch(profile) {
     if (!cur || cur === 'about:blank' || !isRestorableUrl(cur)) {
       openUrl(firstPage, restoreUrls[0]);
     }
-    if (!isSmallApp) {
-      for (let idx = 1; idx < restoreUrls.length; idx++) {
-        const u = restoreUrls[idx];
-        ctx.newPage().then((pg) => openUrl(pg, u)).catch(() => {});
-      }
+    if (!isSmallApp && restoreUrls.length > 1) {
+      // Buka tab berikutnya berurutan dengan jeda kecil; membuka belasan tab
+      // serentak di profil fresh adalah pola yang tidak wajar bagi situs.
+      (async () => {
+        for (let idx = 1; idx < restoreUrls.length; idx++) {
+          await new Promise((r) => setTimeout(r, 700));
+          try { const pg = await ctx.newPage(); openUrl(pg, restoreUrls[idx]); } catch (e) { break; }
+        }
+      })();
     }
   }
   return ctx;
