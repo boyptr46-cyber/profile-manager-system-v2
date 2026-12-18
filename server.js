@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroSongTitle',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroSongTitle', 'macroSongsPerArtist',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -204,15 +204,38 @@ const ramState = new Map(); // id -> { bytes, at, overCount, restarting, cancelR
 // ---------- Makro Spotify Web (v2) ----------
 // Per profil: macroAutoOn (ceklis Auto ON Makro) + pilihan makro yang
 // diceklis di popup (macroNonPause, macroSearchTitle, macroAutoPlayRam)
-// + macroSongTitle (judul lagu profil ini). Bawaan semua OFF/kosong,
-// profil lama tidak berubah perilakunya sampai user menyalakan makro.
-const normMacroTitle = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 200);
+// + macroSongTitle (daftar artis profil ini; nama field lama dipertahankan
+// agar data lama tetap terbaca sebagai teks artis) + macroSongsPerArtist
+// (jumlah lagu teratas per artis yang di-like, bawaan 5). Bawaan semua
+// OFF/kosong, profil lama tidak berubah sampai user menyalakan makro.
+// Artis bisa satu atau banyak, dipisah koma / baris baru / titik koma.
+const MACRO_SONGS_DEFAULT = 5, MACRO_SONGS_MIN = 1, MACRO_SONGS_MAX = 10;
+const normMacroTitle = (v) => String(v == null ? '' : v).replace(/\r\n?/g, '\n')
+  .split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim()).filter(Boolean)
+  .join('\n').slice(0, 1000);
+const parseMacroArtists = (v) => {
+  const seen = new Set(), out = [];
+  for (const part of normMacroTitle(v).split(/[,;\n]+/)) {
+    const name = part.replace(/\s+/g, ' ').trim().slice(0, 100);
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key); out.push(name);
+    if (out.length >= 20) break;
+  }
+  return out;
+};
+const normMacroSongsPerArtist = (v) => {
+  const n = Math.round(Number(v) || 0);
+  return n ? Math.min(MACRO_SONGS_MAX, Math.max(MACRO_SONGS_MIN, n)) : MACRO_SONGS_DEFAULT;
+};
 const macroSettings = (profile) => ({
   autoOn: !!(profile && profile.macroAutoOn),
   nonPause: !!(profile && profile.macroNonPause),
   searchTitle: !!(profile && profile.macroSearchTitle),
   autoPlayRam: !!(profile && profile.macroAutoPlayRam),
   songTitle: normMacroTitle(profile && profile.macroSongTitle),
+  artists: parseMacroArtists(profile && profile.macroSongTitle),
+  songsPerArtist: normMacroSongsPerArtist(profile && profile.macroSongsPerArtist),
 });
 function applyMacroFields(target, body) {
   if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
@@ -220,6 +243,7 @@ function applyMacroFields(target, body) {
   if ('macroSearchTitle' in body) target.macroSearchTitle = !!body.macroSearchTitle;
   if ('macroAutoPlayRam' in body) target.macroAutoPlayRam = !!body.macroAutoPlayRam;
   if ('macroSongTitle' in body) target.macroSongTitle = normMacroTitle(body.macroSongTitle);
+  if ('macroSongsPerArtist' in body) target.macroSongsPerArtist = normMacroSongsPerArtist(body.macroSongsPerArtist);
   return target;
 }
 // State makro runtime saja (tidak disimpan): busy, timer terjadwal,
@@ -1445,56 +1469,199 @@ async function clickSpotifyPlay(page) {
     });
   } catch (e) { return false; }
 }
-const normTitleKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-function titleMatches(current, wanted) {
-  const c = normTitleKey(current), w = normTitleKey(wanted);
-  if (!c || !w) return false;
-  if (w.includes(c) || c.includes(w)) return true;
-  // Judul isian sering "Artis - Lagu"; judul berjalan hanya nama lagu.
-  const parts = String(wanted).split(/\s[-–—]\s/).map(normTitleKey).filter(Boolean);
-  return parts.some((part) => part && (c.includes(part) || part.includes(c)));
-}
-async function spotifySearchAndPlay(page, title) {
-  // Masukkan judul ke kotak pencarian Spotify seperti diketik manual;
-  // bila kotak pencarian tidak ditemukan, fallback URL pencarian.
-  let typed = false;
-  try {
-    if (!/\/search\b/.test(new URL(page.url()).pathname)) {
-      await page.goto('https://open.spotify.com/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    }
-    const input = page.locator('input[data-testid="search-input"]').first();
-    await input.waitFor({ state: 'visible', timeout: 15000 });
-    await input.click({ timeout: 5000 });
-    await page.keyboard.press('Control+A').catch(() => {});
-    await input.pressSequentially(title, { delay: 25, timeout: 15000 });
-    typed = true;
-    await macroSleep(1800); // hasil pencarian muncul bertahap
-  } catch (e) { /* fallback di bawah */ }
-  if (!typed) {
-    await page.goto('https://open.spotify.com/search/' + encodeURIComponent(title),
-      { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await macroSleep(1800);
-  }
+const normNameKey = (v) => String(v || '').toLowerCase().normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+async function spotifyGoto(page, url) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await macroSleep(1600);
   await dismissSpotifyOverlays(page);
-  const candidates = [
-    '[data-testid="tracklist-row"] button[aria-label^="Play" i]',
-    '[data-testid="tracklist-row"] button[aria-label^="Putar" i]',
-    '[data-testid="top-result-card"] button[aria-label^="Play" i]',
-    '[data-testid="top-result-card"] button[aria-label^="Putar" i]',
-    'main [data-testid="search-result-card"] button[aria-label^="Play" i]',
-    'main [data-testid="search-result-card"] button[aria-label^="Putar" i]',
+}
+// Cari artis di Spotify Web dan buka halaman artisnya. Rute pencarian
+// khusus artis dulu, fallback pencarian umum. Kartu hasil dipilih yang
+// namanya paling cocok (sama persis > mengandung), bukan asal klik
+// hasil pertama bila ada artis lain yang mirip.
+async function spotifyOpenArtist(page, artist) {
+  const wanted = normNameKey(artist);
+  const routes = [
+    'https://open.spotify.com/search/' + encodeURIComponent(artist) + '/artists',
+    'https://open.spotify.com/search/' + encodeURIComponent(artist),
   ];
-  for (const sel of candidates) {
-    try {
-      const loc = page.locator(sel).first();
-      if (await loc.count()) {
-        // Tombol play baris lagu sering baru muncul saat hover.
-        await loc.click({ timeout: 4000, force: true });
-        return true;
-      }
-    } catch (e) { /* coba kandidat berikutnya */ }
+  for (const url of routes) {
+    await spotifyGoto(page, url);
+    const state = await spotifyPageState(page);
+    if (state.loggedOut) return 'logged-out';
+    let href = '';
+    for (let attempt = 0; attempt < 4 && !href; attempt++) {
+      if (attempt) await macroSleep(1500);
+      href = await page.evaluate((w) => {
+        const norm = (v) => String(v || '').toLowerCase().normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        let best = '', bestScore = 0;
+        for (const a of document.querySelectorAll('main a[href*="/artist/"]')) {
+          const text = norm(a.textContent);
+          if (!text) continue;
+          const score = text === w ? 3 : (text.startsWith(w) || w.startsWith(text)) ? 2
+            : (text.includes(w) || w.includes(text)) ? 1 : 0;
+          if (score > bestScore) { bestScore = score; best = a.href; }
+        }
+        return bestScore ? best : '';
+      }, wanted).catch(() => '');
+    }
+    if (href) {
+      await spotifyGoto(page, href);
+      if (/\/artist\//.test(new URL(page.url()).pathname)) return 'ok';
+    }
   }
-  return false;
+  return 'not-found';
+}
+// Follow artis bila belum follow; tidak pernah unfollow. Tombol hanya
+// diklik bila labelnya persis Follow/Ikuti (atau aria-pressed=false
+// dengan label follow); label Following/Mengikuti = sudah follow.
+async function spotifyFollowArtist(page) {
+  const probe = () => page.evaluate(() => {
+    const main = document.querySelector('main') || document;
+    for (const btn of main.querySelectorAll('button')) {
+      const label = String(btn.getAttribute('aria-label') || btn.textContent || '')
+        .replace(/\s+/g, ' ').trim();
+      if (/^(following|mengikuti)$/i.test(label)) return 'already';
+      if (/^(follow|ikuti)$/i.test(label)) { btn.click(); return 'clicked'; }
+    }
+    return 'not-found';
+  }).catch(() => 'not-found');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await macroSleep(1500);
+    await dismissSpotifyOverlays(page);
+    const r = await probe();
+    if (r === 'already') return 'already';
+    if (r === 'clicked') {
+      await macroSleep(1200);
+      const after = await probe();
+      return after === 'already' ? 'followed' : 'followed-unverified';
+    }
+  }
+  return 'not-found';
+}
+// Klasifikasi tombol simpan/like di satu baris lagu. Sudah tersimpan
+// dikenali dari label Remove/Hapus, aria-pressed=true; tombol tambah
+// dari label Add to Liked Songs / Save to Your Library dan padanan
+// Indonesianya. Tombol generik "Add to playlist" sengaja tidak diklik
+// (membuka menu playlist, bukan like).
+const SPOTIFY_SAVED_RE = /(remove from (liked songs|your library)|hapus dari (lagu yang disukai|koleksi))/i;
+const SPOTIFY_ADD_RE = /(add to liked songs|save to your library|tambahkan ke lagu yang disukai|simpan ke koleksi)/i;
+async function spotifyRowLikeState(page, rowIndex, allowClick = true) {
+  return page.evaluate(({ idx, savedSrc, addSrc, allowClick }) => {
+    const savedRe = new RegExp(savedSrc, 'i'), addRe = new RegExp(addSrc, 'i');
+    const rows = document.querySelectorAll('main [data-testid="tracklist-row"]');
+    const row = rows[idx];
+    if (!row) return 'no-row';
+    for (const btn of row.querySelectorAll('button')) {
+      const label = String(btn.getAttribute('aria-label') || btn.title || '').trim();
+      if (savedRe.test(label) || btn.getAttribute('aria-pressed') === 'true') return 'already';
+      if (addRe.test(label)) { if (allowClick) btn.click(); return allowClick ? 'clicked' : 'not-saved'; }
+    }
+    return 'no-button';
+  }, { idx: rowIndex, savedSrc: SPOTIFY_SAVED_RE.source, addSrc: SPOTIFY_ADD_RE.source, allowClick })
+    .catch(() => 'no-button');
+}
+async function spotifyLikeViaMenu(page, rowIndex) {
+  // Fallback: menu "..." baris lagu -> item Add to Liked Songs.
+  try {
+    const row = page.locator('main [data-testid="tracklist-row"]').nth(rowIndex);
+    await row.hover({ timeout: 3000 }).catch(() => {});
+    const more = row.locator('button[aria-label^="More options" i], button[aria-label^="Opsi lainnya" i], button[data-testid="more-button"]').first();
+    if (!(await more.count())) return false;
+    await more.click({ timeout: 3000, force: true });
+    await macroSleep(700);
+    const clicked = await page.evaluate(({ savedSrc, addSrc }) => {
+      const savedRe = new RegExp(savedSrc, 'i'), addRe = new RegExp(addSrc, 'i');
+      for (const item of document.querySelectorAll('[role="menuitem"], [role="menu"] button')) {
+        const text = String(item.textContent || '').replace(/\s+/g, ' ').trim();
+        if (savedRe.test(text)) return 'already';
+        if (addRe.test(text)) { item.click(); return 'clicked'; }
+      }
+      return '';
+    }, { savedSrc: SPOTIFY_SAVED_RE.source, addSrc: SPOTIFY_ADD_RE.source }).catch(() => '');
+    if (!clicked) { await page.keyboard.press('Escape').catch(() => {}); return false; }
+    return clicked;
+  } catch (e) { return false; }
+}
+// Like sampai `count` lagu teratas (Popular) di halaman artis.
+// Lagu yang sudah di-like tidak pernah di-unlike.
+async function spotifyLikeTopTracks(page, count) {
+  const result = { liked: 0, already: 0, failed: 0 };
+  let rows = 0;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await macroSleep(1500);
+    rows = await page.locator('main [data-testid="tracklist-row"]').count().catch(() => 0);
+    if (rows) break;
+  }
+  if (!rows) { result.failed = count; return result; }
+  if (rows < count) {
+    // Daftar Popular awalnya 5 lagu; "See more" memperluas ke 10.
+    await page.evaluate(() => {
+      for (const btn of document.querySelectorAll('main button')) {
+        const t = String(btn.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(see more|lihat lainnya|tampilkan lainnya)$/i.test(t)) { btn.click(); break; }
+      }
+    }).catch(() => {});
+    await macroSleep(1200);
+    rows = await page.locator('main [data-testid="tracklist-row"]').count().catch(() => rows);
+  }
+  const total = Math.min(count, rows);
+  for (let i = 0; i < total; i++) {
+    const row = page.locator('main [data-testid="tracklist-row"]').nth(i);
+    await row.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+    await row.hover({ timeout: 3000 }).catch(() => {});
+    await macroSleep(250);
+    let state = await spotifyRowLikeState(page, i);
+    if (state === 'no-button') state = (await spotifyLikeViaMenu(page, i)) || 'no-button';
+    if (state === 'already') { result.already++; continue; }
+    if (state === 'clicked') {
+      await macroSleep(600);
+      // Verifikasi baca-saja (allowClick=false): klik kedua pada tombol
+      // yang sama bisa membatalkan like, jadi tidak pernah diklik ulang.
+      await spotifyRowLikeState(page, i, false);
+      result.liked++;
+      continue;
+    }
+    result.failed++;
+  }
+  if (total < count) result.failed += count - total;
+  return result;
+}
+// Buka Lagu yang Disukai dan tekan play di sana (tombol play utama
+// halaman, bukan tombol play/pause bar bawah).
+async function spotifyPlayLikedSongs(page) {
+  await spotifyGoto(page, 'https://open.spotify.com/collection/tracks');
+  const state = await spotifyPageState(page);
+  if (state.loggedOut) return 'logged-out';
+  for (const waitMs of [0, 2500, 6000]) {
+    if (waitMs) await macroSleep(waitMs);
+    const now = await spotifyPageState(page);
+    if (now.playing) return 'playing';
+    let clicked = false;
+    const selectors = [
+      'main button[data-testid="play-button"]',
+      'main [data-testid="action-bar-row"] button[aria-label^="Play" i]',
+      'main [data-testid="action-bar-row"] button[aria-label^="Putar" i]',
+      'main button[aria-label^="Play" i]',
+      'main button[aria-label^="Putar" i]',
+    ];
+    for (const sel of selectors) {
+      try {
+        const loc = page.locator(sel).first();
+        if (await loc.count()) { await loc.click({ timeout: 4000 }); clicked = true; break; }
+      } catch (e) { /* coba selector berikutnya */ }
+    }
+    if (!clicked) clicked = await clickSpotifyPlay(page);
+    if (clicked) {
+      await macroSleep(2000);
+      const after = await spotifyPageState(page);
+      if (after.playing) return 'playing';
+    }
+  }
+  const end = await spotifyPageState(page);
+  return end.playing ? 'playing' : 'not-playing';
 }
 async function runSpotifyMacro(id, reason) {
   const st = macroStateOf(id);
@@ -1505,59 +1672,113 @@ async function runSpotifyMacro(id, reason) {
   const cfg = macroSettings(profile);
   if (!cfg.autoOn) return;
   const fromRam = reason === 'ram-refresh' || reason === 'ram-restart';
-  const shouldSearch = cfg.searchTitle && !!cfg.songTitle
+  const artistsKey = cfg.artists.map((a) => a.toLowerCase()).join('|')
+    + '#' + cfg.songsPerArtist;
+  // Alur penuh artis (kunjungi -> follow -> like) jalan saat Start dan
+  // bila daftar artis/jumlah lagu berubah sejak terakhir selesai.
+  // Habis clean RAM dengan daftar yang sama & sudah selesai: langsung
+  // Lagu yang Disukai + Play, tidak muter halaman artis lagi. State
+  // "sudah selesai" runtime saja; server restart = alur penuh lagi
+  // saat Start berikutnya (follow/like aman diulang, tidak unfollow/
+  // unlike).
+  const wantArtistFlow = cfg.searchTitle && cfg.artists.length > 0
+    && (!fromRam || cfg.autoPlayRam)
+    && (reason === 'start' || st.artistsDoneKey !== artistsKey);
+  const wantLikedPlay = cfg.searchTitle && cfg.artists.length > 0
     && (!fromRam || cfg.autoPlayRam);
   const shouldEnsurePlay = cfg.nonPause || cfg.searchTitle
     || (fromRam && cfg.autoPlayRam);
-  if (!shouldSearch && !shouldEnsurePlay) return;
+  if (!wantArtistFlow && !wantLikedPlay && !shouldEnsurePlay) return;
   st.busy = true;
   try {
     let page = ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
     if (!page) {
-      // Makro ON tapi tidak ada tab Spotify: buka tab Spotify baru.
       page = await ctx.newPage();
-      await page.goto(cfg.songTitle && shouldSearch
-        ? 'https://open.spotify.com/search'
-        : 'https://open.spotify.com/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+      await page.goto('https://open.spotify.com/', { waitUntil: 'domcontentloaded', timeout: 45000 })
         .catch((e) => { throw new Error('Gagal membuka Spotify Web: ' + String(e.message || e).split('\n')[0]); });
+      await macroSleep(1600);
     }
-    let searched = false;
-    // Ulangi terbatas: halaman Spotify sering belum siap sesaat setelah
-    // Start/refresh, tombol play belum ada, atau klik pertama ditahan
-    // kebijakan autoplay. Jeda membesar, total < 1 menit, lalu berhenti.
+    const fresh = macroSettings(load().find((x) => x.id === id) || {});
+    if (!fresh.autoOn) return;
+    const initial = await spotifyPageState(page);
+    st.playing = initial.playing;
+    if (initial.loggedOut) {
+      macroNote(id, '', 'Spotify Web belum login di profil ini; makro dilewati.');
+      console.log(`[makro] profil "${profile.name}": Spotify belum login, makro dilewati.`);
+      return;
+    }
+    let summary = '';
+    if (wantArtistFlow) {
+      let followed = 0, alreadyFollow = 0, liked = 0, alreadyLiked = 0;
+      const problems = [];
+      for (const artist of cfg.artists) {
+        if (!running.has(id) || page.isClosed()) return;
+        if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
+        const opened = await spotifyOpenArtist(page, artist);
+        if (opened === 'logged-out') {
+          macroNote(id, '', 'Spotify Web belum login di profil ini; makro dilewati.');
+          return;
+        }
+        if (opened !== 'ok') { problems.push(`artis "${artist}" tidak ditemukan`); continue; }
+        const follow = await spotifyFollowArtist(page);
+        if (follow === 'followed' || follow === 'followed-unverified') followed++;
+        else if (follow === 'already') alreadyFollow++;
+        else problems.push(`tombol Follow "${artist}" tidak ditemukan`);
+        const like = await spotifyLikeTopTracks(page, cfg.songsPerArtist);
+        liked += like.liked; alreadyLiked += like.already;
+        if (like.failed) problems.push(`${like.failed} lagu "${artist}" gagal di-like`);
+        console.log(`[makro] profil "${profile.name}": artis "${artist}" follow=${follow} like=+${like.liked} sudah=${like.already} gagal=${like.failed}.`);
+      }
+      if (!problems.length) st.artistsDoneKey = artistsKey;
+      summary = `Artis ${cfg.artists.length}: follow baru ${followed}, sudah follow ${alreadyFollow}, `
+        + `lagu di-like ${liked}, sudah di-like ${alreadyLiked}.`;
+      if (problems.length) {
+        macroNote(id, summary, 'Makro artis: ' + problems.join('; ') + '.');
+        console.log(`[makro] profil "${profile.name}": ${summary} Masalah: ${problems.join('; ')}`);
+      }
+    }
+    if (wantLikedPlay) {
+      const played = await spotifyPlayLikedSongs(page);
+      st.lastPlayClickAt = Date.now();
+      const after = await spotifyPageState(page);
+      st.playing = after.playing;
+      if (played === 'logged-out') {
+        macroNote(id, summary, 'Spotify Web belum login di profil ini; makro dilewati.');
+        return;
+      }
+      if (played === 'playing') {
+        macroNote(id, (summary ? summary + ' ' : '')
+          + (fromRam && !wantArtistFlow
+            ? 'Auto play habis clean RAM: play dari Lagu yang Disukai.'
+            : 'Play dari Lagu yang Disukai.'),
+          st.lastError && wantArtistFlow ? st.lastError : '');
+        console.log(`[makro] profil "${profile.name}": play Lagu yang Disukai (${reason}) ok.`);
+        return;
+      }
+      macroNote(id, summary, 'Lagu yang Disukai dibuka tapi musik belum play. Cek login Spotify / klik play manual sekali di profil ini.');
+      return;
+    }
+    // Tanpa makro artis: cukup pastikan musik play (non-pause / auto
+    // play habis clean RAM pada tab yang ada).
     for (const waitMs of [0, 3000, 7000, 15000]) {
       if (waitMs) await macroSleep(waitMs);
       if (!running.has(id) || page.isClosed()) return;
-      const fresh = macroSettings(load().find((x) => x.id === id) || {});
-      if (!fresh.autoOn) return; // dimatikan user di tengah jalan
+      if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
       const state = await spotifyPageState(page);
       st.playing = state.playing;
       if (state.loggedOut) {
         macroNote(id, '', 'Spotify Web belum login di profil ini; makro dilewati.');
-        console.log(`[makro] profil "${profile.name}": Spotify belum login, makro dilewati.`);
         return;
       }
-      if (state.playing && (!shouldSearch || titleMatches(state.currentTitle, cfg.songTitle) || searched)) {
+      if (state.playing) {
         macroNote(id, fromRam ? 'Auto play habis clean RAM: musik jalan lagi.' : 'Musik Spotify sedang play.');
         return;
-      }
-      if (shouldSearch && !searched
-        && !(state.currentTitle && titleMatches(state.currentTitle, cfg.songTitle))) {
-        searched = true;
-        const ok = await spotifySearchAndPlay(page, cfg.songTitle);
-        st.lastPlayClickAt = Date.now();
-        macroNote(id, ok ? `Judul "${cfg.songTitle}" dimasukkan & lagu dipilih.` : '',
-          ok ? '' : `Hasil pencarian "${cfg.songTitle}" tidak ditemukan/diklik di Spotify.`);
-        console.log(`[makro] profil "${profile.name}": cari & play "${cfg.songTitle}" (${reason}) -> ${ok ? 'diklik' : 'tidak ketemu'}.`);
-        await macroSleep(2000);
-        continue;
       }
       if (state.paused || state.playLabel) {
         const ok = await clickSpotifyPlay(page);
         st.lastPlayClickAt = Date.now();
         macroNote(id, ok ? (fromRam ? 'Auto play habis clean RAM: tombol play ditekan.' : 'Tombol play Spotify ditekan.') : '',
           ok ? '' : 'Tombol play Spotify tidak ditemukan.');
-        console.log(`[makro] profil "${profile.name}": tekan play (${reason}) -> ${ok ? 'ok' : 'tidak ketemu'}.`);
         await macroSleep(2000);
         const after = await spotifyPageState(page);
         st.playing = after.playing;
@@ -1956,7 +2177,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 7;
+const SERVER_VERSION = 8;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -2200,9 +2421,10 @@ app.post('/api/profiles/timer', (req, res) => {
 });
 
 // Makro Spotify massal & per profil (popup yang sama): simpan ceklis
-// Auto ON + pilihan makro + judul. Judul hanya diterapkan bila
-// applyTitle true (popup massal: judul kosong = judul tiap profil
-// tetap). Profil berjalan langsung menjalankan makro tanpa restart.
+// Auto ON + pilihan makro + daftar artis + jumlah lagu per artis.
+// Artis hanya diterapkan bila applyTitle true (popup massal: artis
+// kosong = artis tiap profil tetap). Profil berjalan langsung
+// menjalankan makro tanpa restart.
 app.post('/api/profiles/macro', (req, res) => {
   const ids = new Set(idsOf(req)), list = load();
   if (!ids.size) return res.status(400).json({ error: 'Pilih minimal satu profil' });
@@ -2212,7 +2434,7 @@ app.post('/api/profiles/macro', (req, res) => {
     if (!ids.has(p.id)) continue;
     const keepTitle = p.macroSongTitle;
     applyMacroFields(p, body);
-    // Popup massal judul kosong (applyTitle false): judul tiap profil tetap.
+    // Popup massal artis kosong (applyTitle false): artis tiap profil tetap.
     if (!body.applyTitle) p.macroSongTitle = keepTitle;
     updated++;
     if (running.has(p.id)) live++;

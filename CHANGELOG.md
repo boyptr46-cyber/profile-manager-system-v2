@@ -3,6 +3,38 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-19
+
+### Makro Spotify: artis multi, follow + like, play Lagu yang Disukai
+- Makro **Masukin judul & lagu** berubah jadi **Masukin artis &
+  lagu**: isian artis bisa satu atau banyak, dipisah koma / baris
+  baru (mis. `manda mendoan, han feng tenzu`), di popup per profil,
+  popup Aksi Massal, dan Edit Profil → Timer & Lainnya. Data judul
+  lama tetap terbaca sebagai teks artis.
+- Ada pengaturan **jumlah lagu per artis** (1–10, bawaan **5** lagu
+  teratas/Popular). Alur makro: kunjungi halaman tiap artis
+  satu-satu → **Follow** bila belum follow (tidak pernah unfollow)
+  → like lagu teratas sejumlah itu (yang sudah di-like tidak
+  di-unlike) → buka **Lagu yang Disukai** (`/collection/tracks`) →
+  tekan Play.
+- Alur penuh artis jalan saat Start dan bila daftar artis / jumlah
+  lagu berubah. Sesudah clean RAM (refresh tab / restart RAM
+  guard), bila daftar artis tidak berubah dan alur penuh sudah
+  selesai, makro langsung play dari Lagu yang Disukai tanpa
+  mengulang halaman artis; keadaan "sudah selesai" disimpan runtime
+  saja, jadi sesudah server restart alur penuh jalan lagi saat
+  Start berikutnya (follow/like aman diulang). Non-pause dan auto
+  play habis clean RAM tetap bekerja seperti sebelumnya.
+- Belum login, artis tidak ditemukan, tombol Follow/like tidak
+  ditemukan = dicatat di kolom Status, artis lain tetap diproses,
+  tanpa loop klik.
+- Perlu dites di RDP: Start profil ber-Spotify login dengan dua
+  artis (keduanya ter-follow, 5 lagu teratas tiap artis masuk Lagu
+  yang Disukai, lalu play dari sana), Start ulang (tidak ada
+  unfollow/unlike), ganti daftar artis saat profil berjalan, clean
+  RAM mode Ringan dan Penuh/Bertahap (langsung play dari Lagu yang
+  Disukai), dan popup massal dengan artis bersama / kosong.
+
 ## 2026-12-18
 
 ### Makro Spotify Web — Auto ON per profil + popup Aksi Massal
