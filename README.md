@@ -71,3 +71,33 @@ Brave, Opera, Opera GX, Vivaldi**.
   berbagi nama executable `opera.exe`, jadi deteksinya murni dari folder
   install (`Programs\Opera` vs `Programs\Opera GX`).
 - Pilihan browser ikut tersimpan di Backup/Restore.
+
+## Kunci browser per profil (🔒)
+
+Agar profil yang login akun (mis. Google) di Chrome tidak pernah terbuka di
+Edge/browser lain:
+
+- **Login Manual otomatis mengunci**: browser yang dipilih saat Login Manual
+  menjadi kunci profil (`browserLock`). Contoh: login Google manual pakai
+  Chrome → profil terkunci Chrome.
+- Tombol **🔓/🔒** di daftar profil dan di Edit Profil → Browser & FP untuk
+  mengunci ke browser efektif saat ini atau membuka kunci (dengan konfirmasi).
+- Selama terkunci: Start dan Login Manual **selalu** memakai browser kunci,
+  mengabaikan pilihan per profil dan browser default global; selector browser
+  di Edit Profil nonaktif; chip profil menampilkan 🔒.
+- Bila browser kunci tidak terinstall, Start/Login Manual **gagal dengan pesan
+  jelas** (tidak diam-diam fallback ke browser lain). Install browser itu
+  atau buka kunci dulu.
+- Kunci ikut tersimpan di Backup/Restore dan clone profil. Profil lama tanpa
+  kunci berperilaku seperti sebelumnya.
+
+## Auto refresh dashboard
+
+- Tombol **🔄 Auto refresh: ON/OFF** + pilihan interval **5/10/30/60 detik**
+  di header dashboard. Pengaturan tersimpan di `data/settings.json`
+  (bawaan: ON, 10 detik) dan ikut Backup/Restore.
+- Saat aktif, daftar/status profil dan deteksi browser terinstall diperbarui
+  berkala tanpa reload halaman. Indikator di header menampilkan hitung mundur
+  dan jam refresh terakhir.
+- Refresh **jeda otomatis** saat dialog/modal terbuka atau saat sedang fokus
+  mengetik/memilih di input, lalu lanjut setelahnya — edit form tidak diganggu.

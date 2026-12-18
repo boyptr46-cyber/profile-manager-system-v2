@@ -121,7 +121,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
+  'browser', 'browserLock', 'os', 'fonts', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -162,14 +162,29 @@ const browserLabel = (id) => (BROWSER_DEFS.find((b) => b.id === id) || {}).label
 const normBrowser = (v) => (BROWSER_IDS.includes(v) ? v : '');
 
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+// Auto refresh dashboard: toggle + interval (detik), tersimpan server-side di
+// settings.json yang sama dengan defaultBrowser. Bawaan ON 10 detik.
+const AUTO_REFRESH_INTERVALS = [5, 10, 30, 60];
+const normAutoRefresh = (v) => ({
+  enabled: !v || v.enabled !== false,
+  intervalSec: AUTO_REFRESH_INTERVALS.includes(Number(v && v.intervalSec)) ? Number(v.intervalSec) : 10,
+});
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome' };
-  } catch (e) { return { defaultBrowser: 'chrome' }; }
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh) };
+  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null) }; }
 }
+// Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
+// autoRefresh dan sebaliknya.
 function saveSettings(st) {
-  writeFileAtomic(SETTINGS_FILE, JSON.stringify({ defaultBrowser: normBrowser(st.defaultBrowser) || 'chrome' }, null, 2));
+  const cur = loadSettings();
+  const next = {
+    defaultBrowser: normBrowser(st && st.defaultBrowser) || cur.defaultBrowser,
+    autoRefresh: st && st.autoRefresh ? normAutoRefresh(st.autoRefresh) : cur.autoRefresh,
+  };
+  writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
+  return next;
 }
 
 function registryAppPath(exeName) {
@@ -214,10 +229,18 @@ function detectBrowsers() {
   return browserCache;
 }
 
-// Browser efektif profil: pilihan profil -> default global -> Chrome.
+// Browser efektif profil: kunci browser (browserLock) -> pilihan profil ->
+// default global -> Chrome. Profil terkunci SELALU memakai browser kuncinya,
+// mengabaikan selector per profil dan default global.
 function effectiveBrowser(profile) {
-  return normBrowser(profile && profile.browser) || loadSettings().defaultBrowser || 'chrome';
+  return normBrowser(profile && profile.browserLock)
+    || normBrowser(profile && profile.browser)
+    || loadSettings().defaultBrowser || 'chrome';
 }
+const lockedBrowser = (profile) => normBrowser(profile && profile.browserLock);
+const lockedMissingError = (id) => new Error(
+  `Profil ini terkunci ke ${browserLabel(id)}, tapi ${browserLabel(id)} tidak terinstall di PC ini. ` +
+  'Install dulu, atau buka kunci (\u{1F513}) profil ini untuk memakai browser lain.');
 
 // Script injected into every page/frame of the profile to apply the basic fingerprint.
 function fingerprintScript(p) {
@@ -538,6 +561,9 @@ const applyZoomToPage = (pg, z) => {
 
 async function launch(profile) {
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
+  // Profil terkunci tidak boleh diam-diam fallback ke browser lain.
+  const lockId = lockedBrowser(profile);
+  if (lockId && !findBrowserExecutable(lockId)) throw lockedMissingError(lockId);
   const eff = { ...profile };
   const { proxy, cleanup } = await resolveProxy(profile);
   let ctx;
@@ -1000,14 +1026,29 @@ require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => 
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
 const SERVER_VERSION = 4;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
-app.get('/api/browsers', (req, res) => res.json({ browsers: detectBrowsers(), defaultBrowser: loadSettings().defaultBrowser }));
+app.get('/api/browsers', (req, res) => {
+  const st = loadSettings();
+  res.json({ browsers: detectBrowsers(), defaultBrowser: st.defaultBrowser, autoRefresh: st.autoRefresh });
+});
 app.get('/api/settings', (req, res) => res.json(loadSettings()));
 app.put('/api/settings', (req, res) => {
-  const b = normBrowser(req.body && req.body.defaultBrowser);
-  if (!b) return res.status(400).json({ error: 'Browser tidak dikenal' });
-  if (!findBrowserExecutable(b)) return res.status(400).json({ error: `${browserLabel(b)} tidak terinstall di PC ini` });
-  saveSettings({ defaultBrowser: b });
-  res.json(loadSettings());
+  const body = req.body || {};
+  const patch = {};
+  if ('defaultBrowser' in body) {
+    const b = normBrowser(body.defaultBrowser);
+    if (!b) return res.status(400).json({ error: 'Browser tidak dikenal' });
+    if (!findBrowserExecutable(b)) return res.status(400).json({ error: `${browserLabel(b)} tidak terinstall di PC ini` });
+    patch.defaultBrowser = b;
+  }
+  if ('autoRefresh' in body) {
+    const ar = body.autoRefresh || {};
+    if (typeof ar.enabled !== 'boolean' || !AUTO_REFRESH_INTERVALS.includes(Number(ar.intervalSec))) {
+      return res.status(400).json({ error: 'Auto refresh tidak valid (interval harus 5/10/30/60 detik)' });
+    }
+    patch.autoRefresh = { enabled: ar.enabled, intervalSec: Number(ar.intervalSec) };
+  }
+  if (!Object.keys(patch).length) return res.status(400).json({ error: 'Tidak ada pengaturan yang diubah' });
+  res.json(saveSettings(patch));
 });
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
@@ -1120,9 +1161,9 @@ app.post('/api/profiles/randomize', (req, res) => {
   for (const id of idsOf(req)) {
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) continue;
-    let fp = randomFingerprint(list[i].os, list[i].browser);
+    let fp = randomFingerprint(list[i].os, effectiveBrowser(list[i]));
     const sig = (x) => [x.hardwareConcurrency, x.deviceMemory, x.webglRenderer, x.width, x.height].join('|');
-    for (let t = 0; t < 10 && sig(fp) === sig(list[i]); t++) fp = randomFingerprint(list[i].os, list[i].browser); // pastikan benar-benar berubah
+    for (let t = 0; t < 10 && sig(fp) === sig(list[i]); t++) fp = randomFingerprint(list[i].os, effectiveBrowser(list[i])); // pastikan benar-benar berubah
     list[i] = { ...list[i], ...fp }; n++;
     if (running.has(id)) live++;
   }
@@ -1295,6 +1336,7 @@ app.post('/api/profiles', (req, res) => {
   if ('startUrl' in p) p.startUrl = normStartUrls(p.startUrl);
   if ('zoom' in p) p.zoom = normZoom(p.zoom);
   p.browser = normBrowser(p.browser);
+  p.browserLock = normBrowser(p.browserLock);
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -1310,6 +1352,10 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
   if ('browser' in patch) patch.browser = normBrowser(patch.browser);
+  if ('browserLock' in patch) patch.browserLock = normBrowser(patch.browserLock);
+  // Selama terkunci, pilihan browser tidak bisa diganti lewat Edit Profil;
+  // buka kunci dulu lewat tombol kunci / endpoint browser-lock.
+  if (lockedBrowser(list[i]) && !('browserLock' in patch && !patch.browserLock)) delete patch.browser;
   if ('startUrl' in patch && patch.startUrl !== (list[i].startUrl || '')) {
     delete list[i].lastUrls;
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
@@ -1344,6 +1390,14 @@ function findEdgeExecutable() { return findBrowserExecutable('edge'); }
 // memakai executablePath hasil deteksi. Bila browser pilihan profil tidak terinstall:
 // fallback default global -> Chrome terdeteksi -> Chromium bawaan Playwright.
 function resolveLaunchExecutable(profile, extArgs) {
+  const lockId = lockedBrowser(profile);
+  if (lockId) {
+    // Terkunci: hanya browser ini, tanpa fallback ke browser lain.
+    if (!findBrowserExecutable(lockId)) throw lockedMissingError(lockId);
+    if (lockId === 'edge') return { channel: 'msedge' };
+    if (lockId === 'chrome') return extArgs ? null : { channel: 'chrome' }; // Chrome+ekstensi: Chromium bawaan (perilaku lama)
+    return { executablePath: findBrowserExecutable(lockId) };
+  }
   const wanted = effectiveBrowser(profile);
   const chain = [...new Set([wanted, loadSettings().defaultBrowser, 'chrome'])];
   for (const id of chain) {
@@ -1360,6 +1414,26 @@ function resolveLaunchExecutable(profile, extArgs) {
   return null; // Chromium bawaan Playwright
 }
 
+// Kunci / buka kunci browser profil. { lock: true } mengunci ke browser
+// efektif saat ini; { lock: false } membuka kunci (kembali ikut pilihan
+// per profil / default global).
+app.post('/api/profiles/:id/browser-lock', (req, res) => {
+  const list = load();
+  const i = list.findIndex((x) => x.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: 'Not found' });
+  if (req.body && req.body.lock) {
+    const id = effectiveBrowser(list[i]);
+    if (!findBrowserExecutable(id)) {
+      return res.status(400).json({ error: `${browserLabel(id)} tidak terinstall di PC ini, jadi profil tidak bisa dikunci ke browser itu. Install dulu atau pilih browser lain.` });
+    }
+    list[i].browserLock = id;
+  } else {
+    list[i].browserLock = '';
+  }
+  save(list);
+  res.json(withStatus(list[i]));
+});
+
 app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const list = load();
   const idx = list.findIndex((x) => x.id === req.params.id);
@@ -1369,14 +1443,24 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
 
   const reqBrowser = req.body && BROWSER_IDS.includes(req.body.browser) ? req.body.browser : null;
-  if (reqBrowser && p.browser !== reqBrowser) {
-    p.browser = reqBrowser;
-    save(list);
+  const lockId = lockedBrowser(p);
+  if (lockId && reqBrowser && reqBrowser !== lockId) {
+    return res.status(409).json({ error: `Profil ini terkunci ke ${browserLabel(lockId)}. Login Manual hanya bisa memakai ${browserLabel(lockId)}; buka kunci dulu bila ingin ganti browser.` });
   }
-  const loginBrowser = reqBrowser || effectiveBrowser(p);
+  const loginBrowser = lockId || reqBrowser || effectiveBrowser(p);
   const exe = findBrowserExecutable(loginBrowser);
   if (!exe) {
-    return res.status(404).json({ error: `${browserLabel(loginBrowser)} tidak ditemukan di PC ini. Install dulu atau pilih browser lain.` });
+    return res.status(404).json({ error: lockId
+      ? lockedMissingError(lockId).message
+      : `${browserLabel(loginBrowser)} tidak ditemukan di PC ini. Install dulu atau pilih browser lain.` });
+  }
+  // Login Manual otomatis mengunci profil ke browser yang dipakai login
+  // (mis. login Google di Chrome -> profil terkunci Chrome, bukan Edge),
+  // agar Start berikutnya selalu membuka browser yang sama.
+  if (p.browser !== loginBrowser || p.browserLock !== loginBrowser) {
+    p.browser = loginBrowser;
+    p.browserLock = loginBrowser;
+    save(list);
   }
 
   const profileDir = path.join(PROFILES_DIR, p.id);
@@ -1422,7 +1506,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       manualRunning.delete(p.id);
       cleanup().catch(() => {});
     });
-    res.json({ ok: true, manualLogin: true });
+    res.json({ ok: true, manualLogin: true, browser: loginBrowser, browserLock: p.browserLock });
   } catch (e) {
     await cleanup().catch(() => {});
     res.status(500).json({ error: String(e.message || e).split('\n')[0] });
@@ -1584,13 +1668,20 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (!raw || typeof raw.id !== 'string' || !/^[\w-]{1,64}$/.test(raw.id)) { skipped++; continue; }
     if (running.has(raw.id)) { skipped++; continue; } // jangan timpa profil yang sedang berjalan
     const { running: _r, cookieCount: _c, ...prof } = raw;
+    prof.browser = normBrowser(prof.browser);
+    prof.browserLock = normBrowser(prof.browserLock); // nilai tak dikenal -> tidak terkunci
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
     const ck = b.cookies && b.cookies[prof.id];
     if (Array.isArray(ck)) writeCookies(prof.id, ck);
   }
   save(list);
-  if (b.settings && normBrowser(b.settings.defaultBrowser)) saveSettings({ defaultBrowser: b.settings.defaultBrowser });
+  if (b.settings) {
+    const patch = {};
+    if (normBrowser(b.settings.defaultBrowser)) patch.defaultBrowser = b.settings.defaultBrowser;
+    if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
+    if (Object.keys(patch).length) saveSettings(patch);
+  }
   res.json({ added, updated, skipped, total: list.length });
 });
 

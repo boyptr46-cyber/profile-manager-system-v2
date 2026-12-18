@@ -168,6 +168,13 @@
   <div class="hdr">
     <span class="mut" id="verInfo"></span>
     <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mut);font-size:12px">Browser default <select id="defaultBrowserSel" title="Browser bawaan untuk profil yang belum memilih browser sendiri"></select></label>
+    <span style="display:flex;align-items:center;gap:6px">
+      <button class="sec" id="autoRefreshBtn" title="Refresh dashboard otomatis (status profil & deteksi browser) tanpa reload halaman. Jeda otomatis saat dialog terbuka atau sedang mengetik.">🔄 Auto refresh: ON</button>
+      <select id="autoRefreshSel" title="Interval auto refresh">
+        <option value="5">5 dtk</option><option value="10">10 dtk</option><option value="30">30 dtk</option><option value="60">60 dtk</option>
+      </select>
+      <span class="mut" id="autoRefreshInfo" style="font-size:11px;min-width:86px"></span>
+    </span>
     <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
     <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
     <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -231,6 +238,7 @@
           <h3>Browser &amp; Fingerprint
             <span style="display:flex;gap:6px;align-items:center">
               <select name="browser" id="browserSel" title="Browser yang dipakai profil ini saat Start & Login Manual"></select>
+              <button type="button" class="sec" id="browserLockBtn" title="Kunci profil ke browser ini agar Start & Login Manual selalu memakai browser yang sama">🔓</button>
               <select name="os" id="osSel"><option value="">OS komputer ini</option><option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option><option value="android">📱 Android (Mobile)</option><option value="ios">📱 iPhone (iOS)</option></select>
               <button type="button" class="sec" id="randBtn">🎲 Acak</button>
             </span>
@@ -496,7 +504,9 @@ $('#lookBtn').onclick = openLookDlg;
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX', vivaldi: 'Vivaldi' };
 let browserList = [], defaultBrowser = 'chrome';
-const effBrowser = (p) => (p && BR[p.browser]) ? p.browser : defaultBrowser;
+// Browser efektif: kunci (browserLock) menang atas pilihan profil & default.
+const effBrowser = (p) => (p && BR[p.browserLock]) ? p.browserLock : ((p && BR[p.browser]) ? p.browser : defaultBrowser);
+let editingLock = '';
 const browserInstalled = (id) => { const b = browserList.find((x) => x.id === id); return !b || b.installed; };
 function fillBrowserSelects() {
   const opts = (withDefault) => (withDefault ? `<option value="">Ikuti default (${BR[defaultBrowser] || defaultBrowser})</option>` : '') +
@@ -508,6 +518,13 @@ function fillBrowserSelects() {
 }
 function updateBrowserNote() {
   const n = $('#browserNote'); if (!n) return;
+  if (editingLock) {
+    n.style.display = 'block'; n.style.borderColor = 'var(--acc)';
+    n.textContent = browserInstalled(editingLock)
+      ? `🔒 Profil terkunci ke ${BR[editingLock] || editingLock}. Start & Login Manual selalu memakai browser ini, mengabaikan browser default. Klik 🔒 untuk membuka kunci.`
+      : `🔒 Profil terkunci ke ${BR[editingLock] || editingLock}, tapi browser itu tidak terinstall di PC ini. Start akan gagal (tidak fallback ke browser lain) sampai browser diinstall atau kunci dibuka.`;
+    return;
+  }
   const v = $('#browserSel').value || defaultBrowser;
   if (!browserInstalled(v)) {
     n.style.display = 'block'; n.style.borderColor = 'var(--warn)';
@@ -518,6 +535,7 @@ async function loadBrowsers() {
   try {
     const r = await api('/api/browsers');
     browserList = r.browsers || []; defaultBrowser = r.defaultBrowser || 'chrome';
+    if (r.autoRefresh) applyAutoRefresh(r.autoRefresh);
   } catch (e) {
     browserList = Object.keys(BR).map((id) => ({ id, label: BR[id], installed: true }));
   }
@@ -674,13 +692,14 @@ function profileRow(p) {
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
       <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
-    <td><span class="chip" title="${p.browser ? 'Browser profil ini' : 'Mengikuti browser default'}">${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browser ? '' : ' · default'}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
+    <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
     <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
-      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Pilih Chrome atau Edge untuk login akun (Google, Spotify, dll.) lalu klik Start">🔑 Login</button>` : ''}
+      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
+      <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
     </td>
@@ -731,10 +750,85 @@ function renderDashboard() {
   updateSel();
 }
 
-async function refresh() {
+async function refresh(opts) {
+  if (opts && opts.browsers) await loadBrowsers();
   profiles = await api('/api/profiles');
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   renderDashboard();
+  lastRefreshAt = Date.now();
+  updateAutoRefreshInfo();
+}
+
+// ---- Auto refresh dashboard (toggle + interval, tersimpan di server) ----
+let autoRefresh = { enabled: true, intervalSec: 10 };
+let lastRefreshAt = 0, nextRefreshAt = Date.now() + 10000, autoRefreshing = false;
+function applyAutoRefresh(ar) {
+  autoRefresh = { enabled: ar.enabled !== false, intervalSec: [5, 10, 30, 60].includes(Number(ar.intervalSec)) ? Number(ar.intervalSec) : 10 };
+  const btn = $('#autoRefreshBtn'), sel = $('#autoRefreshSel');
+  if (btn) btn.textContent = `🔄 Auto refresh: ${autoRefresh.enabled ? 'ON' : 'OFF'}`;
+  if (sel) sel.value = String(autoRefresh.intervalSec);
+  updateAutoRefreshInfo();
+}
+function updateAutoRefreshInfo() {
+  const el = $('#autoRefreshInfo'); if (!el) return;
+  const jam = lastRefreshAt ? new Date(lastRefreshAt).toLocaleTimeString('id-ID', { hour12: false }) : '-';
+  if (!autoRefresh.enabled) { el.textContent = `terakhir ${jam}`; return; }
+  if (uiBusy()) { el.textContent = 'jeda (dialog/input)'; return; }
+  const sisa = Math.max(0, Math.ceil((nextRefreshAt - Date.now()) / 1000));
+  el.textContent = `↻ ${sisa} dtk · ${jam}`;
+}
+// Jeda saat modal terbuka atau user sedang fokus mengetik/memilih, agar
+// refresh tidak mengganggu edit form.
+function uiBusy() {
+  if (document.querySelector('dialog[open]')) return true;
+  const a = document.activeElement;
+  return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|button)$/.test(a.type || ''));
+}
+async function saveAutoRefresh() {
+  try {
+    const r = await api('/api/settings', 'PUT', { autoRefresh });
+    if (r.autoRefresh) applyAutoRefresh(r.autoRefresh);
+  } catch (e) { alert(e.message); }
+  nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
+  updateAutoRefreshInfo();
+}
+$('#autoRefreshBtn').onclick = () => {
+  autoRefresh.enabled = !autoRefresh.enabled;
+  applyAutoRefresh(autoRefresh);
+  saveAutoRefresh();
+  toast(`🔄 Auto refresh ${autoRefresh.enabled ? 'ON (' + autoRefresh.intervalSec + ' detik)' : 'OFF'}`);
+};
+$('#autoRefreshSel').onchange = (e) => {
+  autoRefresh.intervalSec = Number(e.target.value) || 10;
+  e.target.blur();
+  saveAutoRefresh();
+};
+setInterval(async () => {
+  updateAutoRefreshInfo();
+  if (!autoRefresh.enabled || autoRefreshing || Date.now() < nextRefreshAt) return;
+  if (uiBusy()) { nextRefreshAt = Date.now() + 2000; return; } // coba lagi 2 detik, jangan ganggu user
+  autoRefreshing = true;
+  try { await refresh({ browsers: true }); } catch (e) { /* server sibuk/mati: coba lagi interval berikutnya */ }
+  autoRefreshing = false;
+  nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
+  updateAutoRefreshInfo();
+}, 1000);
+
+// ---- Kunci browser per profil ----
+async function toggleBrowserLock(id) {
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return null;
+  if (p.browserLock) {
+    if (!await askConfirm(`Buka kunci browser profil "${p.name}"?\nProfil akan kembali mengikuti pilihan browser / browser default, bukan lagi selalu ${BR[p.browserLock] || p.browserLock}.`)) return null;
+  }
+  try {
+    const r = await api(`/api/profiles/${id}/browser-lock`, 'POST', { lock: !p.browserLock });
+    const i = profiles.findIndex((x) => x.id === id);
+    if (i >= 0) profiles[i] = { ...profiles[i], ...r };
+    toast(r.browserLock ? `🔒 Profil terkunci ke ${BR[r.browserLock] || r.browserLock}` : '🔓 Kunci browser dibuka');
+    renderDashboard();
+    return r;
+  } catch (e) { alert(e.message); return null; }
 }
 function gpuName(r) {
   const m = /ANGLE \([^,]*,\s*(.*?)(?:\s+Direct3D|\s*\/PCIe|,\s*OpenGL|\s*\(|,|\))/.exec(r || '');
@@ -806,16 +900,22 @@ function manualLoginDlg(id) {
   const p = profiles.find((x) => x.id === id);
   if (!p) return;
   const cur = effBrowser(p);
+  const lock = BR[p.browserLock] ? p.browserLock : '';
   const hasExt = Array.isArray(p.extensions) && p.extensions.length > 0;
   const d = document.createElement('dialog');
   d.style.width = '480px';
-  const btns = (browserList.length ? browserList : Object.keys(BR).map((id) => ({ id, installed: true }))).map((b) => `
-      <button type="button" class="${cur === b.id ? '' : 'sec'}" data-br="${b.id}" ${b.installed ? '' : 'disabled'} style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px${b.installed ? '' : ';opacity:.45;cursor:not-allowed'}">
-        <span style="font-size:14px;font-weight:700">${BR[b.id] || b.label}${cur === b.id ? ' ✓' : ''}</span>
-        <span style="font-size:11px;opacity:.85;font-weight:400">${b.installed ? 'Terinstall di PC ini' : 'Tidak terinstall'}</span>
-      </button>`).join('');
+  const btns = (browserList.length ? browserList : Object.keys(BR).map((id) => ({ id, installed: true }))).map((b) => {
+    const usable = b.installed && (!lock || lock === b.id);
+    return `
+      <button type="button" class="${cur === b.id ? '' : 'sec'}" data-br="${b.id}" ${usable ? '' : 'disabled'} style="padding:12px 10px;text-align:left;display:flex;flex-direction:column;gap:4px${usable ? '' : ';opacity:.45;cursor:not-allowed'}">
+        <span style="font-size:14px;font-weight:700">${lock === b.id ? '🔒 ' : ''}${BR[b.id] || b.label}${cur === b.id ? ' ✓' : ''}</span>
+        <span style="font-size:11px;opacity:.85;font-weight:400">${!b.installed ? 'Tidak terinstall' : (lock && lock !== b.id ? 'Profil terkunci ke browser lain' : 'Terinstall di PC ini')}</span>
+      </button>`;
+  }).join('');
   d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🔑 Login Manual — ${esc(p.name)}</div>
-    <div class="mut" style="margin-bottom:12px">Pilih browser untuk masuk akun (Google, Spotify, dll.). Browser yang dipilih otomatis disimpan untuk profil ini agar saat klik <b>Start</b> akun tetap terhubung.</div>
+    <div class="mut" style="margin-bottom:12px">${lock
+      ? `Profil ini <b>terkunci ke ${BR[lock] || lock}</b>, jadi Login Manual hanya memakai browser itu. Buka kunci (🔓) di daftar profil bila ingin ganti browser.`
+      : 'Pilih browser untuk masuk akun (Google, Spotify, dll.). Browser yang dipilih <b>otomatis mengunci</b> profil ini (🔒), jadi saat klik <b>Start</b> selalu browser yang sama yang terbuka dan akun tetap terhubung.'}</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">${btns}</div>
     ${hasExt ? '<div class="note" style="margin-bottom:10px;border-color:var(--warn)">ℹ Profil ini memakai ekstensi. Di Chrome ekstensi memakai Chromium bawaan; Edge/Brave/Opera/Vivaldi memakai browser aslinya.</div>' : ''}
     <div style="display:flex;justify-content:flex-end"><button type="button" class="sec" data-v="0">Batal</button></div>`;
@@ -827,7 +927,7 @@ function manualLoginDlg(id) {
       close();
       try {
         await api(`/api/profiles/${id}/manual-login`, 'POST', { browser });
-        toast(`🔑 Login Manual dibuka di ${BR[browser] || browser}. Tutup jendela setelah selesai login, lalu klik Start.`);
+        toast(`🔑 Login Manual dibuka di ${BR[browser] || browser} — profil terkunci ke browser ini. Tutup jendela setelah selesai login, lalu klik Start.`);
       } catch (err) { alert(err.message); }
       refresh();
       return;
@@ -1206,6 +1306,34 @@ $('#form').addEventListener('invalid', (e) => {
   if (pane && !pane.classList.contains('active')) setEditTab(pane.dataset.epane);
 }, true);
 
+function syncBrowserLockUI() {
+  const sel = $('#browserSel'), btn = $('#browserLockBtn');
+  if (editingLock) sel.value = editingLock;
+  sel.disabled = !!editingLock;
+  btn.textContent = editingLock ? '🔒' : '🔓';
+  btn.disabled = !editing;
+  btn.title = !editing ? 'Simpan profil dulu untuk mengunci browser'
+    : editingLock ? `Terkunci ke ${BR[editingLock] || editingLock} — klik untuk membuka kunci`
+    : 'Kunci profil ke browser yang dipilih agar Start & Login Manual selalu memakai browser yang sama';
+  updateBrowserNote();
+}
+$('#browserLockBtn').onclick = async () => {
+  if (!editing) return;
+  if (!editingLock) {
+    // Kunci ke browser yang sedang dipilih di form: simpan pilihan itu dulu
+    // lewat endpoint kunci yang memakai browser efektif server, jadi set
+    // pilihan profilnya lebih dulu bila berbeda.
+    const chosen = $('#browserSel').value;
+    const p = profiles.find((x) => x.id === editing);
+    if (p && chosen !== (p.browser || '')) {
+      try { await api(`/api/profiles/${editing}`, 'PUT', { browser: chosen }); p.browser = chosen; }
+      catch (e) { alert(e.message); return; }
+    }
+  }
+  const r = await toggleBrowserLock(editing);
+  if (r) { editingLock = BR[r.browserLock] ? r.browserLock : ''; syncBrowserLockUI(); }
+};
+
 async function edit(id) {
   editing = id;
   $('#form').reset();
@@ -1215,7 +1343,8 @@ async function edit(id) {
     const p = profiles.find((x) => x.id === id);
     const c = profileCountry(p);
     $('#dlgTitle').textContent = `Edit Profil — ${p.name}`;
-    $('#dlgSub').textContent = `${c ? flag(c) + ' ' + countryName(c) + ' · ' : ''}${BR[effBrowser(p)] || effBrowser(p)}${p.browser ? '' : ' (default)'}${p.zoom ? ' · ' + p.zoom + '%' : ''}`;
+    $('#dlgSub').textContent = `${c ? flag(c) + ' ' + countryName(c) + ' · ' : ''}${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)}${p.browserLock ? ' (terkunci)' : (p.browser ? '' : ' (default)')}${p.zoom ? ' · ' + p.zoom + '%' : ''}`;
+    editingLock = BR[p.browserLock] ? p.browserLock : '';
     fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
       if (!el.name) continue;
@@ -1225,8 +1354,9 @@ async function edit(id) {
     fpExtra = pickExtra(p);
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
-    syncMode(); showUA(); updateOsNote(); updateBrowserNote();
+    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI();
   } else {
+    editingLock = '';
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
     pendingCountry = null;
     $('#dlgTitle').textContent = 'Profil Baru';
@@ -1234,6 +1364,7 @@ async function edit(id) {
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; syncMode();
     fill({ width: 1366, height: 768 });
+    syncBrowserLockUI();
     $('#dlg').showModal(); updateCookiePanel();
     await randomize();
     return;
@@ -1250,6 +1381,7 @@ $('#form').onsubmit = async (e) => {
     body[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' && el.value ? Number(el.value) : el.value;
   }
   body.autoGeo = true; Object.assign(body, fpExtra);
+  if (editingLock) delete body.browser; // terkunci: pilihan browser tidak diubah dari form
   let px;
   try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
   catch (err) { alert(err.message); return; }
@@ -1268,8 +1400,11 @@ $('#form').onsubmit = async (e) => {
   $('#dlg').close(); refresh();
 };
 
-loadBrowsers().then(loadVers).then(refresh).then(() => { if (profiles.length) checkAll(); });
-setInterval(refresh, 4000);
+loadBrowsers().then(loadVers).then(refresh).then(() => {
+  nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
+  updateAutoRefreshInfo();
+  if (profiles.length) checkAll();
+});
 setInterval(() => profiles.length && checkAll(), 5 * 60 * 1000);
 </script>
 <script src="ext.js"></script>
