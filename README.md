@@ -206,7 +206,9 @@ diukur server tiap ±12 detik dengan satu query untuk semua profil
 Warna berubah kuning di ≥75% batas dan merah di ≥100% batas.
 
 **Auto-restart bersih** (tombol **🧠 RAM guard** di header + batas global
-0,5–8 GB, bawaan **nonaktif** dengan batas 1,5 GB; per profil bisa
+0,5–8 GB, bawaan **nonaktif** dengan batas 2 GB (Spotify + beberapa
+tab normal umumnya di bawah itu, jadi restart hanya untuk RAM yang
+benar-benar membengkak, bukan pemakaian wajar); per profil bisa
 dioverride di Edit Profil → Timer & Lainnya): bila RAM melewati batas pada
 3 cek berturut-turut (±36 detik, bukan lonjakan sesaat), profil di-restart
 bersih — URL tab & cookies disimpan, browser ditutup rapi (kill pohon
@@ -216,6 +218,14 @@ browser terkunci/fingerprint/proxy yang sama dan tab dibuka kembali
 berurutan. Pengaman: cooldown 10 menit, maks 3 restart/jam, tidak restart
 saat Login Manual atau timer sedang transisi, Stop membatalkan restart,
 dan kegagalan restart dicatat di dashboard tanpa loop tanpa henti.
+
+Koordinasi dengan **timer looping**: restart RAM memang menutup lalu
+membuka lagi profil, tetapi hanya di dalam periode nyala timer yang sama.
+Saat fase jeda/off profil tidak dihidupkan di luar jadwal, sisa waktu
+nyala/jeda dan hitungan looping timer tidak direset (waktu restart ikut
+menghabiskan sisa periode nyala), restart dilewati bila timer akan
+mematikan profil dalam 2 menit, dan mengubah pengaturan timer saat
+restart berjalan tidak menimpa state timer yang sedang berjalan.
 
 ⚠ Restart memutus streaming/tab sesaat (Spotify akan reload dan mungkin
 tidak lanjut otomatis) dan pekerjaan belum tersimpan di halaman bisa

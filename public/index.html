@@ -391,9 +391,9 @@
             </select>
           </label>
           <label>Batas RAM profil ini (MB, kosong = ikut global)
-            <input name="ramLimitMB" type="number" min="512" max="8192" step="256" placeholder="mis. 1536">
+            <input name="ramLimitMB" type="number" min="512" max="8192" step="256" placeholder="mis. 2048">
           </label>
-          <div class="note full">RAM profil berjalan tampil di kolom Status. Bila melewati batas ±36 detik berturut-turut, profil di-restart bersih: tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan (history/login tetap), lalu Start lagi dan tab dibuka kembali. Streaming (mis. Spotify) akan terputus &amp; reload sesaat, pekerjaan belum tersimpan di halaman bisa hilang. Bawaan global nonaktif; cooldown 10 menit, maks 3×/jam.</div>
+          <div class="note full">RAM profil berjalan tampil di kolom Status. Bila melewati batas ±36 detik berturut-turut, profil di-restart bersih: tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan (history/login tetap), lalu Start lagi dan tab dibuka kembali. Streaming (mis. Spotify) akan terputus &amp; reload sesaat, pekerjaan belum tersimpan di halaman bisa hilang. Bawaan global nonaktif, batas bawaan 2 GB (pemakaian normal tidak kena restart); cooldown 10 menit, maks 3×/jam. Berkoordinasi dengan timer looping: restart hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer, dan dilewati bila timer sebentar lagi mematikan profil.</div>
         </div>
       </div>
     </div>
@@ -578,7 +578,7 @@ $('#lookBtn').onclick = openLookDlg;
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const BR = { chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', 'opera-gx': 'Opera GX', vivaldi: 'Vivaldi' };
 let browserList = [], defaultBrowser = 'chrome';
-let ramGuardSettings = { enabled: false, limitMB: 1536 };
+let ramGuardSettings = { enabled: false, limitMB: 2048 };
 // Browser efektif: kunci (browserLock) menang atas pilihan profil & default.
 const effBrowser = (p) => (p && BR[p.browserLock]) ? p.browserLock : ((p && BR[p.browser]) ? p.browser : defaultBrowser);
 let editingLock = '';
@@ -618,7 +618,7 @@ async function loadBrowsers() {
   fillBrowserSelects();
 }
 function applyRamGuard(rg) {
-  ramGuardSettings = { enabled: !!rg.enabled, limitMB: Number(rg.limitMB) || 1536 };
+  ramGuardSettings = { enabled: !!rg.enabled, limitMB: Number(rg.limitMB) || 2048 };
   const btn = $('#ramGuardBtn'); if (btn) btn.textContent = `🧠 RAM guard: ${ramGuardSettings.enabled ? 'ON' : 'OFF'}`;
   const sel = $('#ramLimitSel'); if (sel) sel.value = String(ramGuardSettings.limitMB);
 }
@@ -976,7 +976,7 @@ function ramInfo(p) {
   if (r.restarting) {
     parts.push('<div style="font-size:11px;color:var(--warn)">♻ Restart otomatis karena RAM…</div>');
   } else if (p.running) {
-    const limitBytes = (r.limitMB || 1536) * 1048576;
+    const limitBytes = (r.limitMB || 2048) * 1048576;
     const ratio = r.bytes != null ? r.bytes / limitBytes : 0;
     const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
     parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM pohon proses browser profil ini${r.guardEnabled ? ` · auto-restart aktif di atas ${fmtRam(limitBytes)}` : ' · auto-restart nonaktif'}">🧠 RAM ${fmtRam(r.bytes)}${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}</div>`);

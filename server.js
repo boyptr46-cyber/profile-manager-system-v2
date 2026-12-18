@@ -172,8 +172,10 @@ const normAutoRefresh = (v) => ({
 // Monitor RAM + auto-restart bersih (v2): global di settings.json, bisa
 // dioverride per profil (field ramGuard ''|'on'|'off', ramLimitMB 0=ikut
 // global). Bawaan: monitor tampil, auto-restart NONAKTIF (restart memutus
-// streaming/tab sesaat) sampai user menyalakannya; batas bawaan 1,5 GB.
-const RAM_LIMIT_MIN_MB = 512, RAM_LIMIT_MAX_MB = 8192, RAM_LIMIT_DEFAULT_MB = 1536;
+// streaming/tab sesaat) sampai user menyalakannya; batas bawaan 2 GB
+// (Spotify + beberapa tab normal umumnya di bawah itu; restart hanya
+// untuk RAM yang benar-benar membengkak, bukan pemakaian wajar).
+const RAM_LIMIT_MIN_MB = 512, RAM_LIMIT_MAX_MB = 8192, RAM_LIMIT_DEFAULT_MB = 2048;
 const normRamLimitMB = (v, fallback) => {
   const n = Math.round(Number(v) || 0);
   if (!n) return fallback || 0;
@@ -1731,6 +1733,9 @@ app.post('/api/profiles/timer', (req, res) => {
   save(list);
   for (const p of chosen) {
     const t = timers.get(p.id);
+    // Sedang restart RAM: simpan pengaturan saja, state timer (fase/sisa
+    // waktu/loop) jangan ditimpa; berlaku mulai periode berikutnya.
+    if (ramState.get(p.id)?.restarting) continue;
     if (!p.timerOn) timers.delete(p.id);
     else if (running.has(p.id)) startTimer(p, (t && t.loop) || 1); // langsung berlaku
     else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300), loop: t.loop || 1, maxLoops: p.loopCount });
@@ -2601,7 +2606,16 @@ async function ramTick() {
       const now = Date.now();
       const recent = st.restartTimes.filter((t) => now - t < 3600000).length;
       if (st.overCount < RAM_OVER_CHECKS) continue;
-      if (timers.get(id)?.busy) continue; // timer sedang transisi nyala/jeda
+      // Koordinasi timer looping: restart RAM hanya di dalam periode NYALA
+      // yang sama. Fase jeda/off = profil memang harus mati, jangan
+      // dihidupkan di luar jadwal. Timer yang sebentar lagi mematikan
+      // profil juga dilewati (biar timer yang menutup, bukan restart RAM).
+      // State timer (fase, sisa waktu, hitungan loop) tidak pernah diubah
+      // restart RAM; timerTick juga jeda selama restarting.
+      const tm = timers.get(id);
+      if (tm?.busy) continue; // timer sedang transisi nyala/jeda
+      if (tm && tm.phase === 'off') { st.overCount = 0; continue; }
+      if (tm && tm.phase === 'on' && tm.until - now < 2 * 60000) continue;
       if (now - st.lastRestartAt < RAM_RESTART_COOLDOWN_MS) continue;
       if (recent >= RAM_MAX_RESTARTS_PER_HOUR) {
         if (!st.lastError) {
