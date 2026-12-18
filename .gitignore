@@ -1,2 +1,15 @@
 node_modules/
 data/
+
+# Data & rahasia lokal: jangan pernah ter-commit
+profiles.json
+*.tmp-*
+cookies/
+backups/
+secret.key
+*.key
+pm_session*
+.last_commit
+profile-manager-backup-*.json
+*cookies*.json
+*cookies*.txt

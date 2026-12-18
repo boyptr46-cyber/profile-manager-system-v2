@@ -14,8 +14,104 @@ const DB_FILE = path.join(DATA_DIR, 'profiles.json');
 const PROFILES_DIR = path.join(DATA_DIR, 'profiles');
 fs.mkdirSync(PROFILES_DIR, { recursive: true });
 
-const load = () => (fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : []);
-const save = (list) => fs.writeFileSync(DB_FILE, JSON.stringify(list, null, 2));
+// ---------- Keamanan data lokal (v2) ----------
+// Password proxy & nilai cookies dienkripsi at-rest (AES-256-GCM). Kunci digenerate
+// sekali di mesin ini dan disimpan DI LUAR folder aplikasi/repo, jadi tidak ikut
+// ter-commit atau ter-ZIP. Data lama plaintext tetap terbaca dan otomatis
+// terenkripsi pada penyimpanan berikutnya. Format nilai terenkripsi: "enc:v1:<base64>".
+const KEY_FILE = process.env.PM_SECRET_KEY_FILE || path.join(os.homedir(), '.profile-manager', 'secret.key');
+function loadSecretKey() {
+  try {
+    const hex = fs.readFileSync(KEY_FILE, 'utf8').trim();
+    if (/^[0-9a-f]{64}$/i.test(hex)) return Buffer.from(hex, 'hex');
+  } catch (e) {}
+  const key = crypto.randomBytes(32);
+  fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true });
+  fs.writeFileSync(KEY_FILE, key.toString('hex') + '\n', { mode: 0o600 });
+  return key;
+}
+const SECRET_KEY = loadSecretKey();
+const ENC_PREFIX = 'enc:v1:';
+function encryptValue(v) {
+  if (typeof v !== 'string' || !v || v.startsWith(ENC_PREFIX)) return v;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', SECRET_KEY, iv);
+  const ct = Buffer.concat([cipher.update(v, 'utf8'), cipher.final()]);
+  return ENC_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), ct]).toString('base64');
+}
+function decryptValue(v) {
+  if (typeof v !== 'string' || !v.startsWith(ENC_PREFIX)) return v; // plaintext lama: biarkan apa adanya
+  try {
+    const raw = Buffer.from(v.slice(ENC_PREFIX.length), 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', SECRET_KEY, raw.subarray(0, 12));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
+  } catch (e) {
+    console.error('Gagal mendekripsi nilai tersimpan (kunci berubah?):', e.message);
+    return '';
+  }
+}
+// Field profil yang mengandung rahasia (proxyServer bisa memuat password di URL).
+const SECRET_FIELDS = ['proxyPassword', 'proxyServer'];
+const mapSecrets = (list, fn) => (Array.isArray(list) ? list : []).map((p) => {
+  if (!p || typeof p !== 'object') return p;
+  const out = { ...p };
+  for (const f of SECRET_FIELDS) if (typeof out[f] === 'string') out[f] = fn(out[f]);
+  return out;
+});
+
+// Tulis file secara atomik: tulis ke file sementara, fsync, lalu rename menimpa tujuan.
+// Crash di tengah penulisan tidak merusak file lama.
+function writeFileAtomic(file, content) {
+  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+}
+
+// Backup rotasi profiles.json: salinan bertimestamp di data/backups/, simpan 10 terakhir.
+// Hanya dibuat bila isi berubah dari backup terbaru, agar tidak menumpuk salinan identik.
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const BACKUP_KEEP = 10;
+function rotateDbBackup() {
+  try {
+    if (!fs.existsSync(DB_FILE)) return;
+    const current = fs.readFileSync(DB_FILE);
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const existing = fs.readdirSync(BACKUP_DIR).filter((f) => /^profiles-.*\.json$/.test(f)).sort();
+    if (existing.length) {
+      const newest = fs.readFileSync(path.join(BACKUP_DIR, existing[existing.length - 1]));
+      if (newest.equals(current)) return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.writeFileSync(path.join(BACKUP_DIR, `profiles-${stamp}.json`), current);
+    const all = fs.readdirSync(BACKUP_DIR).filter((f) => /^profiles-.*\.json$/.test(f)).sort();
+    for (const f of all.slice(0, Math.max(0, all.length - BACKUP_KEEP))) {
+      fs.rmSync(path.join(BACKUP_DIR, f), { force: true });
+    }
+  } catch (e) { console.error('Backup rotasi gagal:', e.message); }
+}
+
+const load = () => {
+  if (!fs.existsSync(DB_FILE)) return [];
+  try {
+    return mapSecrets(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')), decryptValue);
+  } catch (e) {
+    // profiles.json rusak: pulihkan dari backup rotasi terbaru yang masih valid.
+    console.error('profiles.json rusak, mencoba backup terakhir:', e.message);
+    try {
+      const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^profiles-.*\.json$/.test(f)).sort().reverse();
+      for (const f of files) {
+        try { return mapSecrets(JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, f), 'utf8')), decryptValue); } catch (e2) {}
+      }
+    } catch (e2) {}
+    return [];
+  }
+};
+const save = (list) => {
+  rotateDbBackup();
+  writeFileAtomic(DB_FILE, JSON.stringify(mapSecrets(list, encryptValue), null, 2));
+};
 
 const running = new Map(); // id -> BrowserContext
 const manualRunning = new Map(); // id -> { proc, cleanup }
@@ -152,11 +248,11 @@ async function detectGeo(proxy, hasProxy, deep) {
   try {
     const sources = [
       async () => {
-        const j = await getJson('http://ip-api.com/json/?fields=status,message,query,countryCode,city,lat,lon,timezone,isp,org,as,mobile,proxy,hosting');
-        if (j.status !== 'success') throw new Error(j.message || 'ip-api gagal');
-        const isp = j.isp || j.org || '';
-        const ipType = j.mobile ? 'MOBILE' : (j.hosting || DC_RE.test(`${j.isp} ${j.org} ${j.as}`)) ? 'DC' : 'ISP';
-        return { ip: j.query, country: j.countryCode, city: j.city, lat: j.lat, lon: j.lon, timezone: j.timezone, isp, ipType };
+        const j = await getJson('https://ipapi.co/json/');
+        if (!j || j.error || !j.ip) throw new Error((j && j.reason) || 'ipapi.co gagal');
+        const isp = j.org || '';
+        const ipType = DC_RE.test(`${j.org} ${j.asn}`) ? 'DC' : 'ISP';
+        return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone, isp, ipType };
       },
       async () => {
         const j = await getJson('https://ipwho.is/');
@@ -207,8 +303,14 @@ async function checkProxy(p, deep) {
 const COOKIES_DIR = path.join(DATA_DIR, 'cookies');
 fs.mkdirSync(COOKIES_DIR, { recursive: true });
 const cookieFile = (id) => path.join(COOKIES_DIR, `${id}.json`);
-const readCookies = (id) => { try { return JSON.parse(fs.readFileSync(cookieFile(id), 'utf8')); } catch (e) { return []; } };
-const writeCookies = (id, list) => fs.writeFileSync(cookieFile(id), JSON.stringify(list, null, 2));
+const readCookies = (id) => {
+  try {
+    const list = JSON.parse(fs.readFileSync(cookieFile(id), 'utf8'));
+    return (Array.isArray(list) ? list : []).map((c) => (c && typeof c.value === 'string' ? { ...c, value: decryptValue(c.value) } : c));
+  } catch (e) { return []; }
+};
+const writeCookies = (id, list) => writeFileAtomic(cookieFile(id), JSON.stringify(
+  (Array.isArray(list) ? list : []).map((c) => (c && typeof c.value === 'string' ? { ...c, value: encryptValue(c.value) } : c)), null, 2));
 const cookieKey = (c) => {
   let host = (c.domain || '').replace(/^\./, '').toLowerCase();
   let p = c.path || '/';
@@ -765,6 +867,34 @@ const app = express();
 // Tolak Host asing (cegah DNS rebinding mencuri cookies/password lewat API lokal)
 app.use((req, res, next) => {
   if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return res.status(403).end();
+  next();
+});
+// Token sesi lokal: digenerate tiap server start (tanpa PIN harian). Halaman UI yang
+// diserve lokal menerima cookie HttpOnly SameSite=Strict; endpoint /api dan /extfiles
+// hanya melayani request yang membawa cookie itu, sehingga situs lain (CSRF) dan
+// proses lokal tanpa akses UI tidak bisa memanggil API. Restart server = token baru,
+// cukup muat ulang halaman UI.
+const SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
+const cookieValue = (req, name) => {
+  const m = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(req.headers.cookie || '');
+  return m ? decodeURIComponent(m[1]) : '';
+};
+app.use((req, res, next) => {
+  if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
+    res.setHeader('Set-Cookie', `pm_session=${SESSION_TOKEN}; HttpOnly; SameSite=Strict; Path=/`);
+    return next();
+  }
+  if (req.path.startsWith('/api/') || req.path.startsWith('/extfiles/')) {
+    const origin = req.headers.origin;
+    if (origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) {
+      return res.status(403).json({ error: 'Origin ditolak' });
+    }
+    const given = Buffer.from(cookieValue(req, 'pm_session'));
+    const expected = Buffer.from(SESSION_TOKEN);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+      return res.status(401).json({ error: 'Sesi tidak valid, muat ulang halaman aplikasi' });
+    }
+  }
   next();
 });
 app.use(express.json({ limit: '200mb' }));

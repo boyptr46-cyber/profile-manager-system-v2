@@ -17,10 +17,10 @@ if errorlevel 1 (
 
 if not exist data mkdir data
 
-REM Cek & unduh pembaruan otomatis dari GitHub (tidak menyentuh folder data/ & node_modules/)
+REM Cek pembaruan dari GitHub v2; update hanya diterapkan setelah konfirmasi y (versi lama dibackup, rollback: node update.js --rollback)
 if not exist update.js (
   echo Mengunduh skrip pembaruan otomatis...
-  curl -fsSL https://raw.githubusercontent.com/boyptr46-cyber/profile-manager-system/main/update.js -o update.js >nul 2>nul
+  curl -fsSL https://raw.githubusercontent.com/boyptr46-cyber/profile-manager-system-v2/main/update.js -o update.js >nul 2>nul
 )
 if exist update.js (
   node update.js

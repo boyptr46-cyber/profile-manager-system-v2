@@ -1,16 +1,25 @@
-// Auto-updater dari GitHub (boyptr46-cyber/profile-manager-system branch main).
-// Dipanggil otomatis oleh run.bat sebelum menjalankan server, sehingga tidak perlu download ZIP manual.
+// Auto-updater dari GitHub (boyptr46-cyber/profile-manager-system-v2 branch main).
+// Dipanggil oleh run.bat sebelum menjalankan server.
+// RENOVASI v2: update TIDAK lagi diterapkan otomatis. Bila ada versi baru, updater
+// meminta konfirmasi eksplisit di konsol (ketik "y"). Sebelum menerapkan, versi lama
+// dibackup ke data/update-backup/<timestamp>/ (simpan 3 terakhir) dan bisa dikembalikan
+// dengan:  node update.js --rollback
 // Folder data/ (profil & cookies) dan node_modules/ TIDAK pernah disentuh.
+// Otomatisasi tanpa prompt: set PM_UPDATE=1 untuk selalu setuju, PM_UPDATE=0/SKIP_UPDATE=1 untuk selalu lewati.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const readline = require('readline');
 const { execSync, spawnSync } = require('child_process');
 
-const REPO = 'boyptr46-cyber/profile-manager-system';
+const REPO = 'boyptr46-cyber/profile-manager-system-v2';
 const BRANCH = 'main';
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
 const SHA_FILE = path.join(DATA_DIR, '.last_commit');
+const PREV_SHA_FILE = path.join(DATA_DIR, '.prev_commit');
+const BACKUP_ROOT = path.join(DATA_DIR, 'update-backup');
+const BACKUP_KEEP = 3;
 const SKIP_TOP = new Set(['data', 'node_modules', '.git', 'run.bat']);
 
 function readText(p) {
@@ -32,15 +41,80 @@ function hasGit() {
   try { execSync('git --version', { stdio: 'ignore' }); return true; } catch (e) { return false; }
 }
 
-function copyTree(src, dst) {
+function copyTree(src, dst, isRoot) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-    if (dst === ROOT && SKIP_TOP.has(ent.name)) continue;
+    if (isRoot && SKIP_TOP.has(ent.name)) continue;
     const s = path.join(src, ent.name);
     const d = path.join(dst, ent.name);
-    if (ent.isDirectory()) copyTree(s, d);
+    if (ent.isDirectory()) copyTree(s, d, false);
     else fs.copyFileSync(s, d);
   }
+}
+
+// Minta konfirmasi eksplisit sebelum menerapkan update.
+async function confirmUpdate(latestSha) {
+  if (process.env.PM_UPDATE === '1') return true;
+  if (process.env.PM_UPDATE === '0') return false;
+  if (!process.stdin.isTTY) {
+    console.log('[Update] Ada versi baru, tapi konsol tidak interaktif: update dilewati. Jalankan run.bat manual untuk konfirmasi, atau set PM_UPDATE=1.');
+    return false;
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await new Promise((resolve) => rl.question(
+      `[Update] Versi baru tersedia (${latestSha.slice(0, 7)}). Terapkan sekarang? Versi lama dibackup dulu. [y/N] `, resolve));
+    return /^y(es)?$/i.test(String(answer).trim());
+  } finally { rl.close(); }
+}
+
+// Backup file aplikasi saat ini (tanpa data/ & node_modules/) sebelum ditimpa update.
+function backupCurrentVersion() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dst = path.join(BACKUP_ROOT, stamp);
+  copyTree(ROOT, dst, true);
+  const runBat = path.join(ROOT, 'run.bat');
+  if (fs.existsSync(runBat)) fs.copyFileSync(runBat, path.join(dst, 'run.bat'));
+  const sha = readText(SHA_FILE).trim();
+  if (sha) fs.writeFileSync(path.join(dst, '.commit'), sha + '\n');
+  const dirs = fs.readdirSync(BACKUP_ROOT, { withFileTypes: true })
+    .filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  for (const d of dirs.slice(0, Math.max(0, dirs.length - BACKUP_KEEP))) {
+    fs.rmSync(path.join(BACKUP_ROOT, d), { recursive: true, force: true });
+  }
+  console.log(`[Update] Versi lama dibackup ke data/update-backup/${stamp} (rollback: node update.js --rollback).`);
+  return dst;
+}
+
+function rollback() {
+  if (hasGit() && fs.existsSync(PREV_SHA_FILE)) {
+    const prev = readText(PREV_SHA_FILE).trim();
+    if (prev) {
+      stopOldServer();
+      execSync(`git reset --hard ${prev}`, { cwd: ROOT, stdio: 'inherit', timeout: 20000 });
+      fs.writeFileSync(SHA_FILE, prev + '\n');
+      console.log(`[Rollback] Kembali ke commit ${prev.slice(0, 7)}.`);
+      return 0;
+    }
+  }
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(BACKUP_ROOT, { withFileTypes: true })
+      .filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch (e) {}
+  if (!dirs.length) {
+    console.log('[Rollback] Tidak ada backup versi sebelumnya di data/update-backup/.');
+    return 1;
+  }
+  const src = path.join(BACKUP_ROOT, dirs[dirs.length - 1]);
+  stopOldServer();
+  copyTree(src, ROOT, true);
+  const runBat = path.join(src, 'run.bat');
+  if (fs.existsSync(runBat)) fs.copyFileSync(runBat, path.join(ROOT, 'run.bat'));
+  const sha = readText(path.join(src, '.commit')).trim();
+  if (sha) fs.writeFileSync(SHA_FILE, sha + '\n'); else fs.rmSync(SHA_FILE, { force: true });
+  console.log(`[Rollback] Versi dari backup ${dirs[dirs.length - 1]} dipulihkan. Folder data/ tidak disentuh.`);
+  return 0;
 }
 
 async function updateViaZip() {
@@ -58,6 +132,10 @@ async function updateViaZip() {
   const localSha = readText(SHA_FILE).trim();
   if (localSha === latestSha) {
     console.log(`[Update] Sudah versi terbaru (${latestSha.slice(0, 7)}).`);
+    return 0;
+  }
+  if (!(await confirmUpdate(latestSha))) {
+    console.log('[Update] Update dibatalkan, lanjutkan dengan versi lokal.');
     return 0;
   }
 
@@ -96,8 +174,9 @@ async function updateViaZip() {
     const srcRoot = path.join(extDir, dirs[0].name);
 
     const oldPkg = readText(path.join(ROOT, 'package.json'));
+    backupCurrentVersion();
     stopOldServer();
-    copyTree(srcRoot, ROOT);
+    copyTree(srcRoot, ROOT, true);
     fs.writeFileSync(SHA_FILE, latestSha + '\n');
     const newPkg = readText(path.join(ROOT, 'package.json'));
 
@@ -109,6 +188,7 @@ async function updateViaZip() {
 }
 
 async function main() {
+  if (process.argv.includes('--rollback')) return rollback();
   if (process.env.SKIP_UPDATE === '1') return 0;
 
   if (hasGit()) {
@@ -120,12 +200,19 @@ async function main() {
         console.log(`[Update] Sudah versi terbaru (${head.slice(0, 7)}).`);
         return 0;
       }
+      if (!(await confirmUpdate(remote))) {
+        console.log('[Update] Update dibatalkan, lanjutkan dengan versi lokal.');
+        return 0;
+      }
       console.log(`[Update] Menarik pembaruan (${remote.slice(0, 7)})...`);
       const oldPkg = readText(path.join(ROOT, 'package.json'));
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(PREV_SHA_FILE, head + '\n');
+      backupCurrentVersion();
       stopOldServer();
       execSync(`git pull --ff-only origin ${BRANCH}`, { cwd: ROOT, stdio: 'inherit', timeout: 20000 });
       const newPkg = readText(path.join(ROOT, 'package.json'));
-      console.log(`[Update] Berhasil diperbarui ke ${remote.slice(0, 7)}.`);
+      console.log(`[Update] Berhasil diperbarui ke ${remote.slice(0, 7)}. Rollback: node update.js --rollback`);
       return oldPkg !== newPkg ? 10 : 0;
     } catch (e) {
       console.log('[Update] Lewati git pull (offline/lokal diubah), lanjutkan dengan versi lokal.');
