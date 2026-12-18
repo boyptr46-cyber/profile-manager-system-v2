@@ -252,6 +252,7 @@
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <span class="sep"></span>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
+    <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
@@ -1188,6 +1189,112 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
+
+// Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
+// cakupan profil terpilih / semua profil / global default. Satu sumber
+// data dengan header (global di settings) & Edit Profil (override per
+// profil ramGuard/ramMode/ramLimitMB) — popup ini hanya jalan pintas
+// massal, tidak ada setting terpisah yang saling menimpa.
+function ramGuardDlg() {
+  const selIds = [...selected];
+  const selProfiles = profiles.filter((p) => selIds.includes(p.id));
+  const g = ramGuardSettings;
+  const effSummary = (list) => {
+    if (!list.length) return '—';
+    const on = list.filter((p) => p.ram && p.ram.guardEnabled).length;
+    const modes = [...new Set(list.map((p) => RAM_MODE_LABEL[p.ram && p.ram.mode] || 'Bertahap'))].join('/');
+    const limits = [...new Set(list.map((p) => (p.ram && p.ram.limitMB) || g.limitMB))];
+    return `${on}/${list.length} ON · mode ${modes} · batas ${limits.length === 1 ? limits[0] + ' MB' : limits.join('/') + ' MB'}`;
+  };
+  const d = document.createElement('dialog');
+  d.style.width = '500px';
+  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🧠 RAM Guard — Setting</div>
+    <div class="mut" style="margin-bottom:12px;font-size:12px">Saat ini — Global: <b>${g.enabled ? 'ON' : 'OFF'} · mode ${RAM_MODE_LABEL[g.mode]} · batas ${g.limitMB} MB</b><br>
+    Profil terpilih (${selProfiles.length}): ${esc(effSummary(selProfiles))}<br>
+    Semua profil (${profiles.length}): ${esc(effSummary(profiles))}</div>
+    <label style="margin-bottom:10px">Terapkan ke
+      <select id="rgScope">
+        <option value="selected" ${selIds.length ? '' : 'disabled'}>Profil terpilih (${selIds.length})${selIds.length ? '' : ' — belum ada yang dipilih'}</option>
+        <option value="all">Semua profil (${profiles.length}) — override per profil</option>
+        <option value="global">Global default (header) — profil tanpa override mengikuti ini</option>
+      </select>
+    </label>
+    <label style="margin-bottom:10px">RAM guard
+      <select id="rgState">
+        <option value="on">ON — aktif</option>
+        <option value="off">OFF — nonaktif</option>
+        <option value="follow">Ikuti global (hapus override profil)</option>
+      </select>
+    </label>
+    <label style="margin-bottom:10px">Mode
+      <select id="rgMode">
+        <option value="light">Ringan — refresh tab saja, profil tidak ditutup</option>
+        <option value="staged">Bertahap — refresh tab dulu, masih bengkak baru restart bersih</option>
+        <option value="full">Penuh — langsung restart bersih</option>
+      </select>
+    </label>
+    <label style="margin-bottom:6px">Batas RAM (MB, angka bebas 256–16384)
+      <span style="display:flex;gap:8px;align-items:center"><input id="rgLimit" type="number" min="256" max="16384" step="1" style="flex:1"><span class="mut" id="rgLimitGB"></span></span>
+    </label>
+    <div class="note" style="margin-top:8px">Angka RAM memakai Private Working Set (mendekati Task Manager). Aksi hanya bila RAM di atas batas terus-menerus ±30 detik. Simpan langsung berlaku tanpa restart aplikasi. Setting yang sama juga ada di header (global) dan Edit Profil → Timer &amp; Lainnya (per profil).</div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></div>`;
+  const scopeSel = d.querySelector('#rgScope'), stateSel = d.querySelector('#rgState'),
+    modeSel = d.querySelector('#rgMode'), limitInp = d.querySelector('#rgLimit'), limitGB = d.querySelector('#rgLimitGB');
+  scopeSel.value = selIds.length ? 'selected' : 'global';
+  const syncFromScope = () => {
+    const scope = scopeSel.value;
+    const followOpt = stateSel.querySelector('option[value="follow"]');
+    followOpt.disabled = scope === 'global';
+    if (scope === 'global') {
+      if (stateSel.value === 'follow') stateSel.value = g.enabled ? 'on' : 'off';
+      modeSel.value = g.mode; limitInp.value = String(g.limitMB);
+    } else {
+      const list = scope === 'selected' ? selProfiles : profiles;
+      const first = list[0];
+      const same = (fn2) => list.every((p) => fn2(p) === fn2(first));
+      stateSel.value = first && same((p) => p.ramGuard || '') ? (first.ramGuard || 'follow') : 'on';
+      modeSel.value = first && same((p) => p.ramMode || '') && first.ramMode ? first.ramMode : g.mode;
+      limitInp.value = String(first && same((p) => p.ramLimitMB || 0) && first.ramLimitMB ? first.ramLimitMB : g.limitMB);
+    }
+    syncEnabled();
+  };
+  const syncEnabled = () => {
+    const follow = stateSel.value === 'follow';
+    modeSel.disabled = follow; limitInp.disabled = follow;
+    const mb = Math.round(Number(limitInp.value));
+    limitGB.textContent = mb > 0 ? '= ' + fmtRam(mb * 1048576) : '';
+  };
+  scopeSel.onchange = syncFromScope;
+  stateSel.onchange = syncEnabled;
+  limitInp.oninput = syncEnabled;
+  syncFromScope();
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v !== '1') { close(); return; }
+    const scope = scopeSel.value, state = stateSel.value, mode = modeSel.value;
+    const mb = Math.round(Number(limitInp.value));
+    if (state !== 'follow' && !(mb >= 256 && mb <= 16384)) { alert('Batas RAM harus angka 256–16384 MB'); limitInp.focus(); return; }
+    try {
+      if (scope === 'global') {
+        await saveRamGuard({ enabled: state === 'on', limitMB: mb, mode });
+      } else {
+        const ids = scope === 'selected' ? selIds : profiles.map((p) => p.id);
+        const patch = state === 'follow'
+          ? { ramGuard: '', ramMode: '', ramLimitMB: 0 }
+          : { ramGuard: state, ramMode: mode, ramLimitMB: mb };
+        for (const id of ids) await api(`/api/profiles/${id}`, 'PUT', patch);
+        toast(`🧠 RAM guard ${state === 'follow' ? 'mengikuti global' : (state === 'on' ? 'ON' : 'OFF') + ' · mode ' + RAM_MODE_LABEL[mode] + ' · batas ' + mb + ' MB'} diterapkan ke ${ids.length} profil.`);
+        refresh();
+      }
+      close();
+    } catch (err) { alert(err.message); }
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+$('#ramGuardBulkBtn').onclick = () => ramGuardDlg();
 
 function zoomDlg(ids) {
   const first = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;

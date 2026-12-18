@@ -226,6 +226,15 @@ padanan GB tampil di sampingnya; bawaan 2048 MB) dan override per profil di
 Edit Profil → Timer & Lainnya (kosong = ikut global). Tidak terpaku pilihan
 0,5–8 GB lagi.
 
+**Popup setting di Aksi Massal:** tombol **🧠 RAM Guard** di bar Aksi
+Massal membuka popup ON/OFF + mode + batas MB dengan tombol **Simpan**,
+cakupannya bisa profil terpilih (checkbox), semua profil (override per
+profil, termasuk opsi ikuti global/hapus override), atau global default;
+bila tidak ada profil terpilih, popup membuka cakupan global. Popup,
+header, dan Edit Profil memakai sumber data yang sama (global di
+settings, override di profil), simpan langsung berlaku tanpa restart
+aplikasi. Header dipertahankan sebagai akses ON/OFF cepat global.
+
 **Pilihan mode** (global di header, override per profil; bawaan **Bertahap**,
 setting lama tanpa mode otomatis Bertahap dengan batas lama tetap). RAM guard
 bawaan tetap **nonaktif** sampai dinyalakan. Aksi hanya bila RAM melewati
