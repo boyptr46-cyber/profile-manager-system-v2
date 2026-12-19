@@ -288,7 +288,11 @@ ISP, kadang DC). Proxy tempelan juga bisa **disimpan ke daftar proxy
 tersimpan** (panel 📦 di dialog, terpisah grup ISP / DC / Belum dicek,
 tersimpan lokal di `data/proxy-pool.json` dengan password terenkripsi,
 tidak ikut backup/git) dan dimuat lagi kapan saja tanpa tempel ulang;
-yang belum dicek pindah grup otomatis setelah Cek ms. Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
+yang belum dicek pindah grup otomatis setelah Cek ms. Daftar yang sama juga
+bisa dibuka dari tombol **📦 Daftar Proxy** di header dashboard tanpa
+memilih profil dulu (tempel → Cek ms → ceklis → 💾 Simpan terpilih/semua,
+lihat hitungan per negara, cari/filter host/negara/tipe, muat/hapus per
+proxy/grup). Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
 (sebelah judul) dan di bawah, selalu kelihatan tanpa scroll. Hasil cek tampil
 rapi satu baris per proxy: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG
 DC  host:port` (ms kedua protokol berwarna: hijau <500, kuning 500–1000,

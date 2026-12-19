@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Tombol Daftar Proxy mandiri + header compact
+- Tombol **📦 Daftar Proxy** sendiri di header dashboard: buka daftar proxy
+  tersimpan **tanpa memilih profil dulu** — tempel proxy, **Cek ms**
+  (HTTP/SOCKS5, ISP/DC, negara), ceklis pilih, **💾 Simpan terpilih/semua**
+  ke pool, lihat pool terpisah grup ISP / DC / Belum dicek plus hitungan
+  **per negara**, cari/filter per host/negara/tipe, muat & hapus per
+  proxy/grup. Dialog Set proxy massal tetap jalan seperti sebelumnya.
+  Simpan/hapus/cek tetap kena kunci password dashboard seperti aksi penting
+  lain.
+- **Header dirapikan compact**: judul+subtitle kecil di kiri, tombol-tombol
+  rapat 1–2 baris tanpa kotak grup/ruang kosong besar, padding header
+  dipangkas, bar statistik tetap 2 baris kiri, pill negara baris sendiri.
+  Edit Tata Letak tetap jalan.
+- SERVER_VERSION 27.
+
+
 ### Kunci password dashboard (semua aksi penting)
 - **🔐 Password Dashboard** (buat/ubah/hapus di dialog 🎨 Tampilan, atau klik
   tombol **🔓 Password: belum ada** di header): bila terpasang, **semua aksi
