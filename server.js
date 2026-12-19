@@ -1827,11 +1827,28 @@ function macroNote(id, action, error) {
 function classifySpotifyLogin(sig) {
   const g = sig || {};
   if (g.onAccountsPage) return false;
+  // Bukti terkuat di DOM: tautan profil pengguna (/user/<id>) di
+  // header/nav/menu akun hanya dirender untuk akun yang login.
+  // ID-nya sendiri tidak pernah dibaca/disimpan, cukup ada/tidak ada.
+  if (g.hasProfileLink) return true;
   if (g.hasUserWidget && g.hasLoginButton) return null; // sinyal campur, tunggu stabil
   if (g.hasUserWidget) return true;
   if (g.hasLoginButton && g.pageReady) return false;
   if (g.hasPlayer && !g.hasLoginButton && g.pageReady) return true;
   return null;
+}
+// Klasifikasi hasil validasi halaman akun (tab latar ke Liked Songs):
+// halaman itu hanya termuat untuk akun login; belum login dialihkan
+// ke accounts.spotify.com / tombol login tegas. Murni, bisa dites.
+function classifySpotifyAccountValidation(sig) {
+  const g = sig || {};
+  if (g.onAccountsPage) return false;
+  if (g.hasProfileLink) return true;
+  if (g.onCollectionPage && !g.hasLoginButton
+    && (g.hasUserWidget || g.hasLikedSongsHeading)) return true;
+  if (g.hasLoginButton && g.pageReady) return false;
+  if (g.hasUserWidget && !g.hasLoginButton) return true;
+  return null; // timeout / tidak dikenal: belum pasti
 }
 async function spotifyPageState(page) {
   try {
@@ -1874,6 +1891,18 @@ async function spotifyPageState(page) {
           if ((accountRe.test(al) && !loginTextRe.test(al.trim())) || /\/user\//.test(href)) { userWidget = el; break; }
         }
       }
+      // Tautan profil pengguna di header/nav/menu akun (bukan tautan
+      // pemilik playlist di isi halaman, itu bisa akun orang lain).
+      let hasProfileLink = false;
+      for (const el of document.querySelectorAll('header a[href*="/user/"], nav a[href*="/user/"], [data-testid="topbar"] a[href*="/user/"], [data-testid="user-widget-link"]')) {
+        const href = String(el.getAttribute('href') || '');
+        if (/\/user\/[^/?#]+/.test(href)) { hasProfileLink = true; break; }
+      }
+      const likedRe = /^(liked songs|lagu yang disukai|titres lik[e\u00e9]s|lieblingssongs|canciones que te gustan|brani preferiti|gillade l[a\u00e5]tar|curtidas|polubione utwory)$/i;
+      let hasLikedSongsHeading = false;
+      for (const el of document.querySelectorAll('main h1, main [data-testid="entityTitle"]')) {
+        if (likedRe.test(String(el.textContent || '').replace(/\s+/g, ' ').trim())) { hasLikedSongsHeading = true; break; }
+      }
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       const metaTitle = (navigator.mediaSession && navigator.mediaSession.metadata
         && navigator.mediaSession.metadata.title) || '';
@@ -1897,6 +1926,9 @@ async function spotifyPageState(page) {
         onAccountsPage: /accounts\.spotify\.com|\/login\b/i.test(location.href),
         hasLoginButton: !!loginBtn,
         hasUserWidget: !!userWidget,
+        hasProfileLink,
+        onCollectionPage: /\/collection\/tracks\b/i.test(location.pathname),
+        hasLikedSongsHeading,
         hasConsent: !!document.querySelector('#onetrust-banner-sdk, [id*="cookie" i][class*="banner" i], [data-testid="cookie-banner"]'),
         pageReady: document.readyState !== 'loading' && hasContent,
         hasSearchInput: !!document.querySelector('input[data-testid="search-input"]'),
@@ -1906,7 +1938,7 @@ async function spotifyPageState(page) {
     const loggedIn = classifySpotifyLogin(raw);
     return { ...raw, loggedIn, loggedOut: loggedIn === false };
   } catch (e) {
-    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false };
+    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasProfileLink: false, onCollectionPage: false, hasLikedSongsHeading: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false };
   }
 }
 // Badge akun YouTube / YouTube Music: deteksi HANYA dari tab yang
@@ -1971,6 +2003,47 @@ async function dismissSpotifyOverlays(page) {
     });
   } catch (e) {}
 }
+// Validasi bukti nyata login: buka tab latar sementara ke Liked
+// Songs (/collection/tracks), halaman yang hanya bisa diakses akun
+// login. Termuat sebagai Liked Songs / ada tautan profil = login;
+// dialihkan ke halaman login / tombol login tegas = belum login;
+// timeout/tidak dikenal = null (belum pasti). Tab ditutup sesudah
+// cek, tab yang sedang play tidak disentuh (tidak klik apa pun),
+// token/cookie/nama/ID akun tidak dibaca. Throttle per profil:
+// hasil dipakai ulang 2 menit agar watcher tidak membuka tab terus.
+async function validateSpotifyAccount(page, id) {
+  const st = macroStateOf(id);
+  const cached = st.accountValidate;
+  if (cached && Date.now() - cached.at < 120000) return cached.loggedIn;
+  if (st.accountValidateBusy) return null;
+  st.accountValidateBusy = true;
+  let tmp = null;
+  try {
+    const ctx = page.context();
+    tmp = await ctx.newPage();
+    await page.bringToFront().catch(() => {}); // tab cek tetap di latar
+    await tmp.goto('https://open.spotify.com/collection/tracks',
+      { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    const deadline = Date.now() + 12000;
+    let result = null;
+    while (Date.now() < deadline && running.has(id) && !tmp.isClosed()) {
+      await dismissSpotifyOverlays(tmp);
+      const sig = await spotifyPageState(tmp);
+      result = classifySpotifyAccountValidation(sig);
+      if (typeof result === 'boolean') break;
+      await macroSleep(2000);
+    }
+    if (typeof result === 'boolean') {
+      st.accountValidate = { loggedIn: result, at: Date.now() };
+    }
+    return result;
+  } catch (e) {
+    return null;
+  } finally {
+    st.accountValidateBusy = false;
+    if (tmp && !tmp.isClosed()) await tmp.close().catch(() => {});
+  }
+}
 // Pastikan status login sebelum memvonis belum login / melewati
 // makro. Halaman diberi waktu stabil dan dicek berulang ~40 detik:
 // sesi cookie yang masih dipulihkan, consent banner, dan proxy lambat
@@ -1981,8 +2054,28 @@ async function dismissSpotifyOverlays(page) {
 // Reload sekali hanya bila halaman kosong/tidak dikenal; halaman
 // login/captcha yang sedang diisi user tidak pernah diganggu.
 async function confirmSpotifyLogin(page, id, opts = {}) {
-  const deadline = Date.now() + (opts.timeoutMs || 40000);
-  let outHits = 0, outSince = 0, reloaded = false, last = null;
+  const startedAt = Date.now();
+  const deadline = startedAt + (opts.timeoutMs || 40000);
+  let outHits = 0, outSince = 0, reloaded = false, last = null, validated = false;
+  // Validasi halaman akun (bukti nyata) sekali per konfirmasi: DOM
+  // campur/tidak pasti berkepanjangan, atau sebelum vonis belum
+  // login. true/false menyelesaikan, null = lanjut cek berulang.
+  const validateOnce = async () => {
+    if (validated) return null;
+    validated = true;
+    if (opts.note) macroPlayNote(id, 'retrying', 'Memvalidasi akun Spotify (cek halaman profil/Liked Songs)…', '');
+    const v = await validateSpotifyAccount(page, id);
+    if (v === true) {
+      noteSpotifyLogin(id, true);
+      const st = macroStateOf(id); st.loginOutHits = 0; st.loginOutSince = 0;
+      return { status: 'logged-in', state: last, validated: true };
+    }
+    if (v === false) {
+      noteSpotifyLoggedOutConfirmed(id);
+      return { status: 'logged-out', state: last, validated: true };
+    }
+    return null;
+  };
   const alive = () => running.has(id) && !page.isClosed();
   while (Date.now() < deadline) {
     if (!alive()) return { status: 'unknown', state: last, aborted: true };
@@ -1998,11 +2091,25 @@ async function confirmSpotifyLogin(page, id, opts = {}) {
       outHits++;
       const span = Date.now() - outSince;
       if ((outHits >= 3 && span >= 20000) || (state.onAccountsPage && outHits >= 2 && span >= 8000)) {
+        // Sebelum vonis belum login: validasi halaman akun dulu.
+        // Halaman login accounts yang tegas tidak perlu tab tambahan.
+        if (!state.onAccountsPage) {
+          const v = await validateOnce();
+          if (v) return v;
+          // Validasi belum pasti: jangan vonis, hasil akhir unknown
+          // dan makro dicoba lagi otomatis (badge tetap ?).
+          return { status: 'unknown', state: last };
+        }
         noteSpotifyLoggedOutConfirmed(id);
         return { status: 'logged-out', state };
       }
     } else {
       outHits = 0; outSince = 0;
+      // DOM campur/tidak pasti >16 detik: validasi halaman akun.
+      if (!validated && Date.now() - startedAt >= 16000 && !state.onAccountsPage) {
+        const v = await validateOnce();
+        if (v) return v;
+      }
       // Halaman kosong/tidak dikenal sesudah ~16 detik: reload sekali.
       if (!reloaded && !state.onAccountsPage && Date.now() > deadline - 24000
         && /open\.spotify\.com/i.test(page.url() || '')) {
@@ -3475,7 +3582,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 45;
+const SERVER_VERSION = 46;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

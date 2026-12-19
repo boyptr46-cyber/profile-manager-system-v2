@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Validasi login Spotify dengan bukti halaman akun
+- Login Spotify kini divalidasi berlapis: tautan profil pengguna
+  (/user/…) di header/nav/menu akun = bukti login. Bila tampilan
+  campur/tidak pasti, atau sebelum memvonis belum login, aplikasi
+  membuka tab latar sementara ke Liked Songs — halaman yang hanya
+  bisa diakses akun login. Termuat sebagai Liked Songs = login ✓;
+  dialihkan ke halaman login = belum login -; timeout/tidak
+  dikenal = belum pasti ? dan dicek lagi otomatis.
+- Tab cek ditutup sesudah validasi, tab yang sedang play tidak
+  disentuh, dan nama/email/ID akun serta token/cookie tidak
+  dibaca/disimpan (cukup ada/tidak ada). Validasi dibatasi sekali
+  per profil per 2 menit agar tidak berat untuk banyak profil.
+- SERVER_VERSION 46.
+
 ### Deteksi login Spotify tidak salah vonis
 - Profil ber-cookie yang halamannya lambat/consent banner tidak lagi
   langsung divonis "belum login": status login dipastikan dulu dengan
