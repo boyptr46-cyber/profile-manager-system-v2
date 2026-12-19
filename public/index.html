@@ -213,7 +213,9 @@
   #pxPasteWrap { grid-column:1/-1; border:1px solid var(--line); border-radius:9px; padding:9px 11px; background:var(--bg); }
   #pxPasteWrap summary { cursor:pointer; font-weight:600; font-size:12.5px; }
   #pxPasteWrap .px-paste-body { display:grid; gap:10px; margin-top:10px; }
-  #dlgProxy .px-ftr { flex:none; margin:0; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); }
+  #pxStatus { flex:none; display:none; padding:8px 18px; font-size:12.5px; font-weight:600; background:var(--bg2); border-bottom:1px solid var(--line); white-space:pre-line; }
+  #pxStatus.err { color:var(--bad,#e5484d); }
+  #pxStatus.ok { color:var(--ok); }
   /* ---- 5 Opsi Tata Letak Dashboard ---- */
   /* 2. Ringkas (Compact) */
   [data-layout="compact"] th, [data-layout="compact"] td { padding:6px 10px; font-size:12.5px; }
@@ -576,13 +578,15 @@
       <span id="pxTitle">Set proxy</span>
       <span class="px-acts"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></span>
     </div>
+    <div id="pxStatus"></div>
     <div class="px-body">
     <label class="full" id="pxDirectRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
     <label class="full" id="pxRequireRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = Start diblokir selama proxy kosong (anti bocor IP). Kalau memilih Direct di atas, hilangkan ceklis ini bila profilnya memang boleh jalan tanpa proxy.</div></span></label>
-    <div id="pxPool"></div>
-    <div class="full" id="pxAssignRow" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+    <div class="full" id="pxAssignRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxMatchCountry" checked> 🌍 Sesuaikan negara profil</label>
+      <span class="mut" id="pxMatchHint"></span>
     </div>
+    <div id="pxPool"></div>
     <div class="note" id="pxNote">Ceklis proxy tersimpan yang mau dipakai, lalu klik <b>Terapkan</b>. <b>Sesuaikan negara profil</b> (bawaan ON): profil hanya dapat proxy negara yang sama, tidak tercampur; negara tanpa proxy dilewati dan dilaporkan. Proxy yang diceklis dibagi <b>otomatis merata</b> ke profil terpilih — tidak ada pengaturan tambahan.</div>
     <details id="pxPasteWrap">
       <summary>➕ Tempel proxy baru</summary>
@@ -601,7 +605,6 @@
     </details>
     <div id="pxResults"></div>
     </div>
-    <div class="row px-ftr"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></div>
   </form>
 </dialog>
 
@@ -2233,6 +2236,15 @@ function renderPxRows() {
   });
 }
 function pxMsg(html) { $('#pxResults').innerHTML = `<div class="px-msg">${html}</div>`; }
+// Status proses/hasil di bawah header dialog: selalu kelihatan tanpa
+// scroll. (alert() dialihkan ke toast yang tertutup dialog modal,
+// jadi pesan di dalam dialog tidak boleh lewat alert.)
+function pxStatus(msg, cls) {
+  const el = $('#pxStatus'); if (!el) return;
+  el.textContent = msg || '';
+  el.className = cls || '';
+  el.style.display = msg ? 'block' : 'none';
+}
 // Cek ms: semua baris (tombol Cek ms) atau hanya yang dipilih (Terapkan).
 // Pilihan manual user dipertahankan; yang belum pernah diceklis manual
 // otomatis: berhasil = terpilih, gagal = tidak terpilih.
@@ -2271,7 +2283,9 @@ function openProxyDlg(mode = 'assign') {
   $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${selected.size} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
   $('#pxMatchCountry').checked = true;
-  pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = '';
+  pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = ''; pxStatus('');
+  const profCountries = [...new Set([...selected].map((id) => profiles.find((p) => p.id === id)).filter(Boolean).map(profileCountry))];
+  $('#pxMatchHint').textContent = pool ? '' : `Profil terpilih: ${profCountries.map((c) => c || 'negara ?').join(', ')} — ON = hanya proxy negara yang sama yang dipasang.`;
   $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
   $('#pxDirectRow').style.display = pool ? 'none' : '';
   $('#pxRequireRow').style.display = pool ? 'none' : '';
@@ -2285,7 +2299,7 @@ function openProxyDlg(mode = 'assign') {
   pxPoolRefresh().then(() => { if (pool) pxAutoCheckPool(); });
 }
 $('#proxyPoolBtn').onclick = () => openProxyDlg('pool');
-$('#pxDirect').onchange = (e) => {
+$('#pxDirect').onchange = (e) => { pxStatus('');
   $('#pxPasteWrap').style.display = e.target.checked ? 'none' : '';
   $('#pxAssignRow').style.display = e.target.checked ? 'none' : 'flex';
   pxCheckBtns().forEach((b) => b.style.display = e.target.checked ? 'none' : '');
@@ -2298,28 +2312,49 @@ const pxCheckBtns = () => pxBtns('check');
 const pxSetBusy = (act, busy) => pxBtns(act).forEach((b) => b.disabled = busy);
 pxBtns('cancel').forEach((b) => b.onclick = () => $('#dlgProxy').close());
 pxCheckBtns().forEach((b) => b.onclick = async () => {
-  pxSetBusy('check', true); pxMsg('⏳ Memeriksa ms tiap proxy…');
-  try { await pxCheckRows(false); } catch (e) { pxMsg('❌ ' + esc(e.message)); }
+  pxSetBusy('check', true); pxStatus('⏳ Memeriksa ms tiap proxy…'); pxMsg('⏳ Memeriksa ms tiap proxy…');
+  try {
+    const targets = await pxCheckRows(false);
+    const okN = targets.filter((r) => r.result && r.result.ok).length;
+    pxStatus(okN ? `✅ Cek selesai: ${okN} dari ${targets.length} proxy berhasil.` : `❌ Cek selesai: semua ${targets.length} proxy gagal.`, okN ? 'ok' : 'err');
+  } catch (e) { pxStatus('❌ ' + e.message, 'err'); pxMsg('❌ ' + esc(e.message)); }
   pxSetBusy('check', false);
 });
 pxBtns('ok').forEach((b) => b.onclick = async () => {
-  pxSetBusy('ok', true);
+  const okLabel = b.textContent;
+  pxSetBusy('ok', true); pxSetBusy('check', true); pxSetBusy('cancel', true);
+  b.textContent = '⏳ Memproses…';
   try {
-    if (pxMode === 'pool') { await pxPoolSave('selected'); return; }
+    if (pxMode === 'pool') { pxStatus('⏳ Menyimpan proxy baru…'); await pxPoolSave('selected'); return; }
     const direct = $('#pxDirect').checked;
     if (direct) {
+      pxStatus('⏳ Menerapkan Direct…');
       const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: $('#pxRequireProxy').checked });
-      $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? '\n⚠ Wajib proxy tetap ON: profil ini tidak bisa Start sampai proxy diisi lagi.' : '')); refresh(); return;
+      $('#dlgProxy').close();
+      toast(`✅ ${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? ' ⚠ Wajib proxy tetap ON: profil tidak bisa Start sampai proxy diisi lagi.' : ''), 7000);
+      refresh(); return;
     }
     pxSyncRows();
-    if (!pxSelectedRows().length) { alert('Belum ada proxy yang dipilih. Ceklis minimal 1 proxy dulu.'); renderPxRows(); renderPxPool(); return; }
+    const chosen = pxSelectedRows();
+    if (!chosen.length) {
+      pxStatus('❌ Belum ada proxy yang dipilih. Ceklis minimal 1 proxy dulu, lalu klik Terapkan.', 'err');
+      renderPxRows(); renderPxPool(); return;
+    }
+    pxStatus(`⏳ Memeriksa ${chosen.length} proxy yang dipilih…`);
     pxMsg('⏳ Memeriksa ms proxy yang dipilih…');
     const targets = await pxCheckRows(true);
     const okRows = targets.filter((r) => r.result && r.result.ok);
-    if (!okRows.length) { alert('Semua proxy yang dipilih gagal dicek, tidak ada yang disimpan.'); return; }
+    if (!okRows.length) {
+      const why = targets.map((r) => r.result && r.result.error).filter(Boolean)[0] || 'proxy tidak merespons';
+      pxStatus(`❌ Semua proxy yang dipilih gagal dicek (${why}). Tidak ada yang dipasang. Coba proxy lain.`, 'err');
+      await showInfo(`Semua proxy yang dipilih gagal dicek, tidak ada yang dipasang.\nAlasan: ${why}\nCoba proxy lain, atau klik Cek ms untuk melihat detailnya.`);
+      return;
+    }
     const failCount = targets.length - okRows.length;
     if (failCount
-      && !await askConfirm(`${failCount} proxy pilihanmu gagal cek dan TIDAK akan disimpan.\nSimpan ${okRows.length} proxy yang berhasil saja?`)) return;
+      && !await askConfirm(`${failCount} proxy pilihanmu gagal cek dan TIDAK akan dipasang.\nPasang ${okRows.length} proxy yang berhasil saja?`)) {
+      pxStatus('Dibatalkan — tidak ada yang dipasang.'); return;
+    }
     const proxies = okRows.map((r) => {
       const fixed = applyCheckResult(r.parsed, r.result);
       return {
@@ -2328,23 +2363,53 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
         country: normCountry(r.result.country), type: r.result.ipType || '',
       };
     });
-    const r = await api('/api/profiles/proxy', 'POST', {
+    const applyNow = (matchCountry) => api('/api/profiles/proxy', 'POST', {
       ids: [...selected], direct: false, proxies,
-      requireProxy: $('#pxRequireProxy').checked,
-      matchCountry: pxMatchCountry(),
+      requireProxy: $('#pxRequireProxy').checked, matchCountry,
     });
-    const sumLines = (r.summary || []).map((s) => s.country
-      ? `${s.country} ${s.profiles} profil ← ${s.proxiesUsed} proxy${s.typeLabel ? ' ' + s.typeLabel : ''}${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}${s.proxiesUnused ? `, ${s.proxiesUnused} proxy tidak dipakai` : ''}${s.assigned < s.profiles ? ' ⚠' : ''}`
-      : `${s.assigned}/${s.profiles} profil ← ${s.proxiesUsed} proxy${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}${s.proxiesUnused ? `, ${s.proxiesUnused} proxy tidak dipakai` : ''}`);
-    const skipLines = (r.skipped || []).map((s) => `⚠ ${s.name} (${s.country || 'negara ?'}) dilewati: ${s.reason}`);
-    if (!r.updated) {
-      alert('Tidak ada profil yang kebagian proxy, tidak ada yang disimpan.\n' + [...sumLines, ...skipLines].join('\n'));
-      renderPxRows(); return;
+    pxStatus('⏳ Memasang proxy ke profil terpilih…');
+    let r = await applyNow(pxMatchCountry());
+    const sumLines = (res) => (res.summary || []).map((x) => x.country
+      ? `${x.country} ${x.profiles} profil ← ${x.proxiesUsed} proxy${x.typeLabel ? ' ' + x.typeLabel : ''}${x.fill && x.fill.length ? ' (' + x.fill.join('+') + ')' : ''}${x.proxiesUnused ? `, ${x.proxiesUnused} proxy tidak dipakai` : ''}${x.assigned < x.profiles ? ' ⚠' : ''}`
+      : `${x.assigned}/${x.profiles} profil ← ${x.proxiesUsed} proxy${x.fill && x.fill.length ? ' (' + x.fill.join('+') + ')' : ''}${x.proxiesUnused ? `, ${x.proxiesUnused} proxy tidak dipakai` : ''}`);
+    const skipLines = (res) => (res.skipped || []).map((x) => `⚠ ${x.name} (${x.country || 'negara ?'}) dilewati: ${x.reason}`);
+    if (!r.updated && pxMatchCountry()) {
+      // Penyebab tersering terasa "Terapkan tidak berfungsi": proxy
+      // diceklis manual tapi negaranya beda dengan profil, dan aturan
+      // Sesuaikan negara menolaknya. Jelaskan + tawarkan jalan keluar.
+      const profList = [...selected].map((id) => profiles.find((x) => x.id === id)).filter(Boolean);
+      const profDesc = profList.map((x) => `${x.name} (${profileCountry(x) || 'negara ?'})`).join(', ');
+      const pxCountries = [...new Set(proxies.map((x) => x.country || '?'))].join(', ');
+      pxStatus(`❌ Tidak ada yang dipasang: proxy terpilih negara ${pxCountries}, profil terpilih ${profDesc}. Sesuaikan negara profil sedang ON.`, 'err');
+      const force = await askConfirm(
+        `Tidak ada profil yang kebagian proxy.\n`
+        + `Proxy yang kamu ceklis: negara ${pxCountries}.\n`
+        + `Profil terpilih: ${profDesc}.\n`
+        + `🌍 Sesuaikan negara profil sedang ON, jadi proxy negara lain ditolak.\n\n`
+        + `Pasang juga proxy ini ke profil terpilih (Sesuaikan negara dimatikan untuk penerapan ini saja)?\n`
+        + `Batal = tidak dipasang; pilih proxy negara yang sama, atau hilangkan ceklis Sesuaikan negara di atas lalu Terapkan lagi.`);
+      if (!force) return;
+      pxStatus('⏳ Memasang proxy (tanpa sesuaikan negara)…');
+      r = await applyNow(false);
     }
+    if (!r.updated) {
+      const lines = [...sumLines(r), ...skipLines(r)];
+      pxStatus('❌ Tidak ada profil yang kebagian proxy, tidak ada yang dipasang.' + (lines.length ? '\n' + lines.join('\n') : ''), 'err');
+      await showInfo('Tidak ada profil yang kebagian proxy, tidak ada yang dipasang.\n' + lines.join('\n'));
+      renderPxRows(); renderPxPool(); return;
+    }
+    const skippedN = (r.skipped || []).length;
     $('#dlgProxy').close();
-    alert(`${r.updated} profil diperbarui.\n` + [...sumLines, ...skipLines].join('\n')); refresh();
-  } catch (e) { alert(e.message); }
-  finally { pxSetBusy('ok', false); }
+    toast(`✅ ${r.updated} profil terpasang proxy${skippedN ? ` · ${skippedN} dilewati` : ''}.\n`
+      + [...sumLines(r), ...skipLines(r)].join('\n'), skippedN ? 12000 : 7000, skippedN > 0);
+    refresh();
+  } catch (e) {
+    pxStatus('❌ ' + e.message, 'err');
+    await showInfo('Terapkan gagal: ' + e.message);
+  } finally {
+    pxSetBusy('ok', false); pxSetBusy('check', false); pxSetBusy('cancel', false);
+    b.textContent = okLabel;
+  }
 });
 
 // ---- Daftar proxy tersimpan (grup ISP / DC / Belum dicek) ----
@@ -2405,6 +2470,7 @@ function renderPxPool() {
   const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
   const selCount = pxPoolRows.filter((r) => r.selected).length;
+  const hiddenSel = pxPoolRows.filter((r) => r.selected && !matchPool(r)).length;
   const deadCount = pxPoolRows.filter((r) => r.dead).length;
   const useLabel = (r) => {
     if (r.dead) return `<span class="pool-use dead" title="${esc(r.lastError || 'Cek terakhir gagal')}">🔴 Mati${r.usedCount ? ` · dipakai ${r.usedCount} profil (${esc(r.usedBy.slice(0, 2).join(', '))}${r.usedBy.length > 2 ? ' +' + (r.usedBy.length - 2) : ''})` : ''}</span>`;
@@ -2446,7 +2512,7 @@ function renderPxPool() {
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
@@ -2496,18 +2562,18 @@ async function pxPoolSaveRows(rows, silent) {
   const r = await api('/api/proxy/pool', 'POST', {
     items: rows.map((row) => ({ line: row.line, protocol: protoOf('pxProtoUi'), result: row.result || null })),
   });
-  if (!silent) alert(`Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.duplicates ? `, ♻ ${r.duplicates} duplikat dilewati` : ''}${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`);
+  if (!silent) pxStatus(`✅ Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.duplicates ? `, ♻ ${r.duplicates} duplikat dilewati` : ''}${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`, 'ok');
   await pxPoolRefresh();
   return r;
 }
 async function pxPoolSave(mode) {
   pxSyncRows();
   const rows = pxRows.filter((r) => r.parsed && (mode === 'all' || r.selected));
-  if (!rows.length) { alert('Tempel proxy baru di bagian "Tempel proxy baru", ceklis, baru simpan.'); $('#pxPasteWrap').open = true; return; }
+  if (!rows.length) { pxStatus('❌ Tempel proxy baru di bagian "Tempel proxy baru", ceklis, baru simpan.', 'err'); $('#pxPasteWrap').open = true; return; }
   try {
     await pxPoolSaveRows(rows, false);
     $('#pxText').value = ''; pxRows = []; renderPxRows();
-  } catch (e) { alert(e.message); }
+  } catch (e) { pxStatus('❌ ' + e.message, 'err'); }
 }
 
 // ---- IP / Negara ----

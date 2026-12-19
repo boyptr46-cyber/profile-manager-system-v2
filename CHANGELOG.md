@@ -5,6 +5,27 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Perbaikan Terapkan Set proxy + tombol hanya di atas
+- Tombol Batal / Cek ms / Terapkan di dialog Set proxy dan
+  Daftar Proxy kini hanya ada di atas (duplikat di bawah
+  dihilangkan).
+- Terapkan kini selalu memberi umpan balik yang kelihatan:
+  status proses di bawah header dialog, lalu hasil akhir
+  (berapa profil terpasang, berapa dilewati + alasannya).
+  Sebelumnya pesan hasil/gagal tampil sebagai toast yang
+  tertutup dialog, sehingga klik Terapkan terasa tidak
+  berfungsi — terutama bila proxy yang diceklis negaranya
+  beda dengan profil dan 🌍 Sesuaikan negara profil ON:
+  kini alasannya dijelaskan dan ditawarkan memasang juga
+  (Sesuaikan negara dimatikan untuk penerapan itu saja)
+  atau memilih proxy negara yang sama.
+- Ceklis 🌍 Sesuaikan negara profil dipindah ke atas, di
+  atas daftar proxy, lengkap dengan negara profil terpilih,
+  supaya tidak tersembunyi di bawah scroll. Proxy terpilih
+  yang tersembunyi oleh kolom pencarian tetap ikut
+  Terapkan dan kini diberi keterangan.
+- SERVER_VERSION 41.
+
 ### Baris profil lebih bersih: catatan cookie bundle disembunyikan
 - Catatan otomatis "Cookie bundle … | negara dari geolocation
   cookie: …" tidak lagi ditampilkan di bawah nama profil, jadi
