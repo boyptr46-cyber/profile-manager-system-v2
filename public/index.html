@@ -462,7 +462,7 @@
               <label>WebGL renderer<input name="webglRenderer"></label>
             </div>
           </details>
-          <div class="note">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.</div>
+          <div class="note" id="gpsNote">📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.</div>
         </div>
 
         <!-- Pane 3: Proxy & Jaringan -->
@@ -2363,6 +2363,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
         proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername,
         proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol,
         country: normCountry(r.result.country), type: r.result.ipType || '',
+        city: r.result.city || '', lat: r.result.lat, lon: r.result.lon, timezone: r.result.timezone || '',
       };
     });
     const applyNow = (matchCountry) => api('/api/profiles/proxy', 'POST', {
@@ -2403,8 +2404,9 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     const skippedN = (r.skipped || []).length;
     $('#dlgProxy').close();
     const ccLines = (r.countryChanges || []).map((x) => `🌍 ${x.name}: negara ${x.from} → ${x.to} (mengikuti IP proxy)`);
+    const geoLines = (r.geoChanges || []).map((x) => `📍 ${x.name}: GPS ${x.city ? x.city + ', ' : ''}${x.country}${x.approx ? ' (perkiraan ibu kota)' : ''}${x.timezone ? ' · ' + x.timezone : ''}${x.running ? ' — berlaku saat Start berikutnya' : ''}`);
     toast(`✅ ${r.updated} profil terpasang proxy${skippedN ? ` · ${skippedN} dilewati` : ''}.\n`
-      + [...sumLines(r), ...ccLines, ...skipLines(r)].join('\n'), skippedN ? 12000 : 7000, skippedN > 0);
+      + [...sumLines(r), ...ccLines, ...geoLines, ...skipLines(r)].join('\n'), skippedN ? 12000 : 7000, skippedN > 0);
     refresh();
   } catch (e) {
     pxStatus('❌ ' + e.message, 'err');
@@ -2916,6 +2918,13 @@ $('#browserLockBtn').onclick = async () => {
   if (r) { editingLock = BR[r.browserLock] ? r.browserLock : ''; syncBrowserLockUI(); }
 };
 
+function syncGpsNote(p) {
+  const el = $('#gpsNote'); if (!el) return;
+  const g = p && p.proxyGeo;
+  el.innerHTML = g && g.lat != null
+    ? `📍 GPS mengikuti IP proxy: <b>${esc(g.city || '')}${g.city ? ', ' : ''}${esc(g.country || '')}</b> (${Number(g.lat).toFixed(4)}, ${Number(g.lon).toFixed(4)})${g.approx ? ' — perkiraan ibu kota' : ''}${g.timezone ? ' · timezone ' + esc(g.timezone) : ''}. Berlaku saat Start berikutnya.`
+    : '📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.';
+}
 function syncMacroRescan(p) {
   const btn = $('#macroRescanBtn'), note = $('#macroRescanNote');
   if (!btn) return;
@@ -2956,7 +2965,7 @@ async function edit(id) {
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
     setProto('proxyProtoUi', p.proxyProtocol || (String(p.proxyServer || '').startsWith('socks5') ? 'socks5' : 'http'));
-    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p);
+    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p); syncGpsNote(p);
   } else {
     editingLock = '';
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
@@ -2966,7 +2975,7 @@ async function edit(id) {
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
     fill({ ...DEFAULTS, width: 1366, height: 768 });
-    syncBrowserLockUI(); syncMacroRescan(null);
+    syncBrowserLockUI(); syncMacroRescan(null); syncGpsNote(null);
     $('#dlg').showModal(); updateCookiePanel();
     await randomize();
     return;
@@ -2997,7 +3006,7 @@ $('#form').onsubmit = async (e) => {
     showResult(r); save.disabled = false;
     if (r.ok) Object.assign(body, applyCheckResult(px, r));
     if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
-    if (!body.country && r.ok && r.country) body.country = r.country;
+    if (r.ok && r.country) { body.country = r.country; body.proxyGeo = { country: r.country, city: r.city || '', lat: r.lat, lon: r.lon, timezone: r.timezone || '' }; }
   } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; body.proxyProtocol = 'http'; }
   await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
   if (body.country) { collapsedGroups.delete(body.country); saveCollapsed(); }

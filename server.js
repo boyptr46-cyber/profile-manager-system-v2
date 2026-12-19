@@ -148,7 +148,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -987,6 +987,82 @@ const COUNTRY_LOCALE = {
   SE: 'sv-SE', NO: 'nb-NO', DK: 'da-DK', FI: 'fi-FI', TR: 'tr-TR', SA: 'ar-SA', AE: 'ar-AE', EG: 'ar-EG', IL: 'he-IL', PK: 'ur-PK', BD: 'bn-BD',
 };
 
+// Perkiraan lokasi ibu kota per negara: dipakai HANYA bila hasil cek proxy
+// tahu negaranya tapi tidak memberi koordinat kota. Ditandai approx agar
+// UI bisa menyebutnya perkiraan, bukan lokasi persis IP proxy.
+const COUNTRY_CAPITAL_GEO = {
+  US: ['Washington, D.C.', 38.9072, -77.0369, 'America/New_York'], GB: ['London', 51.5074, -0.1278, 'Europe/London'],
+  CA: ['Ottawa', 45.4215, -75.6972, 'America/Toronto'], AU: ['Canberra', -35.2809, 149.13, 'Australia/Sydney'],
+  NZ: ['Wellington', -41.2865, 174.7762, 'Pacific/Auckland'], IE: ['Dublin', 53.3498, -6.2603, 'Europe/Dublin'],
+  IN: ['New Delhi', 28.6139, 77.209, 'Asia/Kolkata'], SG: ['Singapore', 1.3521, 103.8198, 'Asia/Singapore'],
+  ZA: ['Pretoria', -25.7479, 28.2293, 'Africa/Johannesburg'], PH: ['Manila', 14.5995, 120.9842, 'Asia/Manila'],
+  ID: ['Jakarta', -6.2088, 106.8456, 'Asia/Jakarta'], MY: ['Kuala Lumpur', 3.139, 101.6869, 'Asia/Kuala_Lumpur'],
+  TH: ['Bangkok', 13.7563, 100.5018, 'Asia/Bangkok'], VN: ['Hanoi', 21.0278, 105.8342, 'Asia/Ho_Chi_Minh'],
+  JP: ['Tokyo', 35.6762, 139.6503, 'Asia/Tokyo'], KR: ['Seoul', 37.5665, 126.978, 'Asia/Seoul'],
+  CN: ['Beijing', 39.9042, 116.4074, 'Asia/Shanghai'], TW: ['Taipei', 25.033, 121.5654, 'Asia/Taipei'],
+  HK: ['Hong Kong', 22.3193, 114.1694, 'Asia/Hong_Kong'], DE: ['Berlin', 52.52, 13.405, 'Europe/Berlin'],
+  AT: ['Vienna', 48.2082, 16.3738, 'Europe/Vienna'], CH: ['Bern', 46.948, 7.4474, 'Europe/Zurich'],
+  FR: ['Paris', 48.8566, 2.3522, 'Europe/Paris'], BE: ['Brussels', 50.8503, 4.3517, 'Europe/Brussels'],
+  NL: ['Amsterdam', 52.3676, 4.9041, 'Europe/Amsterdam'], ES: ['Madrid', 40.4168, -3.7038, 'Europe/Madrid'],
+  MX: ['Mexico City', 19.4326, -99.1332, 'America/Mexico_City'], AR: ['Buenos Aires', -34.6037, -58.3816, 'America/Argentina/Buenos_Aires'],
+  CO: ['Bogota', 4.711, -74.0721, 'America/Bogota'], CL: ['Santiago', -33.4489, -70.6693, 'America/Santiago'],
+  PE: ['Lima', -12.0464, -77.0428, 'America/Lima'], IT: ['Rome', 41.9028, 12.4964, 'Europe/Rome'],
+  PT: ['Lisbon', 38.7223, -9.1393, 'Europe/Lisbon'], BR: ['Brasilia', -15.8267, -47.9218, 'America/Sao_Paulo'],
+  RU: ['Moscow', 55.7558, 37.6173, 'Europe/Moscow'], UA: ['Kyiv', 50.4501, 30.5234, 'Europe/Kyiv'],
+  PL: ['Warsaw', 52.2297, 21.0122, 'Europe/Warsaw'], CZ: ['Prague', 50.0755, 14.4378, 'Europe/Prague'],
+  RO: ['Bucharest', 44.4268, 26.1025, 'Europe/Bucharest'], HU: ['Budapest', 47.4979, 19.0402, 'Europe/Budapest'],
+  GR: ['Athens', 37.9838, 23.7275, 'Europe/Athens'], SE: ['Stockholm', 59.3293, 18.0686, 'Europe/Stockholm'],
+  NO: ['Oslo', 59.9139, 10.7522, 'Europe/Oslo'], DK: ['Copenhagen', 55.6761, 12.5683, 'Europe/Copenhagen'],
+  FI: ['Helsinki', 60.1699, 24.9384, 'Europe/Helsinki'], TR: ['Ankara', 39.9334, 32.8597, 'Europe/Istanbul'],
+  SA: ['Riyadh', 24.7136, 46.6753, 'Asia/Riyadh'], AE: ['Abu Dhabi', 24.4539, 54.3773, 'Asia/Dubai'],
+  EG: ['Cairo', 30.0444, 31.2357, 'Africa/Cairo'], IL: ['Jerusalem', 31.7683, 35.2137, 'Asia/Jerusalem'],
+  PK: ['Islamabad', 33.7294, 73.0931, 'Asia/Karachi'], BD: ['Dhaka', 23.8103, 90.4125, 'Asia/Dhaka'],
+};
+const validLatLon = (lat, lon) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))
+  && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180 && !(Number(lat) === 0 && Number(lon) === 0);
+const validTimezone = (tz) => {
+  const s = String(tz || '').trim();
+  if (!s || s.length > 64) return '';
+  try { Intl.DateTimeFormat('en-US', { timeZone: s }); return s; } catch (e) { return ''; }
+};
+// Lokasi GPS dari data geo proxy (hasil cek / pool / Edit Profil):
+// koordinat kota bila ada; hanya negara -> ibu kota (approx).
+// Negara tidak diketahui -> null (GPS lama tidak diubah).
+function proxyGeoOf(src) {
+  if (!src || typeof src !== 'object') return null;
+  const country = normCountry(src.country);
+  if (!/^[A-Z]{2}$/.test(country) || country === 'EN') return null;
+  const cap = COUNTRY_CAPITAL_GEO[country];
+  const hasCoords = validLatLon(src.lat, src.lon);
+  if (!hasCoords && !cap) return null;
+  return {
+    country,
+    city: String(src.city || (cap && cap[0]) || '').trim().slice(0, 80),
+    lat: hasCoords ? Number(src.lat) : cap[1],
+    lon: hasCoords ? Number(src.lon) : cap[2],
+    timezone: validTimezone(src.timezone) || (cap ? cap[3] : ''),
+    approx: !hasCoords,
+    source: 'proxy',
+    at: new Date().toISOString(),
+  };
+}
+// Terapkan lokasi proxy ke profil: label negara + GPS + timezone
+// mengikuti IP proxy. Bahasa & nama profil tidak diubah.
+function applyProxyGeo(profile, src) {
+  const geo = proxyGeoOf(src);
+  if (!geo) return null;
+  profile.country = geo.country;
+  profile.proxyGeo = geo;
+  if (geo.timezone) profile.timezone = geo.timezone;
+  // Locale/bahasa browser ikut negara proxy (GB->en-GB, DE->de-DE)
+  // supaya IP, GPS, timezone, dan bahasa selaras. Tidak ada penanda
+  // bahasa manual di UI (autoGeo selalu ON), jadi aman disesuaikan;
+  // saat Start pun locale memang selalu diturunkan dari IP.
+  if (COUNTRY_LOCALE[geo.country]) profile.locale = COUNTRY_LOCALE[geo.country];
+  geo.locale = profile.locale || '';
+  return geo;
+}
+
 // ---------- Proxy (HTTP / SOCKS5) ----------
 // Parser pintar bersama: user boleh copas proxy dalam berbagai urutan format,
 // aplikasi mengenali mana host:port dan mana username/password.
@@ -1448,6 +1524,14 @@ async function launch(profile, opts = {}) {
     }
     if (geo.timezone) eff.timezone = geo.timezone;
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
+    // Bila geo live tidak memberi koordinat, pakai GPS tersimpan dari
+    // Terapkan proxy selama negaranya sama dengan IP saat ini.
+    if ((geo.lat == null || geo.lon == null) && profile.proxyGeo
+      && normCountry(profile.proxyGeo.country) === normCountry(geo.country)
+      && validLatLon(profile.proxyGeo.lat, profile.proxyGeo.lon)) {
+      geo = { ...geo, lat: profile.proxyGeo.lat, lon: profile.proxyGeo.lon, city: geo.city || profile.proxyGeo.city };
+      if (!eff.timezone && profile.proxyGeo.timezone) eff.timezone = profile.proxyGeo.timezone;
+    }
     // User-Agent dibangun dari browser yang BENAR-BENAR akan jalan (termasuk
     // fallback) dan versi executable terinstall-nya, bukan versi internet.
     let uaMeta = null;
@@ -3214,7 +3298,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 43;
+const SERVER_VERSION = 44;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3461,7 +3545,7 @@ function dedupePool(list) {
     const score = (e) => (e.health === 'alive' ? 4 : e.health === 'dead' ? 0 : 2) + (e.type ? 2 : 0) + (e.country ? 1 : 0);
     const keep = score(x) > score(cur) ? { ...x, id: cur.id || x.id } : cur;
     const other = keep === cur ? x : cur;
-    for (const f of ['type', 'country', 'ms', 'protocol', 'health', 'lastError', 'username', 'password']) {
+    for (const f of ['type', 'country', 'city', 'lat', 'lon', 'timezone', 'ms', 'protocol', 'health', 'lastError', 'username', 'password']) {
       if (!keep[f] && other[f]) keep[f] = other[f];
     }
     if (keep.ms && other.ms) keep.ms = Math.min(keep.ms, other.ms);
@@ -3513,7 +3597,8 @@ function poolPublic(x, usageOf) {
   return {
     id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
     protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
-    country: normCountry(x.country), ms: x.ms || null, lastChecked: x.lastChecked || null,
+    country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null,
+    timezone: x.timezone || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
     health: x.health || null, dead: x.health === 'dead', lastError: x.lastError || '',
     usedBy, usedCount: usedBy.length,
   };
@@ -3537,6 +3622,9 @@ function updatePoolFromCheck(lines, protocol, results) {
     entry.lastError = res.ok ? '' : String(res.error || 'gagal cek').slice(0, 160);
     if (res.ipType) entry.type = res.ipType;
     if (res.country) entry.country = normCountry(res.country);
+    if (res.ok && res.city) entry.city = String(res.city).slice(0, 80);
+    if (res.ok && validLatLon(res.lat, res.lon)) { entry.lat = Number(res.lat); entry.lon = Number(res.lon); }
+    if (res.ok && validTimezone(res.timezone)) entry.timezone = validTimezone(res.timezone);
     if (res.ok && res.ms) entry.ms = res.ms;
     if (res.ok && res.protocol) entry.protocol = res.protocol;
     if (res.swapped && res.username) entry.username = encryptValue(res.username);
@@ -3583,6 +3671,9 @@ app.post('/api/proxy/pool', (req, res) => {
     entry.protocol = (r && r.ok && r.protocol) || parsed.proxyProtocol || 'auto';
     if (r && r.ipType) entry.type = r.ipType;
     if (r && r.country) entry.country = normCountry(r.country);
+    if (r && r.ok && r.city) entry.city = String(r.city).slice(0, 80);
+    if (r && r.ok && validLatLon(r.lat, r.lon)) { entry.lat = Number(r.lat); entry.lon = Number(r.lon); }
+    if (r && r.ok && validTimezone(r.timezone)) entry.timezone = validTimezone(r.timezone);
     if (r && r.ok && r.ms) entry.ms = r.ms;
     if (r) {
       entry.health = r.ok ? 'alive' : 'dead';
@@ -3608,8 +3699,8 @@ app.post('/api/proxy/pool/load', (req, res) => {
       return {
         ...poolPublic(x, usageOf), line,
         result: x.health === 'dead'
-          ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: normCountry(x.country), ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
-          : x.type ? { ok: true, ipType: x.type, country: normCountry(x.country), ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
+          ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null, timezone: x.timezone || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
+          : x.type ? { ok: true, ipType: x.type, country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null, timezone: x.timezone || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
       };
     });
   res.json({ items });
@@ -3960,20 +4051,21 @@ app.post('/api/profiles/proxy', (req, res) => {
     } catch (e) { return true; }
   });
   if (!req.body.direct && !px.length) return res.status(400).json({ error: 'Isi minimal satu proxy' });
-  const countryChanges = [];
+  const countryChanges = [], geoChanges = [];
   const applyTo = (i, p) => {
     const norm = normalizeProxyFields(p);
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
     if (typeof req.body.requireProxy === 'boolean') list[i].requireProxy = req.body.requireProxy;
-    // Label negara profil mengikuti negara IP proxy yang diterapkan
-    // (dinormalisasi, UK/English -> GB). Negara proxy tak diketahui ->
-    // label lama tetap. Bahasa/timezone/nama profil tidak diubah.
-    const pxCountry = normCountry(p && p.country);
-    if (/^[A-Z]{2}$/.test(pxCountry) && pxCountry !== 'EN') { // 'en' = bahasa, bukan negara
-      const from = normCountry(list[i].country);
-      if (from !== pxCountry) countryChanges.push({ name: list[i].name, from: from || '?', to: pxCountry });
-      list[i].country = pxCountry;
-    }
+    // Label negara + GPS + timezone profil mengikuti IP proxy yang
+    // diterapkan (dinormalisasi, UK/English -> GB; koordinat kota dari
+    // hasil cek, atau ibu kota sebagai perkiraan bila hanya negara yang
+    // diketahui). Lokasi proxy tak diketahui -> label/GPS lama tetap.
+    // Bahasa & nama profil tidak diubah. Profil berjalan: berlaku saat
+    // Start berikutnya (tidak di-restart paksa).
+    const from = normCountry(list[i].country);
+    const geo = applyProxyGeo(list[i], p);
+    if (geo && from !== geo.country) countryChanges.push({ name: list[i].name, from: from || '?', to: geo.country });
+    if (geo) geoChanges.push({ name: list[i].name, city: geo.city, country: geo.country, timezone: geo.timezone, locale: geo.locale, approx: geo.approx, running: running.has(list[i].id) });
     delete list[i].lastCheck;
   };
   try {
@@ -4008,7 +4100,7 @@ app.post('/api/profiles/proxy', (req, res) => {
       if (i >= 0) applyTo(i, px[a.proxyIndex]);
     }
     if (result.assignments.length) save(list);
-    res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges });
+    res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges, geoChanges });
   } catch (e) { return res.status(400).json({ error: e.message }); }
 });
 
@@ -4057,6 +4149,7 @@ const normalizeCountries = (list) => {
     if ('country' in p) p.country = normCountry(p.country);
     if (p.lastCheck && p.lastCheck.country) p.lastCheck.country = normCountry(p.lastCheck.country);
     if (p.lastGeo && p.lastGeo.country) p.lastGeo.country = normCountry(p.lastGeo.country);
+    if (p.proxyGeo && p.proxyGeo.country) p.proxyGeo.country = normCountry(p.proxyGeo.country);
   }
   return list;
 };
@@ -4143,6 +4236,7 @@ app.post('/api/profiles', (req, res) => {
   applyMacroFields(p, p); // normalisasi boolean makro + judul (bawaan OFF)
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
+  if (p.proxyGeo) { const g = proxyGeoOf(p.proxyGeo); if (g) { p.proxyGeo = g; if (g.timezone) p.timezone = g.timezone; } else delete p.proxyGeo; }
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
@@ -4184,6 +4278,7 @@ app.put('/api/profiles/:id', (req, res) => {
     delete list[i].lastUrls;
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
   }
+  if ('proxyGeo' in patch) { const g = proxyGeoOf(patch.proxyGeo); if (g) { patch.proxyGeo = g; if (g.timezone) patch.timezone = g.timezone; } else delete patch.proxyGeo; }
   list[i] = { ...list[i], ...patch };
   if ('zoom' in patch && running.has(req.params.id)) {
     const ctx = running.get(req.params.id);

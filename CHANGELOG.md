@@ -5,6 +5,25 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### GPS, timezone & bahasa mengikuti IP proxy
+- Sesudah Terapkan proxy berhasil (tersimpan/tempel baru, massal/1
+  profil, termasuk beda negara yang disetujui, juga simpan dari
+  Edit Profil), GPS profil diset ke lokasi IP proxy: koordinat
+  kota dari hasil cek geo bila ada, disimpan juga di daftar proxy.
+  Bila hanya negara yang diketahui, dipakai koordinat ibu kota
+  sebagai perkiraan (ditandai "perkiraan ibu kota" di toast dan
+  Edit Profil). Lokasi proxy tidak diketahui → GPS lama tetap.
+- Timezone dan locale/bahasa browser ikut negara proxy
+  (GB→en-GB, DE→de-DE) supaya IP, GPS, timezone, dan bahasa
+  selaras — sinyal yang tidak selaras memicu deteksi bot. WebRTC
+  tetap lewat proxy (UDP non-proxy dimatikan) kecuali user sendiri
+  memilih mode "Biarkan" di Edit Profil.
+- Profil yang sedang berjalan: perubahan berlaku saat Start
+  berikutnya, tidak di-restart paksa. Saat Start, GPS/timezone/
+  bahasa tetap dicek ulang dari IP live; GPS tersimpan jadi
+  cadangan bila cek live tidak memberi koordinat.
+- SERVER_VERSION 44.
+
 ### Label negara profil mengikuti IP proxy
 - Sesudah Terapkan proxy berhasil, label negara profil berubah
   mengikuti negara IP proxy yang dipakai (dinormalisasi,
