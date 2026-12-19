@@ -106,6 +106,20 @@ Edge/browser lain:
 - Kunci ikut tersimpan di Backup/Restore dan clone profil. Profil lama tanpa
   kunci berperilaku seperti sebelumnya.
 
+## Statistik dashboard & warna negara aktif
+
+- Di atas daftar profil ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
+  RAM 62% (12,4/20,0 GB)**, diikuti chip jumlah profil aktif per negara
+  (mis. `DE 5`, `FR 3`). CPU/RAM adalah beban seluruh mesin/VM tempat
+  aplikasi jalan, diperbarui tiap 4 detik; di atas 85% angkanya berwarna
+  peringatan.
+- Tiap negara berwarna beda (DE oranye, FR biru, GB ungu, SG pink,
+  SE cyan, ID hijau, dst). Negara tampil berwarna bila minimal 1
+  profilnya aktif — walau profil lain di negara itu mati — dan abu-abu
+  bila tidak ada yang aktif. Warna yang sama dipakai di chip statistik,
+  pill negara (angka aktif/total), judul grup, dan badge negara di baris
+  profil.
+
 ## Auto refresh dashboard
 
 - Tombol **🔄 Auto refresh: ON/OFF** + pilihan interval **5/10/30/60 detik**

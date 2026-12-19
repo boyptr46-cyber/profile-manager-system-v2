@@ -5,6 +5,24 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Statistik kecil dashboard + warna negara aktif
+- Bar kecil (huruf ±11,5px) di atas dashboard: `Profil aktif:
+  12/91 • CPU 45% • RAM 62% (12,4/20,0 GB)` + chip hitungan
+  aktif per negara (`DE 5`, `FR 3`, dst). CPU/RAM dari endpoint
+  baru `/api/stats` (CPU = selisih `os.cpus()`, RAM =
+  `os.totalmem/freemem`), diperbarui tiap 4 detik; angka di atas
+  85% berwarna peringatan.
+- Tiap negara punya warna tetap sendiri (DE oranye, FR biru,
+  GB ungu, SG pink, SE cyan, ID hijau, negara lain warna
+  deterministik dari kodenya). Negara tampil **berwarna bila
+  minimal 1 profilnya aktif**, walau profil lain di negara itu
+  mati; negara tanpa profil aktif tampil abu-abu. Berlaku di
+  chip statistik, pill negara (titik warna + angka aktif/total,
+  mis. `5/39`), judul grup negara (garis kiri + badge
+  `● 5 aktif`), dan badge negara kecil di baris profil
+  (berwarna bila profil itu aktif, abu-abu bila mati).
+- SERVER_VERSION 12.
+
 ### Pengaman wajib proxy (anti bocor IP)
 - Ceklis baru **🛡 Wajib proxy** (Edit Profil → Proxy & Jaringan +
   dialog Set proxy massal), **bawaan ON** untuk semua profil —

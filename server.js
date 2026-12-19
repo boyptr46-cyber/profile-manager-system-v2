@@ -2666,7 +2666,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 11;
+const SERVER_VERSION = 12;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -2853,6 +2853,39 @@ const withStatus = (p) => {
 };
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
+
+// Statistik kecil dashboard: profil aktif/total, CPU % mesin, RAM terpakai.
+// CPU dihitung dari selisih waktu os.cpus() antar panggilan (sampel disimpan),
+// jadi panggilan pertama bisa cpuPct null sampai ada sampel kedua.
+let cpuPrev = null, cpuLastPct = null;
+function cpuTimes() {
+  let idle = 0, total = 0;
+  for (const c of os.cpus()) {
+    for (const k in c.times) total += c.times[k];
+    idle += c.times.idle;
+  }
+  return { idle, total };
+}
+app.get('/api/stats', (req, res) => {
+  const list = load();
+  const now = cpuTimes();
+  if (cpuPrev && now.total > cpuPrev.total) {
+    const dTotal = now.total - cpuPrev.total, dIdle = now.idle - cpuPrev.idle;
+    cpuLastPct = Math.max(0, Math.min(100, Math.round((1 - dIdle / dTotal) * 100)));
+  }
+  cpuPrev = now;
+  const ramTotal = os.totalmem(), ramUsed = ramTotal - os.freemem();
+  res.json({
+    active: list.filter((x) => running.has(x.id)).length,
+    manual: list.filter((x) => manualRunning.has(x.id)).length,
+    total: list.length,
+    cpuPct: cpuLastPct,
+    cores: os.cpus().length,
+    ramUsedPct: ramTotal ? Math.round((ramUsed / ramTotal) * 100) : 0,
+    ramUsedBytes: ramUsed,
+    ramTotalBytes: ramTotal,
+  });
+});
 // Monitor RAM per profil (di balik token sesi yang sama seperti /api/* lain;
 // hanya angka RAM & status restart, tanpa PID/path).
 app.get('/api/ram', (req, res) => {

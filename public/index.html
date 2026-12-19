@@ -67,6 +67,23 @@
   td { vertical-align:top; }
   #toast { position:fixed; bottom:22px; right:22px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok); padding:12px 16px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); z-index:99; display:none; max-width:360px; white-space:pre-line; }
   .cbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  /* Bar statistik kecil + warna negara aktif */
+  #statsBar { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; font-size:11.5px; color:var(--mut); margin-bottom:10px; font-variant-numeric:tabular-nums; }
+  #statsBar b { color:var(--txt); font-weight:600; }
+  #statsBar .hot { color:var(--warn); font-weight:700; }
+  #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  .cbadge { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--mut); background:var(--hover); white-space:nowrap; }
+  .cbadge.on { color:var(--cc); border-color:color-mix(in srgb,var(--cc) 55%,transparent); background:color-mix(in srgb,var(--cc) 16%,transparent); }
+  [data-theme="light"] .cbadge.on { color:color-mix(in srgb,var(--cc) 78%,#000); }
+  .cpill .cdot { width:7px; height:7px; border-radius:50%; background:var(--mut); opacity:.45; flex:none; }
+  .cpill.has-active:not(.active) { border-color:color-mix(in srgb,var(--cc) 60%,transparent); color:var(--cc); font-weight:600; }
+  [data-theme="light"] .cpill.has-active:not(.active) { color:color-mix(in srgb,var(--cc) 78%,#000); }
+  .cpill.has-active .cdot { background:var(--cc); opacity:1; box-shadow:0 0 6px var(--cc); }
+  .cg.has-active { border-left:3px solid var(--cc); }
+  .cg.has-active .cg-title { color:var(--cc); }
+  [data-theme="light"] .cg.has-active .cg-title { color:color-mix(in srgb,var(--cc) 78%,#000); }
+  .cg-badge.on { background:color-mix(in srgb,var(--cc,var(--ok)) 18%,transparent); color:var(--cc,var(--ok)); }
+  [data-theme="sidebar"] #statsBar { grid-column:1 / -1; margin-bottom:0; }
   .cpill { background:var(--card); border:1px solid var(--line); color:var(--txt); padding:6px 12px; border-radius:999px; font-size:13px; font-weight:500; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:.15s; }
   .cpill:hover { background:var(--hover); transform:translateY(-1px); }
   .cpill.active { background:linear-gradient(135deg,var(--acc),var(--acc2)); border-color:transparent; color:#fff; }
@@ -242,6 +259,7 @@
   </div>
 </header>
 <main>
+  <div id="statsBar" title="Profil aktif, beban CPU & RAM mesin ini, dan jumlah profil aktif per negara (berwarna bila ada yang aktif)"></div>
   <div class="cbar" id="countryBar"></div>
   <div class="bulk">
     <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt);cursor:pointer"><input type="checkbox" id="selAll"> <span class="cnt" id="selCnt" style="margin:0">0 profil dipilih</span></label>
@@ -564,7 +582,7 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 11) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
 const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
 
@@ -727,6 +745,45 @@ function countryName(code) {
 }
 const countryTitle = (code) => (code ? `Profil ${countryName(code)}` : 'Tanpa Negara');
 const profileCountry = (p) => String(p.country || (p.lastCheck && p.lastCheck.ok && p.lastCheck.country) || (p.lastGeo && p.lastGeo.country) || '').trim();
+// Warna tetap per negara: negara berwarna bila minimal 1 profilnya aktif,
+// walau profil lain di negara itu mati; tanpa profil aktif tampil abu-abu.
+const COUNTRY_COLORS = { DE:'#e8a13a', FR:'#5b8cff', GB:'#9a6bff', SG:'#ec4899', SE:'#06a8c7', ID:'#22a35a', US:'#38bdf8', NL:'#f97316', JP:'#ef4f55', KR:'#a855f7', MY:'#14b8a6', AU:'#eab308', CA:'#f43f5e', CH:'#fb7185', IT:'#34d399', ES:'#f59e0b', PL:'#818cf8', NO:'#22d3ee', FI:'#60a5fa', NZ:'#4ade80' };
+function countryColor(code) {
+  if (!code) return '#8a95ad';
+  if (COUNTRY_COLORS[code]) return COUNTRY_COLORS[code];
+  let h = 0; for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 65% 52%)`;
+}
+const isActiveProfile = (p) => !!(p.running || p.manualLogin);
+let lastStats = null;
+function renderStats() {
+  const el = $('#statsBar'); if (!el) return;
+  const active = profiles.filter(isActiveProfile).length;
+  const byCountry = new Map();
+  for (const p of profiles) {
+    const c = profileCountry(p) || '??';
+    if (!byCountry.has(c)) byCountry.set(c, { active: 0, total: 0 });
+    const g = byCountry.get(c); g.total++; if (isActiveProfile(p)) g.active++;
+  }
+  const chips = [...byCountry.entries()]
+    .sort((a, b) => b[1].active - a[1].active || a[0].localeCompare(b[0]))
+    .map(([c, g]) => `<span class="cbadge ${g.active ? 'on' : ''}" style="--cc:${countryColor(c === '??' ? '' : c)}" title="${esc(countryName(c === '??' ? '' : c))}: ${g.active} aktif dari ${g.total} profil">${flag(c)} ${esc(c)} ${g.active}</span>`)
+    .join('');
+  const gb = (n) => (n / 1073741824).toFixed(1).replace('.', ',');
+  const cpu = lastStats && lastStats.cpuPct != null ? lastStats.cpuPct : null;
+  const ram = lastStats ? lastStats.ramUsedPct : null;
+  el.innerHTML = `<span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
+    `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
+    `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span>` +
+    (chips ? `<span class="ccounts">${chips}</span>` : '');
+}
+let statsPolling = false;
+async function pollStats() {
+  if (statsPolling) return; statsPolling = true;
+  try { lastStats = await api('/api/stats'); renderStats(); } catch (e) { /* server lama/sibuk: coba lagi */ }
+  statsPolling = false;
+}
+setInterval(pollStats, 4000);
 
 let pinnedCountries = (() => { try { return JSON.parse(localStorage.getItem('pm-countries') || '[]'); } catch (e) { return []; } })();
 const savePinned = () => localStorage.setItem('pm-countries', JSON.stringify(pinnedCountries));
@@ -849,7 +906,7 @@ function profileRow(p) {
   return `<tr>
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}">${flag(profileCountry(p))} ${esc(profileCountry(p) || '??')}</span><div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
@@ -871,7 +928,8 @@ function renderDashboard() {
   if (activeCountry !== 'ALL' && !map.has(activeCountry)) activeCountry = 'ALL';
   $('#countryBar').innerHTML =
     `<button type="button" class="cpill ${activeCountry === 'ALL' ? 'active' : ''}" onclick="setCountryFilter('ALL')">📋 Semua <span class="cnum">${profiles.length}</span></button>` +
-    keys.map((k) => `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''}" onclick="setCountryFilter(${esc(JSON.stringify(k))})">${flag(k)} ${esc(countryName(k))} <span class="cnum">${map.get(k).length}</span></button>`).join('') +
+    keys.map((k) => { const items = map.get(k), act = items.filter(isActiveProfile).length;
+      return `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''} ${act ? 'has-active' : ''}" style="--cc:${countryColor(k)}" title="${esc(countryName(k))}: ${act} aktif dari ${items.length} profil" onclick="setCountryFilter(${esc(JSON.stringify(k))})"><span class="cdot"></span>${flag(k)} ${esc(countryName(k))} <span class="cnum">${act ? act + '/' : ''}${items.length}</span></button>`; }).join('') +
     `<button type="button" class="cpill" onclick="addCountryDlg()">+ Negara</button>`;
 
   const box = $('#groups');
@@ -881,18 +939,18 @@ function renderDashboard() {
   } else {
     box.innerHTML = shown.map((k) => {
       const items = map.get(k) || [];
-      const runCnt = items.filter((p) => p.running).length;
+      const runCnt = items.filter(isActiveProfile).length;
       const allInGroup = items.length > 0 && items.every((p) => selected.has(p.id));
       const isCollapsed = activeCountry === 'ALL' && collapsedGroups.has(k);
       const kArg = esc(JSON.stringify(k));
-      return `<div class="cg ${isCollapsed ? 'collapsed' : ''}">
+      return `<div class="cg ${isCollapsed ? 'collapsed' : ''} ${runCnt ? 'has-active' : ''}" style="--cc:${countryColor(k)}">
         <div class="cg-hdr" onclick="toggleGroup(${kArg})">
           <div class="cg-left">
             <span class="cg-chev">▾</span>
             <span class="cg-flag">${flag(k)}</span>
-            <span>${esc(countryTitle(k))}</span>
+            <span class="cg-title">${esc(countryTitle(k))}</span>
             <span class="cg-badge">${items.length} profil</span>
-            ${runCnt ? `<span class="cg-badge on">● ${runCnt} berjalan</span>` : ''}
+            ${runCnt ? `<span class="cg-badge on">● ${runCnt} aktif</span>` : ''}
           </div>
           <div class="cg-acts" onclick="event.stopPropagation()">
             <button onclick="newProfileIn(${kArg})">+ Buat Profil</button>
@@ -909,6 +967,7 @@ function renderDashboard() {
     }).join('');
   }
   updateSel();
+  renderStats();
 }
 
 async function refresh(opts) {
@@ -2035,6 +2094,7 @@ $('#form').onsubmit = async (e) => {
   $('#dlg').close(); refresh();
 };
 
+pollStats();
 loadBrowsers().then(loadVers).then(refresh).then(() => {
   nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
   updateAutoRefreshInfo();
