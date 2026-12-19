@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Baris profil ringkas: RAM + waktu saja
+- Kolom status tiap profil kini hanya menampilkan status
+  Berjalan/Berhenti, RAM, dan waktu/countdown **hanya bila timer
+  di-setting/aktif** (termasuk jeda acak massal). Ringkasan makro,
+  nama artis, "play terkonfirmasi", "Non-pause", kill switch aktif,
+  dan riwayat restart RAM tidak lagi memenuhi baris.
+- Peringatan penting tetap tampil: proxy kosong (Start diblokir),
+  proxy mati/kill switch menghentikan profil, gagal play + alasan,
+  Spotify belum login, dan error RAM.
+- Padding baris tabel diperkecil agar daftar profil lebih pendek.
+- SERVER_VERSION 33.
+
 ### Cek update 30 detik + deteksi commit (perbaikan update tidak sampai)
 - Cek update diam-diam kini **langsung** saat dashboard dibuka dan saat
   jendela kembali fokus (tanpa jeda menit), lalu **poll tiap 30 detik**

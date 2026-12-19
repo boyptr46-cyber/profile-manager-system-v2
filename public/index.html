@@ -31,7 +31,7 @@
   .bulk .cnt { color:var(--mut); margin-right:auto; }
   .tw { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.15); }
   table { width:100%; border-collapse:collapse; }
-  th,td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th,td { text-align:left; padding:7px 12px; border-bottom:1px solid var(--line); vertical-align:middle; }
   tr:last-child td { border-bottom:0; }
   tbody tr:hover { background:var(--hover); }
   th { color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.05em; background:var(--bg2); }
@@ -1194,7 +1194,7 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
@@ -1393,8 +1393,6 @@ function ramInfo(p) {
   } else {
     parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
   }
-  if (r.lastActionAt) parts.push(`<div class="mut" style="font-size:11px">♻ ${r.lastActionKind === 'light' ? 'Refresh tab' : 'Restart'} RAM (${esc(RAM_MODE_LABEL[r.lastActionMode] || r.lastActionMode || '')}) ${esc(ago(r.lastActionAt))}${r.lastActionBytes ? ' · ' + fmtRam(r.lastActionBytes) : ''}</div>`);
-  else if (r.lastRestartAt) parts.push(`<div class="mut" style="font-size:11px">♻ Restart RAM ${esc(ago(r.lastRestartAt))}</div>`);
   if (r.lastError) parts.push(`<div style="font-size:11px;color:var(--bad)" title="${esc(r.lastError)}">⚠ ${esc(r.lastError)}</div>`);
   return parts.join('');
 }
@@ -1435,7 +1433,7 @@ setInterval(async () => {
 }, 2500);
 function timerInfo(p) {
   const parts = [];
-  if (p.startedAt && (p.running || p.manualLogin)) {
+  if (p.startedAt && p.timer && (p.running || p.manualLogin)) {
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">🕒 Buka: <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
   }
   if (p.timer) {
@@ -1701,18 +1699,16 @@ async function toggleMacroAuto(id, el) {
   refresh();
 }
 function macroInfo(p) {
-  const m = macroOf(p);
-  const parts = [];
-  if (m.nonPause) parts.push('non-pause');
-  if (m.searchTitle) parts.push(`artis follow+like ${m.songsPerArtist}/artis`);
-  if (m.autoPlayRam) parts.push('auto play clean RAM');
-  if (m.shuffleLoop) parts.push('shuffle+looping');
+  // Baris profil ringkas: info makro normal (ringkasan, artis, play
+  // terkonfirmasi, non-pause) tidak ditampilkan. Hanya masalah yang
+  // perlu tindakan user yang tetap muncul.
   const rt = p.macro || {};
-  const playLine = rt.playStatus === 'playing' ? '<div style="color:var(--ok)">▶ play terkonfirmasi</div>'
-    : rt.playStatus === 'retrying' ? '<div style="color:var(--warn)">⏳ mencoba play…</div>'
-    : rt.playStatus === 'failed' ? '<div style="color:var(--bad)">⚠ gagal play</div>'
-    : rt.playStatus === 'logged-out' ? '<div style="color:var(--warn)">⚠ Spotify belum login</div>' : '';
-  return `<div style="font-size:11px;margin-top:3px" title="${esc(rt.lastError || rt.lastAction || '')}">🎵 Makro ON${parts.length ? ' · ' + esc(parts.join(' · ')) : ''}${m.songTitle ? `<div class="mut">♪ ${esc(m.songTitle)}</div>` : ''}${playLine}${rt.lastAction ? `<div class="mut">${esc(rt.lastAction)}</div>` : ''}${rt.lastError ? `<div style="color:var(--warn)">${esc(rt.lastError)}</div>` : ''}</div>`;
+  const lines = [];
+  if (rt.playStatus === 'failed') lines.push('<div style="color:var(--bad)">⚠ gagal play</div>');
+  else if (rt.playStatus === 'logged-out') lines.push('<div style="color:var(--warn)">⚠ Spotify belum login</div>');
+  else if (rt.playStatus === 'retrying') lines.push('<div style="color:var(--warn)">⏳ mencoba play…</div>');
+  if (rt.lastError) lines.push(`<div style="color:var(--warn)">${esc(rt.lastError)}</div>`);
+  return lines.length ? `<div style="font-size:11px;margin-top:2px">${lines.join('')}</div>` : '';
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
