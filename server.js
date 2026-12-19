@@ -603,7 +603,7 @@ const randomDelayMinutes = (profile, kind) => {
 const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing, playStatus, initialEnsureFor }
 const macroStateOf = (id) => {
   let st = macroState.get(id);
-  if (!st) { st = { busy: false, pendingReason: '', pendingOpts: null, shuffleEnsuredFor: 0, timer: null, timerReason: '', lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '' }; macroState.set(id, st); }
+  if (!st) { st = { busy: false, pendingReason: '', pendingOpts: null, shuffleEnsuredFor: 0, timer: null, timerReason: '', lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '', playClickInFlight: false, ensurePlayActive: false, playClickTimes: [], playBudgetResetAt: 0 }; macroState.set(id, st); }
   return st;
 };
 const ramStateOf = (id) => {
@@ -2249,8 +2249,15 @@ function classifySpotifyPlayBlock(sig, ctx = {}) {
 // Sesudah klik ada cooldown; pola verdict bolak-balik playing<->paused
 // dalam waktu singkat sesudah klik makro = toggle, klik dihentikan
 // beberapa menit. Fungsi murni di atas state runtime agar bisa dites.
-const PLAY_CLICK_COOLDOWN_MS = 12000;
-const PLAY_TOGGLE_COOLDOWN_MS = 5 * 60000;
+const PLAY_CLICK_COOLDOWN_MS = 20000;
+const PLAY_TOGGLE_COOLDOWN_MS = 10 * 60000;
+// Anggaran klik keras: maks 2 klik play per 5 menit per profil bila
+// tidak ada bukti playing di antaranya. Ini memutus siklus on-off
+// walau bukti playing tidak terbaca sama sekali (label bahasa asing /
+// mediaSession kosong): klik ke-3 tidak pernah terjadi, status jelas,
+// scan ulang manual Auto Play membuka anggaran lagi.
+const PLAY_CLICK_BUDGET = 2;
+const PLAY_CLICK_BUDGET_WINDOW_MS = 5 * 60000;
 const parsePlaybackSeconds = (text) => {
   const m = String(text || '').trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
   return m ? (Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) : null;
@@ -2273,13 +2280,14 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
     st.pausedHits = 0; st.pausedSince = 0;
     st.noTrackHits = 0; st.noTrackSince = 0;
     st.lastPlayingAt = now;
+    st.playClickTimes = []; // bukti jalan: anggaran klik pulih
   } else if (s.paused) {
     verdict = 'paused';
     st.noTrackHits = 0; st.noTrackSince = 0;
     if (!st.pausedSince || now - st.pausedSince > 20000) {
       st.pausedSince = now; st.pausedHits = 1;
     } else if (now - (st.lastPausedObsAt || 0) >= 1000) {
-      st.pausedHits = Math.min(2, (st.pausedHits || 1) + 1);
+      st.pausedHits = Math.min(3, (st.pausedHits || 1) + 1);
     }
     st.lastPausedObsAt = now;
   } else if (!s.currentTitle && !s.titleHasTrack) {
@@ -2291,7 +2299,7 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
     if (!st.noTrackSince || now - st.noTrackSince > 20000) {
       st.noTrackSince = now; st.noTrackHits = 1;
     } else if (now - (st.lastNoTrackObsAt || 0) >= 1000) {
-      st.noTrackHits = Math.min(2, (st.noTrackHits || 1) + 1);
+      st.noTrackHits = Math.min(3, (st.noTrackHits || 1) + 1);
     }
     st.lastNoTrackObsAt = now;
   } else {
@@ -2305,9 +2313,9 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
   if ((verdict === 'playing' || verdict === 'paused')
     && st.lastPlayVerdict && st.lastPlayVerdict !== verdict) {
     st.playTransitions = [...(st.playTransitions || []), now]
-      .filter((t) => now - t <= 45000);
+      .filter((t) => now - t <= 180000);
     if (st.playTransitions.length >= 2
-      && st.lastPlayClickAt && now - st.lastPlayClickAt <= 60000) {
+      && st.lastPlayClickAt && now - st.lastPlayClickAt <= 300000) {
       st.playToggleCooldownUntil = now + PLAY_TOGGLE_COOLDOWN_MS;
     }
   }
@@ -2316,30 +2324,62 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
     at: now, progress: s.progress != null ? s.progress : null,
     positionText: s.positionText || '', title: s.currentTitle || '', verdict,
   };
-  const pausedConfirmed = verdict === 'paused' && st.pausedHits >= 2;
-  const noTrackConfirmed = verdict === 'no-track' && st.noTrackHits >= 2;
+  // Bukti berhenti harus konsisten: 3 bacaan paused/no-track dalam
+  // rentang >=4 detik. Bacaan sesaat saat ganti lagu/buffering/iklan
+  // (label sempat jadi play) tidak cukup untuk mengklik.
+  const pausedConfirmed = verdict === 'paused' && st.pausedHits >= 3
+    && st.pausedSince && now - st.pausedSince >= 4000;
+  const noTrackConfirmed = verdict === 'no-track' && st.noTrackHits >= 3
+    && st.noTrackSince && now - st.noTrackSince >= 4000;
   const inClickCooldown = now < (st.playClickCooldownUntil || 0);
-  const inToggleCooldown = now < (st.playToggleCooldownUntil || 0);
+  let inToggleCooldown = now < (st.playToggleCooldownUntil || 0);
+  st.playClickTimes = (st.playClickTimes || [])
+    .filter((t) => now - t <= PLAY_CLICK_BUDGET_WINDOW_MS);
+  const clickBudgetExhausted = st.playClickTimes.length >= PLAY_CLICK_BUDGET;
+  if (clickBudgetExhausted && !evidencePlaying) {
+    // Anggaran habis tanpa bukti jalan = pola on-off / klik tidak
+    // mempan: kunci klik lebih lama, jangan oprek terus.
+    st.playToggleCooldownUntil = Math.max(st.playToggleCooldownUntil || 0,
+      (st.playClickTimes[0] || now) + PLAY_CLICK_BUDGET_WINDOW_MS);
+    inToggleCooldown = now < st.playToggleCooldownUntil;
+  }
   return {
     ...s,
     playing: evidencePlaying,
     evidencePlaying, progressMoved, positionMoved, verdict,
     pausedConfirmed, noTrackConfirmed, inClickCooldown, inToggleCooldown,
     // Tombol play bar bawah hanya untuk paused terkonfirmasi.
-    canClickPlay: pausedConfirmed && !inClickCooldown && !inToggleCooldown,
-    // Header/baris pertama juga untuk player kosong terkonfirmasi.
-    canClickStart: (pausedConfirmed || noTrackConfirmed)
+    clickBudgetExhausted,
+    // Iklan jalan: tidak pernah klik play/pause/header/baris.
+    canClickPlay: pausedConfirmed && !s.adPlaying && !clickBudgetExhausted
       && !inClickCooldown && !inToggleCooldown,
+    // Header/baris pertama juga untuk player kosong terkonfirmasi.
+    canClickStart: (pausedConfirmed || noTrackConfirmed) && !s.adPlaying
+      && !clickBudgetExhausted && !inClickCooldown && !inToggleCooldown,
   };
 }
 function noteMacroPlayClick(st, now = Date.now()) {
   st.lastPlayClickAt = now;
+  st.playClickTimes = [...(st.playClickTimes || []), now]
+    .filter((t) => now - t <= PLAY_CLICK_BUDGET_WINDOW_MS);
   st.playClickCooldownUntil = now + PLAY_CLICK_COOLDOWN_MS;
   // Sesudah klik, status harus stabil dulu: konfirmasi paused/no-track
   // lama tidak boleh dipakai untuk klik berikutnya.
   st.pausedHits = 0; st.pausedSince = 0;
   st.noTrackHits = 0; st.noTrackSince = 0;
 }
+// Mutex klik play per profil: klaim sinkron (tanpa await di antara
+// cek dan set) sehingga watcher, ensure, scan ulang, simpan makro,
+// clean RAM, dan transisi login tidak pernah mengklik bersamaan.
+// Jalur yang kalah klaim DIBATALKAN (bukan antre lalu klik belakangan
+// saat keadaan sudah berubah).
+function claimPlayClick(id) {
+  const st = macroStateOf(id);
+  if (st.playClickInFlight) return false;
+  st.playClickInFlight = true;
+  return true;
+}
+function releasePlayClick(id) { macroStateOf(id).playClickInFlight = false; }
 async function spotifyPageState(page) {
   try {
     const rawStage = await macroStage(page.evaluate(() => {
@@ -2348,9 +2388,15 @@ async function spotifyPageState(page) {
         const r = el.getClientRects && el.getClientRects();
         return !!(r && r.length) && getComputedStyle(el).visibility !== 'hidden';
       };
-      const btn = document.querySelector('[data-testid="control-button-playpause"]')
-        || document.querySelector('[data-testid="now-playing-bar"] button[aria-label]')
-        || document.querySelector('footer button[aria-label]');
+      // Tombol play/pause yang sebenarnya saja. Fallback generik
+      // "tombol footer pertama" bisa menunjuk shuffle/repeat dan
+      // membuat label/status salah baca.
+      let btn = document.querySelector('[data-testid="control-button-playpause"]');
+      if (!btn) {
+        const ppRe = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat|play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i;
+        btn = [...document.querySelectorAll('[data-testid="now-playing-bar"] button[aria-label], footer button[aria-label]')]
+          .find((b) => ppRe.test(String(b.getAttribute('aria-label') || b.title || '').trim())) || null;
+      }
       const label = btn ? String(btn.getAttribute('aria-label') || btn.title || '').trim() : '';
       const cur = document.querySelector('[data-testid="context-item-info-title"] a')
         || document.querySelector('[data-testid="now-playing-widget"] a[href*="/track/"]')
@@ -2401,8 +2447,8 @@ async function spotifyPageState(page) {
       const posEl = document.querySelector('[data-testid="playback-position"]');
       // Label play/pause semua bahasa locale profil (DE/FR/SE/ES/ID/GB):
       // tombol berlabel Pause/Pausa/Pausar = lagu SEDANG jalan.
-      const pauseLabel = /^(pause|jeda|pausa|pausar|pauze|anhalten|mettre en pause|pausieren)\b/i.test(label);
-      const playLabel = /^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci)\b/i.test(label);
+      const pauseLabel = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i.test(label);
+      const playLabel = /^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i.test(label);
       const playing = pauseLabel || ms === 'playing';
       const paused = !playing && (playLabel || ms === 'paused');
       // Judul tab memuat lagu termuat (mis. "[GB-01] Judul • Artis")
@@ -2688,9 +2734,11 @@ async function confirmSpotifyLogin(page, id, opts = {}) {
 async function readSpotifyPlayState(page, id) {
   const st = macroStateOf(id);
   let state = observeSpotifyPlayState(st, await spotifyPageState(page));
-  if (!state.evidencePlaying && !state.canClickStart
+  const started = Date.now();
+  while (!state.evidencePlaying && !state.canClickStart && !state.adPlaying
     && (state.verdict === 'paused' || state.verdict === 'no-track')
-    && !state.inClickCooldown && !state.inToggleCooldown) {
+    && !state.inClickCooldown && !state.inToggleCooldown
+    && !state.clickBudgetExhausted && Date.now() - started < 7000) {
     await macroSleep(1500);
     state = observeSpotifyPlayState(st, await spotifyPageState(page));
   }
@@ -2702,20 +2750,34 @@ async function readSpotifyPlayState(page, id) {
 // elemen yang sama sesaat sebelum klik, jadi label yang berubah
 // jadi Pause di tengah jalan tidak ikut terklik (toggle).
 async function clickSpotifyPlay(page, id) {
+  if (!claimPlayClick(id)) return false;
+  try { return await clickSpotifyPlayLocked(page, id); }
+  finally { releasePlayClick(id); }
+}
+async function clickSpotifyPlayLocked(page, id) {
   await dismissSpotifyOverlays(page);
   const state = await readSpotifyPlayState(page, id);
   if (!state.canClickPlay || state.playDisabled) return false;
   try {
     const clicked = await page.evaluate(() => {
-      const btn = document.querySelector('[data-testid="control-button-playpause"]')
-        || document.querySelector('[data-testid="now-playing-bar"] button[aria-label]')
-        || document.querySelector('footer button[aria-label]');
+      // Iklan: jangan sentuh play/pause sama sekali.
+      const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      const metaTitle = (navigator.mediaSession && navigator.mediaSession.metadata
+        && navigator.mediaSession.metadata.title) || '';
+      if (adEl || /^(advertisement|iklan|sponsored|disponsori)$/i.test(String(metaTitle).trim())) return false;
+      let btn = document.querySelector('[data-testid="control-button-playpause"]');
+      if (!btn) {
+        const ppRe = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat|play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i;
+        btn = [...document.querySelectorAll('[data-testid="now-playing-bar"] button[aria-label], footer button[aria-label]')]
+          .find((b) => ppRe.test(String(b.getAttribute('aria-label') || b.title || '').trim())) || null;
+      }
       if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
       const label = String(btn.getAttribute('aria-label') || btn.title || '');
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       if (ms === 'playing') return false;
-      if (!/^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci)\b/i.test(label)
-        && ms !== 'paused') return false;
+      // Label HARUS tanda play. mediaSession paused saja tidak cukup:
+      // tombol yang ketemu bisa tombol lain / label belum berubah.
+      if (!/^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i.test(label)) return false;
       btn.click();
       return true;
     });
@@ -2728,18 +2790,25 @@ async function clickSpotifyPlay(page, id) {
 // ada bukti jalan — header play saat sudah playing bisa mem-pause /
 // me-restart. Label Pause (bahasa apa pun) di elemen = tidak klik.
 async function clickSpotifyHeaderPlay(page, id) {
+  if (!claimPlayClick(id)) return false;
+  try { return await clickSpotifyHeaderPlayLocked(page, id); }
+  finally { releasePlayClick(id); }
+}
+async function clickSpotifyHeaderPlayLocked(page, id) {
   await dismissSpotifyOverlays(page);
   const state = await readSpotifyPlayState(page, id);
   if (!state.canClickStart) return false;
   try {
     const clicked = await page.evaluate(() => {
+      const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      if (adEl) return false;
       const btn = document.querySelector('main [data-testid="action-bar-row"] button[data-testid="play-button"]')
         || document.querySelector('main button[data-testid="play-button"]');
       if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
       const label = String(btn.getAttribute('aria-label') || btn.title || '');
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       if (ms === 'playing') return false;
-      if (/^(pause|jeda|pausa|pausar|pauze|anhalten|mettre en pause|pausieren)\b/i.test(label)) return false;
+      if (/^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i.test(label)) return false;
       btn.click();
       return true;
     });
@@ -2751,6 +2820,11 @@ async function clickSpotifyHeaderPlay(page, id) {
 // mis. belum ada konteks putar sama sekali). Penjaga sama: hanya
 // paused/player-kosong terkonfirmasi, label baris dicek atomik.
 async function clickSpotifyFirstTrack(page, id) {
+  if (!claimPlayClick(id)) return false;
+  try { return await clickSpotifyFirstTrackLocked(page, id); }
+  finally { releasePlayClick(id); }
+}
+async function clickSpotifyFirstTrackLocked(page, id) {
   await dismissSpotifyOverlays(page);
   const state = await readSpotifyPlayState(page, id);
   if (!state.canClickStart) return false;
@@ -2762,16 +2836,18 @@ async function clickSpotifyFirstTrack(page, id) {
     await macroSleep(300);
     // Hover bisa memakan waktu; baca ulang sebelum klik.
     const again = observeSpotifyPlayState(macroStateOf(id), await spotifyPageState(page));
-    if (again.evidencePlaying || again.inToggleCooldown) return false;
+    if (again.evidencePlaying || again.adPlaying || again.inToggleCooldown || again.inClickCooldown || again.clickBudgetExhausted) return false;
     const clicked = await page.evaluate(() => {
+      const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      if (adEl) return false;
       const row = document.querySelector('main [data-testid="tracklist-row"]');
       if (!row) return false;
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       if (ms === 'playing') return false;
       for (const el of row.querySelectorAll('button')) {
         const label = String(el.getAttribute('aria-label') || '');
-        if (/^(pause|jeda|pausa|pausar|pauze|anhalten|mettre en pause|pausieren)\b/i.test(label)) return false;
-        if (/^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci)\b/i.test(label)) {
+        if (/^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i.test(label)) return false;
+        if (/^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i.test(label)) {
           el.click(); return true;
         }
       }
@@ -3215,6 +3291,16 @@ async function spotifyReadLikedSongs(page, wanted) {
 // yang Disukai), prefix (teks status), profileName, shouldContinue }
 async function ensureSpotifyPlaying(page, id, opts = {}) {
   const st = macroStateOf(id);
+  // Satu perintah play aktif per profil: ensure kedua (watcher /
+  // simpan / scan ulang / clean RAM / login yang rebutan) dibatalkan,
+  // bukan jalan bersamaan lalu klik bergantian.
+  if (st.ensurePlayActive) return 'busy';
+  st.ensurePlayActive = true;
+  try { return await ensureSpotifyPlayingLocked(page, id, opts); }
+  finally { st.ensurePlayActive = false; }
+}
+async function ensureSpotifyPlayingLocked(page, id, opts = {}) {
+  const st = macroStateOf(id);
   const prefix = opts.prefix || '';
   let deadline = Date.now() + 80000;
   let attempt = 0, loggedOutHits = 0, loggedOutSince = 0, reloaded = false, wentLiked = false;
@@ -3231,6 +3317,17 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
   const alive = () => running.has(id) && !page.isClosed()
     && (!opts.shouldContinue || opts.shouldContinue());
   await page.bringToFront().catch(() => {}); // tab fokus, tidak suspended
+  // Sudah playing (tanda pause terbaca): selesai di sini. Simpan
+  // makro / scan ulang / shuffle tidak boleh navigasi apalagi klik.
+  const preState = observeSpotifyPlayState(st, await spotifyPageState(page));
+  if (preState.evidencePlaying) {
+    macroPlayNote(id, 'playing', prefix + 'Musik play terkonfirmasi.', '');
+    return 'playing';
+  }
+  if (preState.adPlaying) {
+    macroPlayNote(id, 'retrying', `${prefix}Iklan sedang jalan, makro tidak mengklik play/pause.`, '');
+    // Lanjut loop di bawah: di sana iklan ditunggu, tidak diklik.
+  }
   if (opts.liked) {
     await spotifyGoto(page, 'https://open.spotify.com/collection/tracks').catch(() => {});
     wentLiked = true;
@@ -3245,9 +3342,9 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       macroPlayNote(id, 'playing', prefix + 'Musik play terkonfirmasi.', '');
       return 'playing';
     }
-    if (state.inToggleCooldown) {
+    if (state.inToggleCooldown || state.clickBudgetExhausted) {
       macroPlayNote(id, 'retrying',
-        `${prefix}Play/pause terdeteksi bolak-balik, makro berhenti mengklik profil ini beberapa menit agar tidak oprek on-off.`, '');
+        `${prefix}Play/pause terdeteksi bolak-balik / klik tidak mempan, makro berhenti mengklik profil ini beberapa menit agar tidak oprek on-off. Tekan scan ulang Auto Play untuk mencoba lagi.`, '');
       return 'toggle-cooldown';
     }
     if (state.loggedOut) {
@@ -3322,7 +3419,7 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       if (before.evidencePlaying) break;
       if (before.loggedOut) break;
       if (before.adPlaying || before.countryMismatchText) break; // ditangani diagnosa loop
-      if (before.inToggleCooldown || before.inClickCooldown) break;
+      if (before.inToggleCooldown || before.inClickCooldown || before.clickBudgetExhausted) break;
       const clicked = await clicker(page, id).catch(() => false);
       if (!clicked) continue;
       clickedAny = true;
@@ -3614,19 +3711,19 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     macroNote(id, only === 'shuffle'
       ? 'Makro: cek Shuffle + Looping (patokan tanda pause)…'
       : 'Makro: tahap follow/list lagu selesai, lanjut play Liked Songs…', st.lastError || '');
-    const playStage = shouldEnsurePlay
-      ? await macroStage(ensureSpotifyPlaying(page, id, {
+    // ensure TIDAK dibungkus macroStage timeout: Promise.race yang
+    // timeout meninggalkan ensure lama tetap jalan di belakang,
+    // lalu jalur berikutnya klik bersamaan (rebutan = on-off).
+    // ensure punya deadline sendiri (~80 dtk + iklan).
+    const played = shouldEnsurePlay
+      ? await ensureSpotifyPlaying(page, id, {
         liked: wantLikedPlay,
         fallbackLiked: wantLikedPlay || cfg.followLike,
         prefix,
         profileName: profile.name,
         shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
-      }), 200000)
-      : { ok: true, value: initial.evidencePlaying ? 'playing' : 'not-playing' };
-    const played = playStage.ok ? playStage.value : 'not-playing';
-    if (!playStage.ok) {
-      macroPlayNote(id, 'failed', prefix, 'Gagal play: tahap play timeout, makro berhenti rapi dan bisa dicoba lagi.');
-    }
+      }).catch(() => 'not-playing')
+      : (initial.evidencePlaying ? 'playing' : 'not-playing');
     if (played === 'playing') {
       st.loginSeen = true; st.loginAttempts = 0; st.loginRetryAfter = 0;
       // Shuffle + Looping dicek 1x saja saat mulai play sesi ini
@@ -3639,9 +3736,8 @@ async function runSpotifyMacro(id, reason, opts = {}) {
         && (only === 'shuffle' || forceSettings || st.shuffleEnsuredFor !== sessionKey);
       if (wantShuffleOnce && running.has(id) && !page.isClosed()) {
         st.shuffleEnsuredFor = sessionKey;
-        const modeStage = await macroStage(ensureShuffleLoop(page, id, profile.name), 45000);
-        const modes = modeStage.ok ? modeStage.value
-          : { ok: false, shuffle: 'timeout', repeat: 'timeout' };
+        const modes = await ensureShuffleLoop(page, id, profile.name)
+          .catch(() => ({ ok: false, shuffle: 'error', repeat: 'error' }));
         const modeText = modes.ok
           ? 'Shuffle ON, Looping (repeat all) ON.'
           : `Shuffle=${modes.shuffle}, Looping/repeat=${modes.repeat} (error/tidak terbaca, play tetap jalan — tekan scan ulang Shuffle + Looping).`;
@@ -3695,6 +3791,11 @@ function queueMacroRescan(profiles, kind) {
   const label = { 'auto-play': 'Auto Play', 'follow-like': 'Follow + Like list lagu', shuffle: 'Shuffle + Looping' }[kind] || 'makro';
   const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
   live.forEach((p, i) => {
+    if (kind === 'auto-play') {
+      const st = macroStateOf(p.id);
+      st.playClickTimes = []; st.playToggleCooldownUntil = 0;
+      st.playClickCooldownUntil = 0; st.playTransitions = [];
+    }
     macroPlayNote(p.id, 'queued', `Scan ulang ${label} diminta, menjalankan…`, '');
     scheduleSpotifyMacro(p.id, 'rescan', 400 + i * 600, { only: kind });
   });
@@ -3814,6 +3915,15 @@ async function macroTick() {
         continue;
       }
       if (!cfg.autoPlay) continue;
+      // Ensure/scan ulang/simpan/clean RAM sedang memegang perintah
+      // play profil ini: watcher tidak ikut mengklik.
+      if (st.ensurePlayActive || st.playClickInFlight || st.busy) continue;
+      if (state.adPlaying) {
+        if (st.playStatus !== 'playing') {
+          macroPlayNote(id, 'retrying', 'Auto Play: iklan sedang jalan, makro tidak mengklik play/pause.', '');
+        }
+        continue;
+      }
       if (state.evidencePlaying) {
         if (st.playStatus !== 'playing' || st.lastError) {
           macroPlayNote(id, 'playing', 'Auto Play: tanda pause terbaca, musik jalan.', '');
@@ -3830,11 +3940,11 @@ async function macroTick() {
         scheduleSpotifyMacro(id, 'start', 500);
         continue;
       }
-      if (state.inToggleCooldown) {
+      if (state.inToggleCooldown || state.clickBudgetExhausted) {
         if (!st.toggleNoteAt || Date.now() - st.toggleNoteAt > 60000) {
           st.toggleNoteAt = Date.now();
           macroPlayNote(id, 'retrying',
-            'Auto Play: play/pause terdeteksi bolak-balik, makro berhenti mengklik profil ini beberapa menit agar tidak oprek on-off.', '');
+            'Auto Play: play/pause terdeteksi bolak-balik / klik tidak mempan, makro berhenti mengklik profil ini beberapa menit agar tidak oprek on-off. Tekan scan ulang Auto Play untuk mencoba lagi.', '');
         }
         continue;
       }
@@ -3842,6 +3952,7 @@ async function macroTick() {
       // sesudah klik sebelumnya harus lewat; status tidak jelas =
       // tunggu bacaan watcher berikutnya, jangan klik tebak.
       if (!state.canClickPlay) continue;
+      if (st.busy || st.ensurePlayActive || st.playClickInFlight) continue;
       const ok = await clickSpotifyPlay(page, id);
       if (!ok) {
         macroPlayNote(id, 'retrying', 'Auto Play: mencoba play lagi…',
@@ -4335,7 +4446,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 56;
+const SERVER_VERSION = 57;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

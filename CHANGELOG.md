@@ -5,6 +5,37 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Play/pause on-off dihentikan keras: satu perintah play per profil
+- Penyebab rebutan yang ditemukan: watcher Auto Play bisa mengklik
+  bersamaan dengan alur makro (simpan/scan ulang/clean RAM/login),
+  tahap play yang timeout lewat pembungkus waktu tetap jalan di
+  belakang lalu jalur berikutnya ikut mengklik, tombol footer
+  generik bisa salah menunjuk shuffle/repeat, dan klik bisa
+  berulang tanpa batas bila bukti playing tidak terbaca (deteksi
+  bolak-balik lama tidak terpicu karena verdict tidak pernah
+  berubah). Watcher juga belum memeriksa iklan.
+- Sekarang **satu profil hanya satu perintah play aktif**: klik
+  play/header/baris pertama memakai kunci per profil (jalur yang
+  kalah dibatalkan, bukan antre), ensure play kedua dibatalkan,
+  watcher tidak mengklik saat alur makro memegang perintah, dan
+  tahap play tidak lagi ditinggal jalan di belakang sesudah timeout.
+- **Tanda pause = kunci klik**: bukti playing apa pun (label pause
+  bahasa apa pun, mediaSession, progress bergerak, judul tab lagu)
+  menghentikan klik dan memulihkan anggaran klik. Simpan makro /
+  scan ulang saat sudah playing selesai tanpa navigasi/klik.
+- Bukti berhenti harus konsisten: **3 bacaan paused/player kosong
+  dalam rentang ≥4 detik** (bukan 2 bacaan 1 detik), label tombol
+  harus benar-benar tanda play saat diklik, cooldown sesudah klik
+  20 detik, dan **anggaran keras maks 2 klik play per 5 menit**
+  bila tidak ada bukti playing di antaranya — sesudah itu makro
+  berhenti mengklik dengan status jelas; scan ulang manual
+  Auto Play membuka anggaran lagi.
+- **Iklan tidak pernah diklik** play/pause/header/baris, di semua
+  jalur termasuk watcher.
+- Catatan: ekstensi auto-play/auto-unpause lama di profil (bila
+  masih aktif) adalah pengklik di luar aplikasi dan bisa tetap
+  rebutan — matikan ekstensi itu, makro bawaan sudah menangani.
+
 ### Fingerprint dirapikan: bahasa, font, ClientRect konsisten
 - **Bahasa mengikuti negara IP proxy di semua jalur** (Start, Login
   Manual, restart clean RAM, buka lagi sesudah update) dan untuk semua
