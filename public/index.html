@@ -191,6 +191,9 @@
   .pool-use { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
   .pool-use.free { color:var(--ok); }
   .pool-use.used { color:#f59e0b; }
+  .pool-use.dead { color:var(--bad,#e5484d); }
+  .pool-row.pool-dead { opacity:.55; }
+  .pool-row.pool-dead.px-sel { opacity:1; }
   .pool-row.pool-used { opacity:.58; }
   .pool-row.pool-used.px-sel { opacity:1; }
   .pool-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
@@ -2013,30 +2016,45 @@ $('#checkProxyBtn').onclick = async () => {
 // yang gagal cek tidak disimpan tanpa persetujuan user.
 let pxMode = 'assign';      // 'assign' = Set proxy ke profil terpilih; 'pool' = Daftar Proxy mandiri
 let pxRows = [];            // {key, line, parsed, parseError, result, selected}
+let pxDupCount = 0;         // baris tempelan duplikat yang dilewati
 let pxPoolRows = [];        // proxy tersimpan, tampil langsung sebagai ceklis per grup
 const pxSelManual = new Set(); // key yang pernah diceklis manual user
 function pxLines() { return $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
 const pxKeyOf = (px, occ) => `${px.host}:${px.port}:${px.proxyUsername || ''}#${occ}`;
 // Susun ulang baris dari textarea; pilihan + hasil cek lama dipertahankan
 // per proxy (host:port+user) selama barisnya tidak berubah.
+const pxBaseKey = (px) => `${String(px.host).toLowerCase()}:${px.port}:${px.proxyUsername || ''}`;
 function pxSyncRows() {
   const prev = new Map(pxRows.map((r) => [r.key, r]));
-  const seen = new Map();
-  pxRows = pxLines().map((line) => {
+  const seen = new Set(pxPoolRows.map((r) => pxBaseKey(r.parsed))); // sudah tersimpan = duplikat
+  pxDupCount = 0;
+  pxRows = [];
+  for (const line of pxLines()) {
     let parsed = null, parseError = '';
     try { parsed = parseProxy(line, protoOf('pxProtoUi')); } catch (e) { parseError = e.message.split('\n')[0]; }
-    if (!parsed) return { key: 'bad:' + line, line, parsed, parseError, result: null, selected: false };
-    const base = pxKeyOf(parsed, 0), occ = seen.get(base) || 0; seen.set(base, occ + 1);
-    const key = pxKeyOf(parsed, occ), old = prev.get(key);
-    return {
+    if (!parsed) { pxRows.push({ key: 'bad:' + line, line, parsed, parseError, result: null, selected: false }); continue; }
+    const base = pxBaseKey(parsed);
+    if (seen.has(base)) { pxDupCount++; continue; } // proxy sama tidak tampil dua kali
+    seen.add(base);
+    const key = pxKeyOf(parsed, 0), old = prev.get(key);
+    pxRows.push({
       key, line, parsed, parseError: '',
       result: old && old.line === line ? old.result : null,
       selected: old ? old.selected : true,
-    };
-  });
+    });
+  }
   renderPxRows();
 }
-const pxSelectedRows = () => [...pxPoolRows, ...pxRows].filter((r) => r.parsed && r.selected);
+const pxSelectedRows = () => {
+  const seen = new Set(), out = [];
+  for (const r of [...pxPoolRows, ...pxRows]) {
+    if (!r.parsed || !r.selected) continue;
+    const k = pxBaseKey(r.parsed);
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(r);
+  }
+  return out;
+};
 const pxRowLabel = (r) => r.fromPool ? (r.parsed.host + ':' + r.parsed.port) : ('#' + (pxRows.indexOf(r) + 1));
 const pxMatchCountry = () => { const el = $('#pxMatchCountry'); return !el || el.checked; };
 // Pratinjau pembagian: sama persis dengan aturan server (proxy-assign.js) —
@@ -2097,7 +2115,12 @@ function pxAssignPreview() {
 // Username/password proxy tidak pernah ditampilkan.
 function renderPxRows() {
   const box = $('#pxResults');
-  if (!pxRows.length) { const pv = pxAssignPreview(); box.innerHTML = pv ? `<div class="px-assign">${esc(pv)}</div>` : ''; return; }
+  if (!pxRows.length) {
+    const pv = pxAssignPreview();
+    box.innerHTML = (pxDupCount ? `<div class="px-sum"><span class="avg">♻ ${pxDupCount} duplikat dilewati (proxy sama / sudah tersimpan)</span></div>` : '')
+      + (pv ? `<div class="px-assign">${esc(pv)}</div>` : '');
+    return;
+  }
   const checked = pxRows.filter((r) => r.result);
   const ok = checked.filter((r) => r.result.ok);
   const avg = ok.length ? Math.round(ok.reduce((a, r) => a + (r.result.ms || 0), 0) / ok.length) : 0;
@@ -2141,6 +2164,7 @@ function renderPxRows() {
         + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '')
         + ((ispCount || dcCount) ? `<span class="avg">ISP ${ispCount} • DC ${dcCount}</span>` : '')
       : `<span class="avg">${pxRows.length} proxy baru ditempel — ceklis yang mau dipakai, lalu Cek ms / ${pxMode === 'pool' ? 'Simpan' : 'Terapkan'}</span>`)
+    + (pxDupCount ? `<span class="avg">♻ ${pxDupCount} duplikat dilewati</span>` : '')
     + `</div>`
     + `<div class="px-tools"><span class="px-count">Proxy baru dipilih ${selCount} dari ${pxRows.length}</span>`
     + `<button type="button" class="sec px-tool" data-pxtool="all">Semua</button>`
@@ -2185,6 +2209,8 @@ async function pxCheckRows(onlySelected) {
     if (!pxSelManual.has(row.key)) row.selected = !!res.ok;
   });
   renderPxRows(); renderPxPool();
+  const deadNow = targets.filter((r) => r.result && !r.result.ok).length;
+  if (deadNow) toast(`🔴 ${deadNow} proxy mati ditemukan — di daftar tersimpan ada tombol "Buang proxy mati"`, 7000, true);
   const pastedChecked = targets.filter((r) => !r.fromPool && r.result && r.result.ok);
   if (pastedChecked.length && $('#pxAutoSave') && $('#pxAutoSave').checked) {
     try { await pxPoolSaveRows(pastedChecked, true); } catch (e) {}
@@ -2216,7 +2242,7 @@ function openProxyDlg(mode = 'assign') {
   pxBtns('ok').forEach((b) => b.textContent = pool ? '💾 Simpan proxy baru' : 'Terapkan');
   pxBtns('cancel').forEach((b) => b.textContent = pool ? 'Tutup' : 'Batal');
   $('#dlgProxy').showModal();
-  pxPoolRefresh();
+  pxPoolRefresh().then(() => { if (pool) pxAutoCheckPool(); });
 }
 $('#proxyPoolBtn').onclick = () => openProxyDlg('pool');
 $('#pxDirect').onchange = (e) => {
@@ -2302,13 +2328,33 @@ async function pxPoolRefresh() {
         key: 'pool:' + x.id, poolId: x.id, group: x.group, line: x.line, parsed,
         parseError: '', result: x.result, selected: !!prevSel.get(x.id), fromPool: true,
         usedBy: Array.isArray(x.usedBy) ? x.usedBy : [], usedCount: x.usedCount || 0,
+        health: x.health || null, dead: !!x.dead, lastError: x.lastError || '', lastChecked: x.lastChecked || null,
       };
     }).filter(Boolean);
     if (!pxPoolRows.length && pxMode === 'assign') $('#pxPasteWrap').open = true;
   } catch (e) {
     pxPoolError = e.message; pxPoolItems = []; pxPoolRows = [];
   }
-  renderPxPool(); renderPxRows();
+  renderPxPool(); pxSyncRows();
+}
+let pxAutoCheckAt = 0, pxAutoChecking = false;
+// Buka Daftar Proxy = cek kesehatan otomatis (maks 1x/5 menit, paralel
+// terbatas di server) supaya proxy mati langsung ketahuan & ditandai.
+// Tidak menghapus apa pun — buang tetap klik user.
+async function pxAutoCheckPool() {
+  if (pxAutoChecking || !pxPoolRows.length) return;
+  if (Date.now() - pxAutoCheckAt < 5 * 60 * 1000) return;
+  pxAutoChecking = true; pxAutoCheckAt = Date.now();
+  try {
+    const targets = pxPoolRows.filter((r) => r.parsed);
+    const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: 'auto' });
+    let dead = 0;
+    r.results.forEach((res, i) => { const row = targets[i]; if (!row) return; row.result = res; row.dead = !res.ok; row.health = res.ok ? 'alive' : 'dead'; if (!res.ok) dead++; });
+    await pxPoolRefresh();
+    if (dead) toast(`🔴 ${dead} proxy mati ditemukan — klik "Buang proxy mati" untuk membuangnya`, 8000, true);
+    else toast('✅ Semua proxy tersimpan hidup', 3500);
+  } catch (e) { /* cek otomatis gagal diam saja */ }
+  pxAutoChecking = false;
 }
 function renderPxPool() {
   const box = $('#pxPool');
@@ -2319,7 +2365,9 @@ function renderPxPool() {
   const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
   const selCount = pxPoolRows.filter((r) => r.selected).length;
+  const deadCount = pxPoolRows.filter((r) => r.dead).length;
   const useLabel = (r) => {
+    if (r.dead) return `<span class="pool-use dead" title="${esc(r.lastError || 'Cek terakhir gagal')}">🔴 Mati${r.usedCount ? ` · dipakai ${r.usedCount} profil (${esc(r.usedBy.slice(0, 2).join(', '))}${r.usedBy.length > 2 ? ' +' + (r.usedBy.length - 2) : ''})` : ''}</span>`;
     if (!r.usedCount) return `<span class="pool-use free">🟢 Belum dipakai</span>`;
     const names = r.usedBy.slice(0, 2).join(', ') + (r.usedBy.length > 2 ? ` +${r.usedBy.length - 2}` : '');
     return `<span class="pool-use used" title="Dipakai oleh: ${esc(r.usedBy.join(', '))}">🟠 Dipakai ${r.usedCount} profil (${esc(names)})</span>`;
@@ -2329,7 +2377,7 @@ function renderPxPool() {
       const x = r.result;
       const cc = x && x.country ? String(x.country).toUpperCase() : '';
       const ms = x && x.ms ? x.ms + ' ms' : '—';
-      return `<label class="pool-row${r.usedCount ? ' pool-used' : ''}${r.selected ? ' px-sel' : ''}">`
+      return `<label class="pool-row${r.usedCount ? ' pool-used' : ''}${r.dead ? ' pool-dead' : ''}${r.selected ? ' px-sel' : ''}">`
         + `<input type="checkbox" data-poolsel="${esc(r.poolId)}"${r.selected ? ' checked' : ''}>`
         + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
         + `<span>${esc(ms)}</span>`
@@ -2340,7 +2388,8 @@ function renderPxPool() {
     }).join('');
     const gUsed = byGroupAll(g).filter((r) => r.usedCount).length;
     const gFree = byGroupAll(g).length - gUsed;
-    return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''}) · 🟢 ${gFree} belum dipakai · 🟠 ${gUsed} dipakai</span>`
+    const gDead = byGroupAll(g).filter((r) => r.dead).length;
+    return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''}) · 🟢 ${gFree} belum dipakai · 🟠 ${gUsed} dipakai${gDead ? ` · 🔴 ${gDead} mati` : ''}</span>`
       + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button>`
       + `<button type="button" class="sec px-tool" data-poolclear="${g}">Hapus grup</button></div>`
       + `<div class="pool-list">${rows}</div></div>`;
@@ -2349,14 +2398,15 @@ function renderPxPool() {
     `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
     + `<button type="button" class="sec px-tool" data-poolpick="ISP"${byGroupAll('ISP').length ? '' : ' disabled'}>🏠 Pilih semua ISP</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="DC"${byGroupAll('DC').length ? '' : ' disabled'}>🖥 Pilih semua DC</button>`
-    + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${q ? ' (sesuai pencarian)' : ''}">🟢 Pilih yang belum dipakai</button>`
+    + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && !r.dead && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${q ? ' (sesuai pencarian)' : ''}">🟢 Pilih yang belum dipakai</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
+    + (deadCount ? `<button type="button" class="sec px-tool" data-pooldead="1" style="color:var(--bad,#e5484d);font-weight:700">🗑 Buang proxy mati (${deadCount})</button>` : '')
     + (pxMode === 'pool' && selCount ? `<button type="button" class="sec px-tool" data-pooldelsel="1">🗑 Hapus terpilih (${selCount})</button>` : '')
     + `</div>`
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai.</div>`
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
@@ -2370,7 +2420,7 @@ function renderPxPool() {
   box.querySelectorAll('[data-poolpick]').forEach((b) => b.onclick = () => {
     const g = b.dataset.poolpick;
     pxPoolRows.forEach((r) => {
-      r.selected = g === 'free' ? (!r.usedCount && matchPool(r)) : (g !== 'none' && r.group === g);
+      r.selected = g === 'free' ? (!r.usedCount && !r.dead && matchPool(r)) : (g !== 'none' && r.group === g && !r.dead);
       pxSelManual.add(r.key);
     });
     renderPxPool(); renderPxRows();
@@ -2379,6 +2429,17 @@ function renderPxPool() {
     ev.preventDefault();
     await api('/api/proxy/pool/delete', 'POST', { ids: [b.dataset.pooldel] }); pxPoolRefresh();
   });
+  const delDead = box.querySelector('[data-pooldead]');
+  if (delDead) delDead.onclick = async () => {
+    const deadRows = pxPoolRows.filter((r) => r.dead);
+    const usedDead = deadRows.filter((r) => r.usedCount);
+    if (!await askConfirm(`Buang ${deadRows.length} proxy mati dari daftar tersimpan?`
+      + (usedDead.length ? `\n⚠ ${usedDead.length} di antaranya masih dipakai profil (${usedDead.map((r) => r.usedBy.join(', ')).join('; ')}) — profilnya tidak berubah, tapi proxy-nya memang mati, sebaiknya diganti.` : '')
+      + '\nProfil yang sudah memakai proxy itu tidak berubah.')) return;
+    const r = await api('/api/proxy/pool/delete', 'POST', { dead: true });
+    toast(`🗑 ${r.deleted} proxy mati dibuang dari daftar`, 4500);
+    pxPoolRefresh();
+  };
   const delSel = box.querySelector('[data-pooldelsel]');
   if (delSel) delSel.onclick = async () => {
     const ids = pxPoolRows.filter((r) => r.selected).map((r) => r.poolId);
@@ -2395,7 +2456,7 @@ async function pxPoolSaveRows(rows, silent) {
   const r = await api('/api/proxy/pool', 'POST', {
     items: rows.map((row) => ({ line: row.line, protocol: protoOf('pxProtoUi'), result: row.result || null })),
   });
-  if (!silent) alert(`Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`);
+  if (!silent) alert(`Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.duplicates ? `, ♻ ${r.duplicates} duplikat dilewati` : ''}${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`);
   await pxPoolRefresh();
   return r;
 }
@@ -2509,10 +2570,19 @@ async function appUpdateFlow(manual) {
 }
 $('#appUpdateBtn').onclick = () => appUpdateFlow(true);
 applyHeaderLayout();
-// Cek diam-diam saat dashboard dibuka + tiap 45 menit; gagal/offline =
-// diam saja, tidak ada notifikasi.
-appUpdateCheck(false).catch(() => {});
-setInterval(() => appUpdateCheck(false).catch(() => {}), 45 * 60 * 1000);
+// Cek diam-diam saat dashboard dibuka, tiap 5 menit, dan saat jendela
+// kembali fokus (maks 1x/menit) — tombol kuning muncul cepat setelah
+// ada versi baru. Gagal/offline = diam saja, tidak ada notifikasi.
+let appUpdateLastCheck = 0;
+const appUpdateCheckThrottled = () => {
+  if (Date.now() - appUpdateLastCheck < 60 * 1000) return;
+  appUpdateLastCheck = Date.now();
+  appUpdateCheck(false).catch(() => {});
+};
+appUpdateCheckThrottled();
+setInterval(appUpdateCheckThrottled, 5 * 60 * 1000);
+window.addEventListener('focus', appUpdateCheckThrottled);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) appUpdateCheckThrottled(); });
 $('#updBtn').onclick = async () => {
   const b = $('#updBtn'); b.disabled = true; b.textContent = '⟳ Mengunduh…';
   try { vers = await api('/api/versions/update', 'POST'); showVers(); await refresh(); alert('Versi browser diperbarui. User-Agent terbaru dipakai saat profil di-Start berikutnya.'); }

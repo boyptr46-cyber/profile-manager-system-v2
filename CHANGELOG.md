@@ -5,6 +5,24 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Cek update lebih sering + proxy mati + anti-duplikat
+- Cek update diam-diam kini saat dashboard dibuka, **tiap 5 menit**, dan
+  saat jendela kembali fokus (maks 1×/menit) — tombol kuning "Update
+  tersedia" muncul cepat setelah ada versi baru.
+- Proxy tersimpan punya status kesehatan dari hasil Cek ms. Membuka
+  **📦 Daftar Proxy** otomatis mengecek semua proxy tersimpan (maks
+  1×/5 menit): yang gagal ditandai **🔴 Mati** (+ nama profil bila masih
+  dipakai), muncul notifikasi, dan tombol **🗑 Buang proxy mati (n)**
+  membuangnya sekali klik setelah konfirmasi. Tidak ada penghapusan
+  otomatis. Proxy mati tidak ikut tombol Pilih semua / Pilih yang belum
+  dipakai.
+- **Anti-duplikat** di semua jalur (tempel, simpan, daftar tersimpan,
+  Terapkan) berdasarkan host:port+username: tempelan yang sama/sudah
+  tersimpan dilewati dengan catatan "♻ n duplikat dilewati", daftar
+  tidak pernah menampilkan proxy yang sama dua kali, penggabungan
+  mempertahankan info terbaik/terbaru (hidup, tipe, negara, ms terkecil).
+- SERVER_VERSION 31.
+
 ### Tanda proxy yang sudah digunakan + banner update dihapus
 - **Banner update dihapus** sama sekali. Tombol **Update** di header kini
   **selalu tampil**: abu-abu "⬆ Update aplikasi" bila sudah terbaru,

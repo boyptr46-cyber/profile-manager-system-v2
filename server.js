@@ -2828,7 +2828,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 30;
+const SERVER_VERSION = 31;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2998,22 +2998,36 @@ app.post('/api/proxy/check', async (req, res) => {
 app.post('/api/proxy/check-bulk', async (req, res) => {
   const lines = (Array.isArray(req.body && req.body.lines) ? req.body.lines : []).map((l) => String(l || '').trim()).filter(Boolean).slice(0, 100);
   const protocol = normProxyProtocol(req.body && req.body.protocol, 'auto');
-  const results = new Array(lines.length);
+  // Duplikat (host:port+username sama) hanya dicek sekali; hasil yang sama
+  // dipetakan ke semua baris duplikatnya + ditandai duplicate.
+  const uniq = [], slotOf = new Map();
+  lines.forEach((line, i) => {
+    let key = 'raw:' + line.toLowerCase();
+    try { const q = parseProxyInput(line, protocol); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
+    if (!slotOf.has(key)) { slotOf.set(key, uniq.length); uniq.push({ line, first: i }); }
+  });
+  const uniqResults = new Array(uniq.length);
   let idx = 0;
   async function worker() {
-    while (idx < lines.length) {
+    while (idx < uniq.length) {
       const i = idx++;
       try {
-        const parsed = parseProxyInput(lines[i], protocol);
-        results[i] = { index: i, ...(await checkProxyBoth(parsed)) };
+        const parsed = parseProxyInput(uniq[i].line, protocol);
+        uniqResults[i] = await checkProxyBoth(parsed);
       } catch (e) {
-        results[i] = { index: i, ok: false, error: String(e.message || e).split('\n')[0] };
+        uniqResults[i] = { ok: false, error: String(e.message || e).split('\n')[0] };
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, lines.length || 1) }, worker));
-  try { updatePoolFromCheck(lines, protocol, results); } catch (e) { console.error('[proxy-pool]', e.message); }
-  res.json({ results });
+  await Promise.all(Array.from({ length: Math.min(4, uniq.length || 1) }, worker));
+  const results = lines.map((line, i) => {
+    let key = 'raw:' + line.toLowerCase();
+    try { const q = parseProxyInput(line, protocol); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
+    const slot = slotOf.get(key);
+    return { index: i, ...uniqResults[slot], ...(uniq[slot].first !== i ? { duplicate: true } : {}) };
+  });
+  try { updatePoolFromCheck(uniq.map((u) => u.line), protocol, uniqResults); } catch (e) { console.error('[proxy-pool]', e.message); }
+  res.json({ results, duplicates: lines.length - uniq.length });
 });
 
 // ---------- Daftar proxy tersimpan (pool lokal) ----------
@@ -3024,13 +3038,37 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
 // pernah ditampilkan di UI; baris lengkap hanya dikembalikan ke UI lokal
 // saat dialog proxy dibuka agar ceklis tersimpan langsung bisa dipakai.
 const POOL_FILE = path.join(DATA_DIR, 'proxy-pool.json');
+// Gabung entri duplikat (host:port+username sama) jadi satu: info terbaik
+// dipertahankan (hidup > mati, ada tipe/negara, ms terkecil, cek terbaru).
+function dedupePool(list) {
+  const byKey = new Map();
+  for (const x of (Array.isArray(list) ? list : [])) {
+    if (!x || !x.host || !x.port) continue;
+    const key = poolKey(x.host, x.port, decryptValue(x.username || ''));
+    const cur = byKey.get(key);
+    if (!cur) { byKey.set(key, { ...x }); continue; }
+    const score = (e) => (e.health === 'alive' ? 4 : e.health === 'dead' ? 0 : 2) + (e.type ? 2 : 0) + (e.country ? 1 : 0);
+    const keep = score(x) > score(cur) ? { ...x, id: cur.id || x.id } : cur;
+    const other = keep === cur ? x : cur;
+    for (const f of ['type', 'country', 'ms', 'protocol', 'health', 'lastError', 'username', 'password']) {
+      if (!keep[f] && other[f]) keep[f] = other[f];
+    }
+    if (keep.ms && other.ms) keep.ms = Math.min(keep.ms, other.ms);
+    if (other.lastChecked && (!keep.lastChecked || other.lastChecked > keep.lastChecked)) {
+      keep.lastChecked = other.lastChecked;
+      if (other.health) { keep.health = other.health; keep.lastError = other.lastError || ''; }
+    }
+    byKey.set(key, keep);
+  }
+  return [...byKey.values()];
+}
 function loadPool() {
   try {
     const list = JSON.parse(fs.readFileSync(POOL_FILE, 'utf8'));
-    return (Array.isArray(list) ? list : []).filter((x) => x && x.host && x.port);
+    return dedupePool(Array.isArray(list) ? list : []);
   } catch (e) { return []; }
 }
-function savePool(list) { writeFileAtomic(POOL_FILE, JSON.stringify(list, null, 2)); }
+function savePool(list) { writeFileAtomic(POOL_FILE, JSON.stringify(dedupePool(list), null, 2)); }
 const poolGroupOf = (x) => (x.type === 'DC' ? 'DC' : (x.type === 'ISP' || x.type === 'MOBILE') ? 'ISP' : 'Belum dicek');
 const maskUser = (u) => (!u ? '' : u.length <= 2 ? '••' : u.slice(0, 2) + '•••');
 const poolKey = (host, port, user) => `${String(host).toLowerCase()}:${port}:${user || ''}`;
@@ -3065,6 +3103,7 @@ function poolPublic(x, usageOf) {
     id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
     protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
     country: x.country || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
+    health: x.health || null, dead: x.health === 'dead', lastError: x.lastError || '',
     usedBy, usedCount: usedBy.length,
   };
 }
@@ -3077,13 +3116,15 @@ function updatePoolFromCheck(lines, protocol, results) {
   let changed = false;
   lines.forEach((line, i) => {
     const res = results[i];
-    if (!res || !res.ipType) return;
+    if (!res) return;
     let parsed; try { parsed = parseProxyInput(line, protocol); } catch (e) { return; }
     const user = res.username || parsed.proxyUsername || '';
     const entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, user)
       || poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, parsed.proxyUsername || ''));
     if (!entry) return;
-    entry.type = res.ipType;
+    entry.health = res.ok ? 'alive' : 'dead';
+    entry.lastError = res.ok ? '' : String(res.error || 'gagal cek').slice(0, 160);
+    if (res.ipType) entry.type = res.ipType;
     if (res.country) entry.country = String(res.country).toUpperCase();
     if (res.ok && res.ms) entry.ms = res.ms;
     if (res.ok && res.protocol) entry.protocol = res.protocol;
@@ -3099,8 +3140,9 @@ app.get('/api/proxy/pool', (req, res) => {
   const items = loadPool().map((x) => poolPublic(x, usageOf));
   const counts = { ISP: 0, DC: 0, 'Belum dicek': 0 };
   const usage = { used: 0, unused: 0 };
-  items.forEach((x) => { counts[x.group]++; usage[x.usedCount ? 'used' : 'unused']++; });
-  res.json({ items, counts, usage });
+  let dead = 0;
+  items.forEach((x) => { counts[x.group]++; usage[x.usedCount ? 'used' : 'unused']++; if (x.dead) dead++; });
+  res.json({ items, counts, usage, dead });
 });
 // Simpan proxy tempelan ke daftar: {items:[{line, protocol, result}]}.
 // Dedupe host:port+user; yang sudah ada diperbarui (tipe/ms dari hasil
@@ -3108,7 +3150,8 @@ app.get('/api/proxy/pool', (req, res) => {
 app.post('/api/proxy/pool', (req, res) => {
   const items = (Array.isArray(req.body && req.body.items) ? req.body.items : []).slice(0, 200);
   const pool = loadPool();
-  let added = 0, updated = 0, skipped = 0;
+  let added = 0, updated = 0, skipped = 0, duplicates = 0;
+  const seenKeys = new Set();
   for (const it of items) {
     let parsed;
     try { parsed = parseProxyInput(String((it && it.line) || ''), (it && it.protocol) || 'auto'); }
@@ -3117,6 +3160,8 @@ app.post('/api/proxy/pool', (req, res) => {
     const user = (r && r.username) || parsed.proxyUsername || '';
     const pass = (r && r.swapped) ? parsed.proxyUsername : parsed.proxyPassword;
     const key = poolKey(parsed.host, parsed.port, user);
+    if (seenKeys.has(key)) { duplicates++; continue; }
+    seenKeys.add(key);
     let entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === key);
     if (!entry) {
       entry = { id: crypto.randomBytes(8).toString('hex'), host: parsed.host, port: parsed.port, createdAt: new Date().toISOString() };
@@ -3128,11 +3173,15 @@ app.post('/api/proxy/pool', (req, res) => {
     if (r && r.ipType) entry.type = r.ipType;
     if (r && r.country) entry.country = String(r.country).toUpperCase();
     if (r && r.ok && r.ms) entry.ms = r.ms;
-    if (r) entry.lastChecked = new Date().toISOString();
+    if (r) {
+      entry.health = r.ok ? 'alive' : 'dead';
+      entry.lastError = r.ok ? '' : String(r.error || 'gagal cek').slice(0, 160);
+      entry.lastChecked = new Date().toISOString();
+    }
     entry.updatedAt = new Date().toISOString();
   }
   savePool(pool);
-  res.json({ added, updated, skipped, total: pool.length });
+  res.json({ added, updated, skipped, duplicates, total: dedupePool(pool).length });
 });
 // Daftar untuk dialog proxy: kembalikan baris lengkap grup terpilih
 // (ISP / DC / Belum dicek / semua) + metadata hasil cek terakhir.
@@ -3147,7 +3196,9 @@ app.post('/api/proxy/pool/load', (req, res) => {
       const line = `${x.host}:${x.port}` + (user ? `:${user}:${pass}` : '');
       return {
         ...poolPublic(x, usageOf), line,
-        result: x.type ? { ok: true, ipType: x.type, country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
+        result: x.health === 'dead'
+          ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
+          : x.type ? { ok: true, ipType: x.type, country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
       };
     });
   res.json({ items });
@@ -3155,8 +3206,9 @@ app.post('/api/proxy/pool/load', (req, res) => {
 app.post('/api/proxy/pool/delete', (req, res) => {
   const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
   const group = String((req.body && req.body.group) || '');
+  const deadOnly = !!(req.body && req.body.dead);
   const before = loadPool();
-  const pool = before.filter((x) => !ids.has(x.id) && !(group && poolGroupOf(x) === group));
+  const pool = before.filter((x) => !ids.has(x.id) && !(group && poolGroupOf(x) === group) && !(deadOnly && x.health === 'dead'));
   savePool(pool);
   res.json({ deleted: before.length - pool.length, total: pool.length });
 });
@@ -3452,7 +3504,16 @@ app.post('/api/profiles/zoom', (req, res) => {
 
 app.post('/api/profiles/proxy', (req, res) => {
   const list = load(), ids = idsOf(req);
-  const px = Array.isArray(req.body.proxies) ? req.body.proxies : [];
+  // Duplikat proxy yang sama (host:port+username) hanya dipakai sekali.
+  const pxSeen = new Set();
+  const px = (Array.isArray(req.body.proxies) ? req.body.proxies : []).filter((p) => {
+    try {
+      const n = normalizeProxyFields(p || {});
+      const k = poolKey(n.host, n.port, n.proxyUsername || '');
+      if (pxSeen.has(k)) return false;
+      pxSeen.add(k); return true;
+    } catch (e) { return true; }
+  });
   if (!req.body.direct && !px.length) return res.status(400).json({ error: 'Isi minimal satu proxy' });
   const applyTo = (i, p) => {
     const norm = normalizeProxyFields(p);

@@ -38,7 +38,7 @@ log server ada di `data\server.log`.
      ke versi sebelum update terakhir (data profil/cookies tidak berubah).
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
-     dibuka + tiap 45 menit): **tidak ada banner**; tombol header selalu
+     dibuka, tiap 5 menit, dan saat jendela kembali fokus): **tidak ada banner**; tombol header selalu
      tampil — **abu-abu** "⬆ Update aplikasi" bila sudah terbaru, dan
      **kuning terang bertitik** "⬆ Update tersedia (versi X)" bila ada
      versi baru. Update hanya dianggap ada bila versi remote lebih tinggi
@@ -278,7 +278,15 @@ langsung tersimpan ke grup ISP/DC-nya. Tersimpan lokal di
 `data/proxy-pool.json` dengan password terenkripsi, tidak ikut backup/git.
 Daftar yang sama dibuka dari tombol **📦 Daftar Proxy** di header tanpa
 memilih profil (lihat grup, tempel + cek + simpan proxy baru, hapus
-per proxy/grup/terpilih). Pembagian ke profil mengikuti **🌍 Sesuaikan
+per proxy/grup/terpilih). Membuka **Daftar Proxy** otomatis mengecek
+kesehatan semua proxy tersimpan (maks 1×/5 menit): yang gagal ditandai
+**🔴 Mati** (kalau masih dipakai profil, namanya ikut tampil), muncul
+notifikasi jumlahnya, dan tombol **🗑 Buang proxy mati (n)** membuangnya
+sekali klik setelah konfirmasi — tidak pernah terhapus otomatis. Proxy
+yang sama (host:port+username) **tidak pernah duplikat**: tempelan yang
+sudah ada/sudah tersimpan dilewati dengan catatan "♻ n duplikat
+dilewati", dan daftar tersimpan selalu digabung jadi satu entri dengan
+info terbaik/terbaru. Pembagian ke profil mengikuti **🌍 Sesuaikan
 negara profil** (bawaan ON: profil hanya dapat proxy negara yang sama,
 tidak tercampur; negara tanpa proxy dilewati dan dilaporkan). Proxy yang
 diceklis **dibagi otomatis merata** ke profil terpilih tanpa pengaturan
