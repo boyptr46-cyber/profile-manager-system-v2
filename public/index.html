@@ -394,7 +394,7 @@
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + pilih makro (non-pause, artis follow+like lalu play Lagu yang Disukai, auto play habis clean RAM) untuk profil terpilih atau semua profil">🎵 Makro</button>
-    <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk semua profil pengikut global (profil baru/restore otomatis mengikuti)">🎵 Makro Global</button>
+    <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
@@ -577,7 +577,7 @@
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
           <h3>🎵 Makro Spotify Web</h3>
-          <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox" style="margin-top:3px"><span>🎵 Ikuti <b>makro global</b><div class="mut">ON = profil ini memakai pengaturan 🎵 Makro Global (field di bawah tampil sebagai nilai global dan tidak bisa diedit di sini). Hilangkan ceklis untuk pengaturan sendiri profil ini. Profil baru/restore bawaan ON; profil lama tetap pengaturan sendiri sampai diubah.</div></span></label>
+          <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox" style="margin-top:3px"><span>🎵 Ikuti <b>makro global</b><div class="mut">ON = profil ini sama persis dengan 🎵 Makro Global (berlaku semua profil; field di bawah tampil sebagai nilai global). Hilangkan ceklis hanya bila profil ini mau pengaturan khusus sendiri.</div></span></label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoOn" type="checkbox"> Auto ON Makro untuk profil ini</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> Non-pause (ke-pause → play lagi)</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> Masukin artis &amp; lagu (follow + like)</label>
@@ -1719,7 +1719,7 @@ function macroDlg(ids, bulk) {
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
       <input id="mcSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${init.songsPerArtist}">
     </label>
-    <div class="note" style="margin-top:6px">Profil berjalan langsung menjalankan makro sesudah disimpan. Simpan di sini = <b>pengaturan sendiri</b> (lepas dari makro global).</div>`;
+    <div class="note" style="margin-top:6px">Nilai di sini sama dengan 🎵 Makro Global. Simpan cakupan <b>Semua profil</b> = ikut memperbarui Makro Global. Simpan satu/sebagian profil = khusus profil itu saja (lepas dari global), profil lain tetap ikut global.</div>`;
   const scopeSel = d.querySelector('#mcScope');
   if (scopeSel) scopeSel.value = ids.length ? 'selected' : 'all';
   const autoOn = d.querySelector('#mcAutoOn'), choices = d.querySelector('#mcChoices');
@@ -1750,10 +1750,10 @@ function macroDlg(ids, bulk) {
       macroAutoPlayRam: d.querySelector('#mcAutoPlayRam').checked,
       macroShuffleLoop: d.querySelector('#mcShuffleLoop').checked,
       macroLikeSongs: d.querySelector('#mcLikeSongs').value.trim(),
-      applySongs: !bulk || d.querySelector('#mcLikeSongs').value.trim() !== '',
+      applySongs: !bulk || scopeIds.length === profiles.length || d.querySelector('#mcLikeSongs').value.trim() !== '',
       macroSongTitle: title,
       macroSongsPerArtist: Math.min(10, Math.max(1, Math.round(Number(d.querySelector('#mcSongs').value) || 5))),
-      applyTitle: !bulk || title !== '',
+      applyTitle: !bulk || scopeIds.length === profiles.length || title !== '',
     };
     if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroAutoPlayRam && !body.macroShuffleLoop) {
       alert('Ceklis minimal satu makro, atau matikan Auto ON Makro.'); return;
@@ -1779,9 +1779,10 @@ function macroDlg(ids, bulk) {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroBulkBtn').onclick = () => macroDlg([...selected], true);
-// ---- Makro global: satu pengaturan untuk profil pengikut global ----
-// Profil baru/restore otomatis mengikuti; profil lama tetap pengaturan
-// sendiri sampai user menekan "Terapkan ke semua profil" (konfirmasi).
+// ---- Makro global: satu pengaturan setara semua setting ----
+// Simpan = berlaku ke SEMUA profil dan terisi sama persis di sub menu
+// Makro + Edit Profil, tidak ada lagi pengikut vs pengaturan sendiri
+// yang membuat sub menu kosong.
 let macroGlobalCfg = null;
 async function loadMacroGlobal() {
   const r = await api('/api/macro-global');
@@ -1794,8 +1795,8 @@ async function macroGlobalDlg() {
   const g = data.global, counts = data.counts;
   const d = document.createElement('dialog');
   d.style.width = '560px';
-  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Global</span><span class="dlg-acts"><button class="sec" data-v="2" title="Jadikan semua profil pengikut makro global ini">🌐 Terapkan ke semua (${counts.total})</button><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>
-    <div class="mut" style="margin-bottom:8px;font-size:12px"><b>${counts.follow} profil mengikuti global</b> · ${counts.own} pengaturan sendiri · total ${counts.total}. Profil baru/restore otomatis mengikuti.</div>
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Global</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan ke semua profil</button></span></div>
+    <div class="mut" style="margin-bottom:8px;font-size:12px">Satu pengaturan untuk <b>semua ${counts.total} profil</b> — sama persis dengan sub menu 🎵 Makro dan tab Makro di Edit Profil.</div>
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:6px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
     <div id="mgChoices" class="dlg-choices">
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
@@ -1813,7 +1814,7 @@ async function macroGlobalDlg() {
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
       <input id="mgSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${Math.min(10, Math.max(1, Math.round(Number(g.macroSongsPerArtist) || 5)))}">
     </label>
-    <div class="note" style="margin-top:6px"><b>Simpan</b> = pengikut global saja (${counts.follow}). <b>Terapkan ke semua</b> = semua ${counts.total} profil jadi pengikut global.</div>`;
+    <div class="note" style="margin-top:6px"><b>Simpan</b> = berlaku ke semua ${counts.total} profil sekaligus, sub menu Makro langsung terisi nilai yang sama.</div>`;
   const autoOn = d.querySelector('#mgAutoOn'), choices = d.querySelector('#mgChoices');
   const syncEnabled = () => { choices.style.opacity = autoOn.checked ? '1' : '.45'; };
   autoOn.onchange = syncEnabled; syncEnabled();
@@ -1838,15 +1839,11 @@ async function macroGlobalDlg() {
     if (global.macroAutoOn && global.macroSearchTitle && !global.macroSongTitle && !global.macroLikeSongs) {
       alert('Makro artis & lagu butuh daftar artis atau daftar lagu di makro global.'); return;
     }
-    const applyAll = v === '2';
-    if (applyAll && !await askConfirm(`Terapkan makro global ini ke SEMUA ${counts.total} profil?\nSemua profil jadi pengikut global (pengaturan makro sendiri yang lama diganti pengaturan global ini). Profil pengikut yang berjalan langsung menjalankan makro.`)) return;
     try {
-      const r = await api('/api/macro-global', 'POST', { global, applyAll });
+      const r = await api('/api/macro-global', 'POST', { global, applyAll: true });
       macroGlobalCfg = r.global;
       close();
-      toast(applyAll
-        ? `🎵 Makro global diterapkan ke semua ${r.counts.total} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}.`
-        : `🎵 Makro global tersimpan untuk ${r.counts.follow} profil pengikut${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}. ${r.counts.own} profil pengaturan sendiri tidak berubah.`);
+      toast(`🎵 Makro global tersimpan ke semua ${r.counts.total} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}. Sub menu Makro sekarang sama persis.`);
       refresh();
     } catch (err) { alert(err.message); }
   };
@@ -1860,9 +1857,9 @@ async function toggleMacroAuto(id, el) {
   const p = profiles.find((x) => x.id === id);
   if (!p) return;
   if (el.checked) { el.checked = false; macroDlg([id], false); return; }
-  if (p.macroFollowGlobal) {
+  if (p.macroFollowGlobal
+    && !await askConfirm(`Matikan makro profil ${p.name} saja?\nProfil lain tetap mengikuti Makro Global. Untuk mematikan semua profil, lewat 🎵 Makro Global.`)) {
     el.checked = true;
-    alert(`Profil ${p.name} mengikuti Makro Global 🌐, jadi Auto ON tidak dimatikan dari sini.\nMatikan lewat 🎵 Makro Global, atau lepas ikuti-global di Edit Profil.`);
     return;
   }
   try {
@@ -1885,6 +1882,7 @@ function macroInfo(p) {
   const lines = [];
   if (rt.playStatus === 'failed') lines.push('<div style="color:var(--bad)">⚠ gagal play</div>');
   else if (rt.playStatus === 'logged-out') lines.push('<div style="color:var(--warn)">⚠ Spotify belum login</div>');
+  else if (rt.playStatus === 'queued' || rt.playStatus === 'running') lines.push('<div style="color:var(--warn)">⏳ makro menjalankan perintah baru…</div>');
   else if (rt.playStatus === 'retrying') lines.push('<div style="color:var(--warn)">⏳ mencoba play…</div>');
   else if (rt.playStatus === 'login-unknown') lines.push('<div style="color:var(--warn)">⏳ status login Spotify belum pasti, dicek lagi…</div>');
   if (rt.lastError) lines.push(`<div style="color:var(--warn)">${esc(rt.lastError)}</div>`);

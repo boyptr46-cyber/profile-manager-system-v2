@@ -595,7 +595,7 @@ const randomDelayMinutes = (profile, kind) => {
 const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing, playStatus, initialEnsureFor }
 const macroStateOf = (id) => {
   let st = macroState.get(id);
-  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '' }; macroState.set(id, st); }
+  if (!st) { st = { busy: false, pendingReason: '', timer: null, timerReason: '', lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '' }; macroState.set(id, st); }
   return st;
 };
 const ramStateOf = (id) => {
@@ -606,10 +606,10 @@ const ramStateOf = (id) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal), macroGlobalUnified: j.macroGlobalUnified === true };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null, macroGlobalUnified: false };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -621,8 +621,9 @@ function saveSettings(st) {
     autoRefresh: st && st.autoRefresh ? normAutoRefresh(st.autoRefresh) : cur.autoRefresh,
     ramGuard: st && st.ramGuard ? normRamGuardSettings(st.ramGuard) : cur.ramGuard,
     macroGlobal: st && st.macroGlobal ? normMacroGlobal(st.macroGlobal) : cur.macroGlobal,
+    macroGlobalUnified: st && 'macroGlobalUnified' in st ? !!st.macroGlobalUnified : cur.macroGlobalUnified,
   };
-  if (!next.macroGlobal) delete next.macroGlobal;
+  if (!next.macroGlobal) { delete next.macroGlobal; delete next.macroGlobalUnified; }
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
   macroGlobalCache = next.macroGlobal || null;
   return next;
@@ -658,7 +659,7 @@ function ensureMacroGlobal() {
   for (const hit of counts.values()) {
     if (hit.n > best) { best = hit.n; seed = hit.fields; }
   }
-  try { saveSettings({ macroGlobal: seed }); } catch (e) { macroGlobalCache = seed; }
+  macroGlobalCache = seed; // seeding hanya tampilan awal; tersimpan saat user menekan Simpan
   return seed;
 }
 const macroGlobalCounts = (list) => ({
@@ -666,6 +667,28 @@ const macroGlobalCounts = (list) => ({
   follow: list.filter((p) => p && p.macroFollowGlobal === true).length,
   own: list.filter((p) => !p || p.macroFollowGlobal !== true).length,
 });
+// Makro Global = SATU pengaturan setara semua setting: nilainya ditulis
+// ke field makro SEMUA profil (bukan hanya pengikut), jadi sub menu
+// Makro, tab Makro di Edit Profil, dan ceklis Auto ON baris profil
+// selalu menampilkan nilai yang sama persis dengan Makro Global.
+function applyMacroGlobalToAll(global) {
+  const fields = macroFieldsOf(global);
+  const list = load();
+  for (const p of list) { Object.assign(p, fields); p.macroFollowGlobal = true; }
+  save(list);
+  return list;
+}
+// Migrasi sekali: makro global yang sudah tersimpan user sebelum v53
+// (mis. artis + daftar lagu sudah diisi tapi profil lama masih
+// "pengaturan sendiri" sehingga sub menu Makro kosong) langsung
+// diterapkan ke semua profil saat server menyala, tanpa copy-paste.
+function migrateSavedMacroGlobal() {
+  const st = loadSettings();
+  if (!st.macroGlobal || st.macroGlobalUnified) return false;
+  applyMacroGlobalToAll(st.macroGlobal);
+  saveSettings({ macroGlobal: st.macroGlobal, macroGlobalUnified: true });
+  return true;
+}
 
 function registryAppPath(exeName) {
   if (process.platform !== 'win32' || !exeName) return null;
@@ -3255,7 +3278,7 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
 }
 async function runSpotifyMacro(id, reason) {
   const st = macroStateOf(id);
-  if (st.busy) { st.pendingReason = reason; return; }
+  if (st.busy) { if (reason === 'settings' || st.pendingReason !== 'settings') st.pendingReason = reason; return; }
   const profile = load().find((x) => x.id === id);
   const ctx = running.get(id);
   if (!profile || !ctx) return;
@@ -3272,16 +3295,21 @@ async function runSpotifyMacro(id, reason) {
   // signature sama, dan untuk mode top-N (judul target belum diketahui
   // sebelum halaman artis) alur penuh hanya jalan bila belum tuntas.
   const listMode = cfg.likeSongs.length > 0;
+  // Simpan setting = perintah eksplisit user: jalankan alur penuh
+  // sekarang juga di sesi berjalan, walau scan signature sama sudah
+  // pernah tuntas (follow/like idempoten, yang sudah ada dilewati).
+  const forceSettings = reason === 'settings';
   const wantArtistFlow = cfg.searchTitle && (cfg.artists.length > 0 || cfg.likeSongs.length > 0)
     && (!fromRam || cfg.autoPlayRam)
-    && (listMode || !scanDone);
+    && (forceSettings || listMode || !scanDone);
   const wantLikedPlay = cfg.searchTitle && (cfg.artists.length > 0 || cfg.likeSongs.length > 0)
     && (!fromRam || cfg.autoPlayRam);
   const shouldEnsurePlay = fromRam
     ? (cfg.autoPlayRam || cfg.nonPause)
-    : (cfg.nonPause || cfg.searchTitle || cfg.shuffleLoop);
+    : (cfg.nonPause || cfg.searchTitle || cfg.shuffleLoop || (forceSettings && cfg.autoPlayRam));
   if (!wantArtistFlow && !wantLikedPlay && !shouldEnsurePlay) return;
   st.busy = true;
+  if (forceSettings) macroPlayNote(id, 'running', 'Makro menjalankan perintah setting baru…', '');
   try {
     let page = ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
     if (!page) {
@@ -3337,7 +3365,7 @@ async function runSpotifyMacro(id, reason) {
       let scanFatal = false; // gagal selain lagu spesifik tidak ketemu
       // Follow (+ like top-N) dilewati bila signature sudah tuntas;
       // mode daftar spesifik tetap lanjut verifikasi Liked Songs.
-      for (const artist of (scanDone ? [] : cfg.artists)) {
+      for (const artist of ((scanDone && !forceSettings) ? [] : cfg.artists)) {
         if (!running.has(id) || page.isClosed()) return;
         if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
         const opened = await spotifyOpenArtist(page, artist);
@@ -3414,7 +3442,7 @@ async function runSpotifyMacro(id, reason) {
       if (!scanFatal && markMacroDone(id, scanSig, songNotFound)) {
         console.log(`[makro] profil "${profile.name}": ${likedComplete ? 'Liked Songs lengkap' : 'scan follow+like selesai'}, ditandai persisten${songNotFound.length ? ` (${songNotFound.length} lagu tidak ketemu dicatat)` : ''}.`);
       }
-      summary = (!scanDone && cfg.artists.length
+      summary = ((!scanDone || forceSettings) && cfg.artists.length
           ? `Artis ${cfg.artists.length}: follow baru ${followed}, sudah follow ${alreadyFollow}. ` : '')
         + (listMode
           ? (likedComplete
@@ -3478,11 +3506,28 @@ async function runSpotifyMacro(id, reason) {
 }
 function scheduleSpotifyMacro(id, reason, delayMs = 2500) {
   const st = macroStateOf(id);
+  // Timer perintah Simpan tidak boleh ditimpa jadwal retry biasa;
+  // perintah Simpan terbaru selalu menang.
+  if (st.timer && st.timerReason === 'settings' && reason !== 'settings') return;
   if (st.timer) clearTimeout(st.timer);
+  st.timerReason = reason;
   st.timer = setTimeout(() => {
-    st.timer = null;
+    st.timer = null; st.timerReason = '';
     runSpotifyMacro(id, reason).catch((e) => console.error('[makro]', e.message));
   }, Math.max(0, delayMs));
+}
+// Sesudah Simpan makro dari jalur mana pun (global/sub menu/Edit/
+// ceklis Auto ON): profil berjalan langsung menjalankan perintah
+// baru di sesi yang sama, tanpa Stop lalu Start. Status langsung
+// berubah agar user melihat perintahnya diterima; banyak profil
+// dijadwalkan berurutan agar tidak menghantam Spotify serentak.
+function queueMacroAfterSave(profiles) {
+  const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
+  live.forEach((p, i) => {
+    macroPlayNote(p.id, 'queued', 'Setting makro baru disimpan, menjalankan perintah…', '');
+    scheduleSpotifyMacro(p.id, 'settings', 500 + i * 600);
+  });
+  return live.length;
 }
 // Watcher berkala (5 dtk): non-pause + shuffle/looping + jaring
 // pengaman awal-buka. Throttle klik play 12 dtk & klik mode 15 dtk
@@ -4087,7 +4132,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 52;
+const SERVER_VERSION = 53;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -4895,13 +4940,23 @@ app.post('/api/profiles/macro', (req, res) => {
     updated++;
     if (running.has(p.id)) live++;
   }
-  save(list);
-  for (const p of list) {
-    if (ids.has(p.id) && running.has(p.id) && macroSettings(p).autoOn) {
-      scheduleSpotifyMacro(p.id, 'settings', 800);
-    }
+  // Cakupan semua profil = setara Makro Global: nilai yang sama ikut
+  // tersimpan sebagai makro global, semua profil jadi pengikutnya.
+  // Cakupan sebagian/satu profil = khusus profil itu (lepas global),
+  // makro global tidak berubah diam-diam.
+  const coversAll = list.length > 0 && list.every((p) => ids.has(p.id));
+  if (coversAll) {
+    const global = macroFieldsOf(list[0]);
+    for (const p of list) { Object.assign(p, global); p.macroFollowGlobal = true; }
+    saveSettings({ macroGlobal: global, macroGlobalUnified: true });
+  } else {
+    // Simpan sebagian = khusus profil itu: lepas dari global agar
+    // nilainya benar-benar efektif (bukan tertutup nilai global).
+    for (const p of list) if (ids.has(p.id)) p.macroFollowGlobal = false;
   }
-  res.json({ updated, live });
+  save(list);
+  live = queueMacroAfterSave(list.filter((p) => ids.has(p.id)));
+  res.json({ updated, live, coversAll });
 });
 
 // Scan ulang makro manual: hapus state selesai persisten profil
@@ -4917,19 +4972,15 @@ app.post('/api/profiles/macro-rescan', (req, res) => {
     if (running.has(p.id) && macroSettings(p).autoOn) live++;
   }
   save(list);
-  for (const p of list) {
-    if (ids.has(p.id) && running.has(p.id) && macroSettings(p).autoOn) {
-      scheduleSpotifyMacro(p.id, 'settings', 800);
-    }
-  }
+  live = queueMacroAfterSave(list.filter((p) => ids.has(p.id)));
   res.json({ reset, live, total: ids.size });
 });
 
-// Makro global: satu pengaturan untuk semua profil pengikut global.
-// GET bebas (melihat), POST kena gerbang password dashboard seperti
-// mutasi /api lain. Simpan saja = hanya profil pengikut yang berubah;
-// applyAll = semua profil dijadikan pengikut global (dengan salinan
-// nilainya ke field profil) sesudah konfirmasi di UI.
+// Makro global: satu pengaturan setara semua setting. GET bebas
+// (melihat), POST kena gerbang password dashboard seperti mutasi
+// /api lain. Simpan = berlaku ke SEMUA profil dan nilainya ditulis
+// ke field makro tiap profil, jadi sub menu Makro tidak pernah kosong
+// atau berbeda dari Makro Global.
 app.get('/api/macro-global', (req, res) => {
   const global = ensureMacroGlobal();
   res.json({ global, counts: macroGlobalCounts(load()) });
@@ -4945,25 +4996,12 @@ app.post('/api/macro-global', (req, res) => {
     && !parseMacroArtists(global.macroSongTitle).length && !parseMacroLikeSongs(global.macroLikeSongs).length) {
     return res.status(400).json({ error: 'Makro artis & lagu butuh daftar artis atau daftar lagu di makro global.' });
   }
-  saveSettings({ macroGlobal: global });
-  const list = load();
-  const applyAll = body.applyAll === true;
-  if (applyAll) {
-    for (const p of list) {
-      Object.assign(p, global);
-      p.macroFollowGlobal = true;
-    }
-    save(list);
-  }
+  saveSettings({ macroGlobal: global, macroGlobalUnified: true });
+  const applyAll = true; // Simpan selalu ke semua profil (v53)
+  const list = applyMacroGlobalToAll(global);
   // Profil pengikut yang berjalan langsung menjalankan makro dengan
   // setting global baru, tanpa restart.
-  let live = 0;
-  for (const p of list) {
-    if (p.macroFollowGlobal === true && running.has(p.id) && macroSettings(p).autoOn) {
-      scheduleSpotifyMacro(p.id, 'settings', 800);
-      live++;
-    }
-  }
+  const live = queueMacroAfterSave(list);
   res.json({ ok: true, global, counts: macroGlobalCounts(list), appliedAll: applyAll, live });
 });
 
@@ -5281,7 +5319,6 @@ app.put('/api/profiles/:id', (req, res) => {
   const i = list.findIndex((p) => p.id === req.params.id);
   if (i < 0) return res.status(404).json({ error: 'Not found' });
   const patch = pick(req.body);
-  const macroBefore = JSON.stringify(macroSettings(list[i]));
   if ('country' in patch) patch.country = normCountry(patch.country);
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
@@ -5333,13 +5370,13 @@ app.put('/api/profiles/:id', (req, res) => {
     ctx.pages().forEach((pg) => applyZoomToPage(pg, ctx.zoom));
   }
   save(list);
-  // Form Edit mengirim semua field makro tiap Simpan; hanya jalankan
-  // makro bila settingnya benar-benar berubah, agar lagu tidak
-  // dicari/di-play ulang dari awal pada edit yang tidak terkait.
-  if (JSON.stringify(macroSettings(list[i])) !== macroBefore
-    && running.has(req.params.id) && macroSettings(list[i]).autoOn) {
-    scheduleSpotifyMacro(req.params.id, 'settings', 800);
-  }
+  // Simpan Edit Profil yang memuat field makro = perintah eksplisit:
+  // profil berjalan langsung menjalankannya sekarang, walau nilainya
+  // sama dengan sebelumnya (idempoten, lagu jalan tidak di-toggle).
+  // PUT tanpa field makro (mis. kunci browser) tidak memicu makro.
+  const macroFieldsSent = ['macroAutoOn','macroNonPause','macroSearchTitle','macroAutoPlayRam','macroShuffleLoop','macroSongTitle','macroSongsPerArtist','macroLikeSongs','macroFollowGlobal']
+    .some((k) => k in patch);
+  if (macroFieldsSent) queueMacroAfterSave([list[i]]);
   // Proxy hasil edit sinkron ke daftar tersimpan: entri yang sama
   // diperbarui (dedupe host:port+username), bukan duplikat. Direct/
   // kosong tidak menghapus entri pool.
@@ -5873,7 +5910,7 @@ app.post('/api/profiles/:id/cookies', async (req, res) => {
       writeCookies(id, [...map.values()]);
     }
     resetAccountState(id);
-    if (ctx) scheduleSpotifyMacro(id, 'settings', 1500);
+    if (ctx) queueMacroAfterSave(load().filter((p) => p.id === id));
     res.json({
       imported: active.length - skipped,
       expired,
@@ -6134,7 +6171,7 @@ app.get('/api/backup', async (req, res) => {
   }
   const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, proxyPool };
   if (rawCountry) { out.scope = 'country'; out.country = wantNone ? '' : wantCountry; }
-  else out.settings = loadSettings();
+  else out.settings = { ...loadSettings(), macroGlobal: ensureMacroGlobal() };
   // ?ext=1: sertakan folder ekstensi dashboard + storage ekstensi per
   // profil (akun/wallet/2FA). File backup jadi SANGAT sensitif.
   if (req.query.ext === '1' && extensionArgs.collectExtBackup) {
@@ -6236,9 +6273,12 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     const patch = {};
     if (normBrowser(b.settings.defaultBrowser)) patch.defaultBrowser = b.settings.defaultBrowser;
     if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
-    if (normMacroGlobal(b.settings.macroGlobal)) patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal);
+    if (normMacroGlobal(b.settings.macroGlobal)) { patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal); patch.macroGlobalUnified = true; }
     if (b.settings.ramGuard) patch.ramGuard = normRamGuardSettings(b.settings.ramGuard);
     if (Object.keys(patch).length) saveSettings(patch);
+    // Makro global dari backup setara semua setting: terapkan ke
+    // semua profil agar sub menu Makro langsung terisi sama.
+    if (patch.macroGlobal) applyMacroGlobalToAll(patch.macroGlobal);
   }
   // Daftar proxy tersimpan ikut restore; backup lama tanpa pool:
   // sinkronkan dari proxy profil agar daftar tidak kosong.
@@ -6734,6 +6774,7 @@ async function killSwitchTick() {
 }
 
 if (require.main === module) {
+  try { migrateSavedMacroGlobal(); } catch (e) { console.error('Migrasi makro global gagal:', e.message); }
   setInterval(() => killSwitchTick().catch(() => {}), KILL_INTERVAL);
   setInterval(() => ramTick().catch((e) => console.error('[ram-guard]', e.message)), RAM_CHECK_MS);
   const server = app.listen(PORT, '127.0.0.1');

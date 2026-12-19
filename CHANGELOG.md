@@ -5,6 +5,26 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro Global setara semua setting, sub menu Makro tidak kosong lagi
+- Simpan 🎵 Makro Global kini berlaku ke SEMUA profil (tombol
+  "Terapkan ke semua" dihapus, Simpan saja cukup) dan nilainya ditulis
+  ke tiap profil, jadi sub menu 🎵 Makro, tab Makro di Edit Profil,
+  dan ceklis Auto ON di baris profil selalu menampilkan nilai yang
+  sama persis dengan Makro Global. Tidak perlu copy-paste lagi.
+- Migrasi otomatis: makro global yang sudah tersimpan sebelum update
+  ini langsung diterapkan ke semua profil saat aplikasi menyala.
+- Sesudah Simpan makro (global, sub menu, Edit Profil, ceklis Auto
+  ON), profil yang berjalan langsung menjalankan perintah baru di
+  sesi yang sama — follow artis, lengkapi Liked Songs, play, plain
+  shuffle + looping — tanpa Stop lalu Start. Status profil
+  menunjukkan makro sedang menjalankan perintah baru; lagu yang
+  sudah jalan tidak di-toggle. Profil berhenti berlaku saat Start
+  berikutnya, profil belum login jalan otomatis sesudah login.
+- Simpan di sub menu Makro dengan cakupan Semua profil ikut
+  memperbarui Makro Global. Simpan satu/sebagian profil hanya mengubah
+  profil itu (lepas dari global, diberi label jelas); mematikan ceklis
+  Auto ON satu profil meminta konfirmasi khusus profil itu.
+
 ### Restore mode lengkapi: tanda tanya dilengkapi, yang ter-setting tidak ditimpa
 - Restore kini menggabung, bukan melewati/menimpa: profil yang cocok
   (ID sama, atau nama+negara sama) mempertahankan persis field yang
