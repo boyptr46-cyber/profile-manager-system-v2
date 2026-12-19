@@ -2518,19 +2518,34 @@ async function loadVers() { try { vers = await api('/api/versions'); hostOs = ve
 // (cookies disimpan dulu, profil dibuka lagi otomatis oleh server baru)
 // — streaming terputus sesaat, jadi diperingatkan di konfirmasi.
 let appUpdateInfo = null;
+let appUpdateCheckPromise = null;
+const appUpdateBtnLabel = () => (appUpdateInfo && appUpdateInfo.updateAvailable)
+  ? (appUpdateInfo.remoteVersion > appUpdateInfo.currentVersion
+    ? `⬆ Update tersedia (versi ${appUpdateInfo.remoteVersion})` : '⬆ Update tersedia')
+  : '⬆ Update aplikasi';
 async function appUpdateCheck(manual) {
-  const c = await api('/api/app/update/check', 'GET', null, 25000);
-  appUpdateInfo = c;
-  // Versi sama/lebih lama tidak pernah dianggap update, walau commit beda.
-  const available = !!c.updateAvailable && c.remoteVersion != null && c.remoteVersion > c.currentVersion;
-  const b = $('#appUpdateBtn');
-  b.classList.toggle('has-update', available);
-  b.textContent = available ? `⬆ Update tersedia (versi ${c.remoteVersion})` : '⬆ Update aplikasi';
-  b.title = available
-    ? `Ada update ke versi ${c.remoteVersion} — klik untuk menerapkan`
-    : 'Cek & terapkan update aplikasi dari GitHub, lalu server restart otomatis (tidak perlu tutup-buka manual)';
-  syncUpdateBtnVisibility();
-  return { ...c, updateAvailable: available };
+  // Satu cek pada satu waktu: poll 30 detik + fokus + klik manual yang
+  // bersamaan memakai promise yang sama, tidak menumpuk request.
+  if (appUpdateCheckPromise) return appUpdateCheckPromise;
+  appUpdateCheckPromise = (async () => {
+    const c = await api('/api/app/update/check', 'GET', null, 25000);
+    appUpdateInfo = c;
+    // Server yang memutuskan (versi remote > lokal ATAU commit remote
+    // beda dari commit lokal tercatat — raw CDN bisa basi membaca
+    // versi lama). Jangan ditimpa guard versi di sini: itu yang dulu
+    // membuat "Sudah versi terbaru (versi 30, commit <v31>)".
+    const available = !!c.updateAvailable;
+    const b = $('#appUpdateBtn');
+    b.classList.toggle('has-update', available);
+    b.textContent = appUpdateBtnLabel();
+    b.title = available
+      ? `Ada update${c.remoteVersion > c.currentVersion ? ' ke versi ' + c.remoteVersion : ''} — klik untuk menerapkan`
+      : 'Cek & terapkan update aplikasi dari GitHub, lalu server restart otomatis (tidak perlu tutup-buka manual)';
+    syncUpdateBtnVisibility();
+    return c;
+  })();
+  try { return await appUpdateCheckPromise; }
+  finally { appUpdateCheckPromise = null; }
 }
 async function appUpdateFlow(manual) {
   const b = $('#appUpdateBtn'); b.disabled = true; b.textContent = '⬆ Mengecek…';
@@ -2566,23 +2581,20 @@ async function appUpdateFlow(manual) {
     if (manual) await showInfo('⚠ Update aplikasi gagal:\n' + (e.message || e) + '\n\nCek koneksi internet, lalu klik Update aplikasi lagi. Kalau tetap gagal, tutup aplikasi dan jalankan run.bat (update lewat sana).');
     else toastErr('Cek update gagal: ' + (e.message || e));
   }
-  finally { b.disabled = false; b.textContent = b.classList.contains('has-update') && appUpdateInfo ? `⬆ Update tersedia (versi ${appUpdateInfo.remoteVersion})` : '⬆ Update aplikasi'; }
+  finally { b.disabled = false; b.textContent = appUpdateBtnLabel(); }
 }
 $('#appUpdateBtn').onclick = () => appUpdateFlow(true);
 applyHeaderLayout();
-// Cek diam-diam saat dashboard dibuka, tiap 5 menit, dan saat jendela
-// kembali fokus (maks 1x/menit) — tombol kuning muncul cepat setelah
-// ada versi baru. Gagal/offline = diam saja, tidak ada notifikasi.
-let appUpdateLastCheck = 0;
-const appUpdateCheckThrottled = () => {
-  if (Date.now() - appUpdateLastCheck < 60 * 1000) return;
-  appUpdateLastCheck = Date.now();
-  appUpdateCheck(false).catch(() => {});
-};
-appUpdateCheckThrottled();
-setInterval(appUpdateCheckThrottled, 5 * 60 * 1000);
-window.addEventListener('focus', appUpdateCheckThrottled);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) appUpdateCheckThrottled(); });
+// Cek diam-diam LANGSUNG saat dashboard dibuka dan saat jendela
+// kembali fokus/terlihat (tanpa jeda menit), lalu poll tiap 30 detik
+// — tombol kuning muncul nyaris seketika setelah ada versi baru.
+// Cek yang bersamaan digabung satu request (appUpdateCheckPromise).
+// Gagal/offline = diam saja, tidak ada notifikasi.
+const appUpdateCheckNow = () => { appUpdateCheck(false).catch(() => {}); };
+appUpdateCheckNow();
+setInterval(appUpdateCheckNow, 30 * 1000);
+window.addEventListener('focus', appUpdateCheckNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) appUpdateCheckNow(); });
 $('#updBtn').onclick = async () => {
   const b = $('#updBtn'); b.disabled = true; b.textContent = '⟳ Mengunduh…';
   try { vers = await api('/api/versions/update', 'POST'); showVers(); await refresh(); alert('Versi browser diperbarui. User-Agent terbaru dipakai saat profil di-Start berikutnya.'); }

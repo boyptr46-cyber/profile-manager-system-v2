@@ -38,11 +38,14 @@ log server ada di `data\server.log`.
      ke versi sebelum update terakhir (data profil/cookies tidak berubah).
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
-     dibuka, tiap 5 menit, dan saat jendela kembali fokus): **tidak ada banner**; tombol header selalu
+     dibuka, saat jendela kembali fokus, dan poll tiap 30 detik): **tidak ada banner**; tombol header selalu
      tampil — **abu-abu** "⬆ Update aplikasi" bila sudah terbaru, dan
      **kuning terang bertitik** "⬆ Update tersedia (versi X)" bila ada
-     versi baru. Update hanya dianggap ada bila versi remote lebih tinggi
-     — commit berbeda dengan versi sama tidak dianggap update. Klik manual tombolnya
+     versi baru. Update dianggap ada bila versi remote lebih tinggi ATAU
+     commit main berbeda dari commit lokal tercatat (raw CDN bisa basi
+     membaca versi lama sesaat setelah push); commit lokal dicatat
+     otomatis bila isi server.js terbukti identik dengan remote, jadi
+     tidak ada nag versi-sama. Klik manual tombolnya
      memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
      dulu (tidak pernah update diam-diam),
      lalu update diterapkan dengan backup yang sama, server **restart

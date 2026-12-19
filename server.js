@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync, execFile } = require('child_process');
 const ProxyChain = require('proxy-chain');
 const { assignProxies } = require('./proxy-assign');
+const { decideUpdate } = require('./update-check');
 
 const PORT = process.env.PORT || 3000;
 const HEADLESS = process.env.HEADLESS === '1';
@@ -2828,7 +2829,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 31;
+const SERVER_VERSION = 32;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2844,45 +2845,69 @@ app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_V
 const UPDATE_REPO = 'boyptr46-cyber/profile-manager-system-v2';
 const RESTART_PROFILES_FILE = path.join(DATA_DIR, '.restart-profiles.json');
 let updateApplying = false;
+const remoteServerCache = new Map(); // sha -> {version, hash}
+let localServerHash = '';
+try { localServerHash = crypto.createHash('sha256').update(fs.readFileSync(__filename, 'utf8').replace(/\r\n/g, '\n')).digest('hex'); } catch (e) {}
 app.get('/api/app/update/check', async (req, res) => {
-  // Dua sumber dicek PARALEL dan saling jadi cadangan: GitHub API (commit
-  // terbaru; bisa kena rate-limit 403 di IP bersama) dan raw server.js
-  // (nomor versi; CDN-nya bisa cache beberapa menit, jadi diberi
-  // cache-bust). Dulu API gagal = seluruh cek gagal diam-diam, dan raw
-  // basi sesaat setelah push membuat tombol terasa "mengecek lalu batal".
-  const bust = Date.now();
+  // Commit main diambil dari info/refs git (tanpa rate-limit API, tidak
+  // basi), lalu server.js dibaca raw PADA commit itu (immutable, CDN
+  // tidak bisa menyajikan versi lama). Dulu versi dibaca dari raw main
+  // yang bisa basi sesaat setelah push: lokal v30 + raw basi "30" +
+  // commit API v31 dibaca "sudah versi terbaru" dan update tidak
+  // sampai ke user. Sekarang update = versi remote > lokal ATAU commit
+  // remote beda dari commit lokal tercatat (lihat update-check.js).
   const errs = [];
-  const [apiRes, rawRes] = await Promise.allSettled([
-    fetch(`https://api.github.com/repos/${UPDATE_REPO}/commits/main?t=${bust}`, {
-      headers: { 'User-Agent': 'profile-manager-updater', Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(10000),
-    }).then(async (r) => {
-      if (!r.ok) throw new Error(`GitHub API HTTP ${r.status}${r.status === 403 ? ' (rate limit)' : ''}`);
-      return String((await r.json()).sha || '').trim();
-    }),
-    fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/main/server.js?t=${bust}`, {
+  let latestSha = '';
+  try {
+    const r = await fetch(`https://github.com/${UPDATE_REPO}.git/info/refs?service=git-upload-pack`, {
       headers: { 'User-Agent': 'profile-manager-updater', 'Cache-Control': 'no-cache' },
       signal: AbortSignal.timeout(10000),
-    }).then(async (r) => {
+    });
+    if (!r.ok) throw new Error(`info/refs HTTP ${r.status}`);
+    const m = (await r.text()).match(/([0-9a-f]{40}) refs\/heads\/main/);
+    if (!m) throw new Error('commit main tidak ditemukan');
+    latestSha = m[1];
+  } catch (e) { errs.push(String(e.message || e).split('\n')[0]); }
+  let remoteVersion = null;
+  let remoteHash = '';
+  const ref = latestSha || 'main';
+  if (latestSha && remoteServerCache.has(latestSha)) {
+    ({ version: remoteVersion, hash: remoteHash } = remoteServerCache.get(latestSha));
+  } else {
+    try {
+      const r = await fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/${ref}/server.js?t=${Date.now()}`, {
+        headers: { 'User-Agent': 'profile-manager-updater', 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(10000),
+      });
       if (!r.ok) throw new Error(`raw GitHub HTTP ${r.status}`);
-      const m = (await r.text()).match(/SERVER_VERSION\s*=\s*(\d+)/);
+      const text = await r.text();
+      const m = text.match(/SERVER_VERSION\s*=\s*(\d+)/);
       if (!m) throw new Error('nomor versi tidak ditemukan di server.js terbaru');
-      return Number(m[1]);
-    }),
-  ]);
-  const latestSha = apiRes.status === 'fulfilled' ? apiRes.value : '';
-  if (apiRes.status === 'rejected') errs.push(String(apiRes.reason.message || apiRes.reason).split('\n')[0]);
-  const remoteVersion = rawRes.status === 'fulfilled' ? rawRes.value : null;
-  if (rawRes.status === 'rejected') errs.push(String(rawRes.reason.message || rawRes.reason).split('\n')[0]);
+      remoteVersion = Number(m[1]);
+      remoteHash = crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
+      if (latestSha) remoteServerCache.set(latestSha, { version: remoteVersion, hash: remoteHash });
+    } catch (e) { errs.push(String(e.message || e).split('\n')[0]); }
+  }
   if (!latestSha && remoteVersion == null) {
     return res.status(502).json({ error: 'Gagal cek update (cek internet): ' + errs.join(' · ') });
   }
   let localSha = '';
   try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
-  // Ada update HANYA bila versi remote lebih tinggi dari versi lokal.
-  // Commit berbeda tapi versi sama/lebih lama (catatan commit lokal basi)
-  // tidak boleh dianggap update "versi 24 (sekarang versi 24)".
-  const updateAvailable = remoteVersion != null && remoteVersion > SERVER_VERSION;
+  // Catat commit lokal bila terbukti sama dengan remote (isi server.js
+  // identik + versi sama) supaya tidak nag versi-sama selamanya, mis.
+  // setelah install/update manual lewat ZIP. Aman: hash identik berarti
+  // file lokal memang dari commit itu, bukan raw basi.
+  if (latestSha && localSha !== latestSha && remoteVersion === SERVER_VERSION
+      && remoteHash && localServerHash && remoteHash === localServerHash) {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(path.join(DATA_DIR, '.last_commit'), latestSha + '\n');
+      localSha = latestSha;
+    } catch (e) {}
+  }
+  const updateAvailable = decideUpdate({
+    localVersion: SERVER_VERSION, remoteVersion, localSha, latestSha,
+  });
   res.json({
     currentVersion: SERVER_VERSION, remoteVersion,
     localSha: localSha.slice(0, 7), latestSha: latestSha.slice(0, 7),

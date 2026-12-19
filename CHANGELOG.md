@@ -5,6 +5,21 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Cek update 30 detik + deteksi commit (perbaikan update tidak sampai)
+- Cek update diam-diam kini **langsung** saat dashboard dibuka dan saat
+  jendela kembali fokus (tanpa jeda menit), lalu **poll tiap 30 detik**
+  — tombol kuning "Update tersedia" muncul nyaris seketika. Cek yang
+  bersamaan digabung jadi satu request.
+- Perbaikan bug dialog "Sudah versi terbaru (versi 30, commit
+  <commit v31>)": raw CDN yang basi membaca versi lama membuat update
+  tidak pernah ditawarkan. Sekarang commit main diambil dari info/refs
+  git (tanpa rate-limit, tidak basi), server.js dibaca raw pada commit
+  itu, dan update tersedia bila **versi remote > lokal ATAU commit
+  remote berbeda dari commit lokal tercatat**. Commit lokal dicatat
+  otomatis bila isi server.js identik dengan remote (mis. setelah
+  update manual ZIP), jadi tidak ada nag versi-sama.
+- SERVER_VERSION 32.
+
 ### Cek update lebih sering + proxy mati + anti-duplikat
 - Cek update diam-diam kini saat dashboard dibuka, **tiap 5 menit**, dan
   saat jendela kembali fokus (maks 1×/menit) — tombol kuning "Update
