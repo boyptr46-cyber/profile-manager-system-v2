@@ -3214,7 +3214,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 41;
+const SERVER_VERSION = 42;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3454,6 +3454,7 @@ function dedupePool(list) {
   const byKey = new Map();
   for (const x of (Array.isArray(list) ? list : [])) {
     if (!x || !x.host || !x.port) continue;
+    if (x.country) x.country = normCountry(x.country); // mis. "English" lama -> GB
     const key = poolKey(x.host, x.port, decryptValue(x.username || ''));
     const cur = byKey.get(key);
     if (!cur) { byKey.set(key, { ...x }); continue; }
@@ -3512,7 +3513,7 @@ function poolPublic(x, usageOf) {
   return {
     id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
     protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
-    country: x.country || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
+    country: normCountry(x.country), ms: x.ms || null, lastChecked: x.lastChecked || null,
     health: x.health || null, dead: x.health === 'dead', lastError: x.lastError || '',
     usedBy, usedCount: usedBy.length,
   };
@@ -3535,7 +3536,7 @@ function updatePoolFromCheck(lines, protocol, results) {
     entry.health = res.ok ? 'alive' : 'dead';
     entry.lastError = res.ok ? '' : String(res.error || 'gagal cek').slice(0, 160);
     if (res.ipType) entry.type = res.ipType;
-    if (res.country) entry.country = String(res.country).toUpperCase();
+    if (res.country) entry.country = normCountry(res.country);
     if (res.ok && res.ms) entry.ms = res.ms;
     if (res.ok && res.protocol) entry.protocol = res.protocol;
     if (res.swapped && res.username) entry.username = encryptValue(res.username);
@@ -3581,7 +3582,7 @@ app.post('/api/proxy/pool', (req, res) => {
     entry.password = encryptValue(pass || '');
     entry.protocol = (r && r.ok && r.protocol) || parsed.proxyProtocol || 'auto';
     if (r && r.ipType) entry.type = r.ipType;
-    if (r && r.country) entry.country = String(r.country).toUpperCase();
+    if (r && r.country) entry.country = normCountry(r.country);
     if (r && r.ok && r.ms) entry.ms = r.ms;
     if (r) {
       entry.health = r.ok ? 'alive' : 'dead';
@@ -3607,8 +3608,8 @@ app.post('/api/proxy/pool/load', (req, res) => {
       return {
         ...poolPublic(x, usageOf), line,
         result: x.health === 'dead'
-          ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
-          : x.type ? { ok: true, ipType: x.type, country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
+          ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: normCountry(x.country), ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
+          : x.type ? { ok: true, ipType: x.type, country: normCountry(x.country), ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
       };
     });
   res.json({ items });
@@ -4007,12 +4008,12 @@ app.post('/api/profiles/proxy', (req, res) => {
 // dibiarkan apa adanya. Berlaku saat load/save/restore/pindah negara,
 // jadi data lama ikut menyatu otomatis tanpa pindah manual.
 const COUNTRY_ALIASES = {
-  sweeden: 'SE', sweden: 'SE', swedia: 'SE', sverige: 'SE',
-  germany: 'DE', jerman: 'DE', deutschland: 'DE', german: 'DE',
-  france: 'FR', prancis: 'FR', perancis: 'FR', french: 'FR',
-  singapore: 'SG', singapura: 'SG',
-  indonesia: 'ID', indo: 'ID',
-  uk: 'GB', inggris: 'GB', england: 'GB', 'great britain': 'GB', britain: 'GB', 'united kingdom': 'GB',
+  sweeden: 'SE', sweden: 'SE', swedia: 'SE', sverige: 'SE', swedish: 'SE', svenska: 'SE',
+  germany: 'DE', jerman: 'DE', deutschland: 'DE', german: 'DE', deutsch: 'DE',
+  france: 'FR', prancis: 'FR', perancis: 'FR', french: 'FR', francais: 'FR', 'français': 'FR',
+  singapore: 'SG', singapura: 'SG', singaporean: 'SG',
+  indonesia: 'ID', indo: 'ID', indonesian: 'ID', 'bahasa indonesia': 'ID',
+  uk: 'GB', inggris: 'GB', england: 'GB', 'great britain': 'GB', britain: 'GB', 'united kingdom': 'GB', english: 'GB', british: 'GB',
   netherlands: 'NL', belanda: 'NL', holland: 'NL', dutch: 'NL',
   japan: 'JP', jepang: 'JP', korea: 'KR', 'south korea': 'KR', 'korea selatan': 'KR',
   malaysia: 'MY', australia: 'AU', canada: 'CA', kanada: 'CA',
@@ -4031,6 +4032,10 @@ const COUNTRY_ALIASES = {
 const normCountry = (v) => {
   const s = String(v || '').trim();
   if (!s) return '';
+  // Kode bahasa-negara (en-GB, en_gb, de-DE) -> negaranya. "en" saja
+  // ambigu (bisa negara mana pun) jadi tidak dipetakan ke GB.
+  const loc = s.match(/^[a-z]{2,3}[-_]([a-z]{2})$/i);
+  if (loc) return COUNTRY_ALIASES[loc[1].toLowerCase()] || loc[1].toUpperCase();
   if (/^[a-z]{2}$/i.test(s)) return COUNTRY_ALIASES[s.toLowerCase()] || s.toUpperCase();
   return COUNTRY_ALIASES[s.toLowerCase()] || s;
 };

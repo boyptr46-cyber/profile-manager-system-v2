@@ -1014,9 +1014,11 @@ function countryName(code) {
 const countryTitle = (code) => (code ? `Profil ${countryName(code)}` : 'Tanpa Negara');
 // Normalisasi tampilan negara: nama/typo ("sweeden", "Sweden", "jerman") -> kode 2 huruf,
 // supaya tidak muncul chip/grup terpisah. Data profil tidak diubah.
-const COUNTRY_ALIASES = { sweeden:'SE', sweden:'SE', swedia:'SE', germany:'DE', jerman:'DE', deutschland:'DE', france:'FR', prancis:'FR', perancis:'FR', england:'GB', 'united kingdom':'GB', inggris:'GB', uk:'GB', england:'GB', 'great britain':'GB', britain:'GB', 'united kingdom':'GB', singapore:'SG', singapura:'SG', indonesia:'ID', indo:'ID', netherlands:'NL', belanda:'NL', holland:'NL', japan:'JP', jepang:'JP', korea:'KR', 'south korea':'KR', malaysia:'MY', australia:'AU', canada:'CA', kanada:'CA', switzerland:'CH', swiss:'CH', italy:'IT', italia:'IT', spain:'ES', spanyol:'ES', poland:'PL', polandia:'PL', norway:'NO', norwegia:'NO', finland:'FI', finlandia:'FI', 'new zealand':'NZ', 'selandia baru':'NZ', america:'US', 'united states':'US', 'amerika serikat':'US', usa:'US' };
+const COUNTRY_ALIASES = { sweeden:'SE', sweden:'SE', swedia:'SE', sverige:'SE', swedish:'SE', svenska:'SE', germany:'DE', jerman:'DE', deutschland:'DE', german:'DE', deutsch:'DE', france:'FR', prancis:'FR', perancis:'FR', french:'FR', francais:'FR', 'français':'FR', england:'GB', english:'GB', british:'GB', 'united kingdom':'GB', inggris:'GB', uk:'GB', 'great britain':'GB', britain:'GB', singapore:'SG', singapura:'SG', singaporean:'SG', indonesia:'ID', indo:'ID', indonesian:'ID', 'bahasa indonesia':'ID', netherlands:'NL', belanda:'NL', holland:'NL', japan:'JP', jepang:'JP', korea:'KR', 'south korea':'KR', malaysia:'MY', australia:'AU', canada:'CA', kanada:'CA', switzerland:'CH', swiss:'CH', italy:'IT', italia:'IT', spain:'ES', spanyol:'ES', poland:'PL', polandia:'PL', norway:'NO', norwegia:'NO', finland:'FI', finlandia:'FI', 'new zealand':'NZ', 'selandia baru':'NZ', america:'US', 'united states':'US', 'amerika serikat':'US', usa:'US' };
 function normCountry(raw) {
   const v = String(raw || '').trim(); if (!v) return '';
+  const loc = v.match(/^[a-z]{2,3}[-_]([a-z]{2})$/i); // en-GB/en_gb -> GB; "en" saja ambigu
+  if (loc) return COUNTRY_ALIASES[loc[1].toLowerCase()] || loc[1].toUpperCase();
   if (/^[A-Za-z]{2}$/.test(v)) return COUNTRY_ALIASES[v.toLowerCase()] || v.toUpperCase();
   return COUNTRY_ALIASES[v.toLowerCase()] || v;
 }
@@ -2190,7 +2192,7 @@ function renderPxRows() {
         + `<span class="px-err">format tidak dikenali — baris ini dilewati</span></div>`;
     }
     const x = r.result;
-    const cc = x && x.country ? String(x.country).toUpperCase() : '';
+    const cc = x && x.country ? normCountry(x.country) : '';
     const tip = x ? [x.ok ? '' : (x.error || 'gagal'), x.city, x.ip ? 'IP ' + x.ip : '', x.swapped ? 'user/pass tertukar (dibetulkan)' : ''].filter(Boolean).join(' · ') : 'Belum dicek';
     return `<label class="px-row${r.selected ? '' : ' px-off'}${x && x.ok && x.ms === fastest && ok.length > 1 ? ' fast' : ''}" title="${esc(tip)}">`
       + `<input type="checkbox" data-pxsel="${i}"${r.selected ? ' checked' : ''}>`
@@ -2481,7 +2483,7 @@ function renderPxPool() {
   const grpHtml = groups.filter((g) => byGroup(g).length).map((g) => {
     const rows = byGroup(g).map((r) => {
       const x = r.result;
-      const cc = x && x.country ? String(x.country).toUpperCase() : '';
+      const cc = x && x.country ? normCountry(x.country) : '';
       const ms = x && x.ms ? x.ms + ' ms' : '—';
       return `<label class="pool-row${r.usedCount ? ' pool-used' : ''}${r.dead ? ' pool-dead' : ''}${r.selected ? ' px-sel' : ''}">`
         + `<input type="checkbox" data-poolsel="${esc(r.poolId)}"${r.selected ? ' checked' : ''}>`
@@ -2586,7 +2588,7 @@ function ipCell(p) {
   const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang`;
   if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${tip}"><span class="dot bad"></span>MATI</span><div class="mut" style="font-size:11px">${esc((c.error || '').replace(/^Gagal mendeteksi lokasi IP \(cek proxy\): /, '').replace(/^apiRequestContext\.\w+: /, '').replace(/connect ECONNREFUSED.*/, 'proxy menolak koneksi').replace(/Timeout.*exceeded.*/i, 'timeout').slice(0, 40))}</div>`;
   const t = c.ipType, badge = t ? `<span class="pill ${t === 'DC' ? 'dc' : t === 'MOBILE' ? 'mob' : 'isp'}" title="${t === 'DC' ? 'Data center / hosting' : t === 'MOBILE' ? 'Jaringan seluler' : 'ISP (internet rumahan/kantor)'}">${t}</span>` : '';
-  return `<div class="ipbox"><span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(c.country)} ${esc(c.country || '?')} · ${esc(c.ip || '')}</span>
+  return `<div class="ipbox"><span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(normCountry(c.country))} ${esc(normCountry(c.country) || '?')} · ${esc(c.ip || '')}</span>
     <div>${badge}<span class="mut">${esc(c.city || '')} · ${c.ms} ms${c.direct ? ' · direct' : ''}</span></div>
     ${c.isp ? `<div class="mut" style="font-size:11px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.isp)}">${esc(c.isp)}</div>` : ''}</div>`;
 }

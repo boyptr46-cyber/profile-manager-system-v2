@@ -22,6 +22,26 @@
 //     summary: [{country, profiles, assigned, proxiesUsed, proxiesUnused,
 //                typeLabel, fill}] }
 //     fill = jumlah profil per proxy terpakai, mis. [3, 3, 3, 2].
+// Varian nama/bahasa negara -> kode ISO, supaya UK/English/Inggris/GB
+// (dan varian bahasa negara lain) selalu satu negara yang sama walau
+// pemanggil lupa menormalisasi dulu.
+const COUNTRY_ALIASES = {
+  uk: 'GB', english: 'GB', british: 'GB', england: 'GB', inggris: 'GB',
+  britain: 'GB', 'great britain': 'GB', 'united kingdom': 'GB',
+  german: 'DE', deutsch: 'DE', germany: 'DE', jerman: 'DE', deutschland: 'DE',
+  french: 'FR', francais: 'FR', 'français': 'FR', france: 'FR', prancis: 'FR', perancis: 'FR',
+  swedish: 'SE', svenska: 'SE', sweden: 'SE', swedia: 'SE', sverige: 'SE', sweeden: 'SE',
+  singapore: 'SG', singapura: 'SG', singaporean: 'SG',
+  indonesia: 'ID', indonesian: 'ID', 'bahasa indonesia': 'ID', indo: 'ID',
+};
+function normCountry(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const loc = s.match(/^[a-z]{2,3}[-_]([a-z]{2})$/i); // en-GB/en_gb -> GB
+  if (loc) return COUNTRY_ALIASES[loc[1].toLowerCase()] || loc[1].toUpperCase();
+  if (/^[a-z]{2}$/i.test(s)) return COUNTRY_ALIASES[s.toLowerCase()] || s.toUpperCase();
+  return COUNTRY_ALIASES[s.toLowerCase()] || s.toUpperCase();
+}
 function assignProxies(profiles, proxies, opts) {
   const matchCountry = !opts || opts.matchCountry !== false;
   const assignments = [];
@@ -71,13 +91,13 @@ function assignProxies(profiles, proxies, opts) {
 
   const profByCountry = new Map();
   for (const p of profiles) {
-    const cc = String(p.country || '').toUpperCase();
+    const cc = normCountry(p.country);
     if (!profByCountry.has(cc)) profByCountry.set(cc, []);
     profByCountry.get(cc).push(p);
   }
   const proxyByCountry = new Map();
   proxies.forEach((px, i) => {
-    const cc = String((px && px.country) || '').toUpperCase();
+    const cc = normCountry(px && px.country);
     if (!cc) return; // negara proxy belum diketahui -> tidak dipakai mode sesuai negara
     if (!proxyByCountry.has(cc)) proxyByCountry.set(cc, []);
     proxyByCountry.get(cc).push(i);
@@ -91,4 +111,4 @@ function assignProxies(profiles, proxies, opts) {
   return { assignments, skipped, summary };
 }
 
-module.exports = { assignProxies };
+module.exports = { assignProxies, normCountry };

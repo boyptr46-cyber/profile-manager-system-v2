@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Negara "English"/"UK" menyatu jadi GB
+- Profil/proxy yang negaranya tersimpan sebagai nama bahasa
+  ("English", "UK", "Inggris", "en-GB") kini dinormalisasi jadi
+  **GB** di label, grup, filter, dan pencocokan proxy Sesuaikan
+  negara — tidak ada grup UK/English terpisah, dan proxy GB
+  langsung cocok tanpa pindah negara manual.
+- Varian bahasa negara lain juga menyatu: German/Deutsch→DE,
+  French/Français→FR, Swedish/Svenska→SE, Singapore→SG,
+  Indonesian/Bahasa Indonesia→ID. Kode "en" saja tidak dipetakan
+  (ambigu).
+- SERVER_VERSION 42.
+
 ### Perbaikan Terapkan Set proxy + tombol hanya di atas
 - Tombol Batal / Cek ms / Terapkan di dialog Set proxy dan
   Daftar Proxy kini hanya ada di atas (duplikat di bawah
