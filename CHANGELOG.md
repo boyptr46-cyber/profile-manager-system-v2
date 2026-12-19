@@ -5,6 +5,32 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Fingerprint dirapikan: bahasa, font, ClientRect konsisten
+- **Bahasa mengikuti negara IP proxy di semua jalur** (Start, Login
+  Manual, restart clean RAM, buka lagi sesudah update) dan untuk semua
+  negara (DE, FR, GB, SG, SE, ID, dll): `navigator.language(s)`,
+  header `Accept-Language`, `--lang` Chromium, dan bahasa tersimpan di
+  folder profil (`intl.accept_languages`) sekarang satu sumber dari
+  locale IP. Sebelumnya bahasa tersimpan profil lama bisa tertinggal
+  (mis. id-ID) dan tab restore bisa termuat sebelum override bahasa
+  terpasang, sehingga situs cek membaca "Language Anomaly".
+- **Font hanya set OS profil**: profil Windows hanya mengaku font
+  Windows wajar; font macOS/Linux dari data lama/restore tidak ikut.
+  Perbaikan penting: pengukuran font yang tidak dimiliki kini memakai
+  generic fallback yang memang ditulis (monospace/serif/sans-serif),
+  bukan selalu sans-serif — cara lama membuat detector membaca font
+  macOS/Linux sebagai terpasang di profil Windows (whoer: Fonts
+  Windows+macOS+Linux).
+- **ClientRect valid dan stabil**: noise sub-piksel sangat halus
+  (maks ~0,01px), stabil per profil dan konsisten untuk rect yang
+  sama, relasi DOMRect tetap benar (right-left=width dst), tidak
+  menggeser layout/klik. Mengatasi "ClientRect Fingerprint Invalid".
+- Seed/identitas profil tidak diubah massal. Catatan: proxy DC tetap
+  terbaca sebagai koneksi server (mis. stack Linux di whoer) — itu
+  sifat proxy-nya, tidak bisa dihilangkan aplikasi; yang bisa bersih
+  hanya proxy ISP/residential. Sesudah update, Stop→Start profil lalu
+  cek ulang whoer/todetect.
+
 ### Makro disederhanakan jadi 3 ceklis + scan ulang per ceklis
 - Makro Spotify sekarang cuma 3 ceklis di semua tempat (🎵 Makro
   Global, sub menu 🎵 Makro, Edit Profil — tetap sinkron):

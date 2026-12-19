@@ -781,6 +781,38 @@ function normDeviceMemory(v, osKey) {
   for (const a of allowed) if (Math.abs(a - n) < Math.abs(best - n)) best = a;
   return Math.min(8, best);
 }
+// Daftar bahasa profil dari satu locale: [locale, bahasa dasar, 'en'].
+// Satu sumber untuk navigator.languages, header Accept-Language, --lang,
+// dan Preferences Chromium, supaya tidak ada jalur yang tertinggal bahasa
+// lama (penyebab "Language Anomaly" di situs cek fingerprint).
+function languagesFor(locale) {
+  const loc = String(locale || '').trim() || 'en-US';
+  const base = loc.split('-')[0];
+  const langs = base === loc ? [loc] : [loc, base];
+  if (!langs.includes('en')) langs.push('en');
+  return langs;
+}
+function acceptLanguageFor(locale) {
+  return languagesFor(locale).map((l, i) => (i === 0 ? l : `${l};q=${(1 - i * 0.1).toFixed(1)}`)).join(',');
+}
+// Samakan bahasa tersimpan di folder profil Chromium (intl.accept_languages)
+// dengan locale IP saat ini SEBELUM browser dibuka. Tanpa ini, profil lama
+// yang pernah dibuka dengan bahasa lain (mis. id-ID) tetap mengirim
+// Accept-Language lama walau navigator.language sudah dipatch, dan tab
+// restore sesi bisa termuat sebelum override CDP sempat dipasang.
+function syncProfileLanguagePrefs(profileDir, locale) {
+  if (!profileDir || !locale) return;
+  try {
+    const prefFile = path.join(profileDir, 'Default', 'Preferences');
+    let prefs = {};
+    try { prefs = JSON.parse(fs.readFileSync(prefFile, 'utf8')); } catch (e) { prefs = {}; }
+    if (!prefs || typeof prefs !== 'object') prefs = {};
+    prefs.intl = { ...(prefs.intl || {}), accept_languages: languagesFor(locale).join(',') };
+    fs.mkdirSync(path.dirname(prefFile), { recursive: true });
+    fs.writeFileSync(prefFile, JSON.stringify(prefs));
+  } catch (e) { /* gagal menulis Preferences tidak boleh menggagalkan Start */ }
+}
+
 // Fungsi ini diserialisasi (toString) dan dijalankan di halaman profil.
 // Harus self-contained: tidak boleh merujuk variabel server.
 function fpMain(cfg) {
@@ -824,8 +856,7 @@ function fpMain(cfg) {
   def(NAV, 'doNotTrack', null);
   if (cfg.locale) {
     def(NAV, 'language', cfg.locale);
-    const langs = cfg.locale.split('-')[0] === cfg.locale ? [cfg.locale] : [cfg.locale, cfg.locale.split('-')[0]];
-    if (!langs.includes('en')) langs.push('en');
+    const langs = Array.isArray(cfg.languages) && cfg.languages.length ? cfg.languages : [cfg.locale];
     def(NAV, 'languages', Object.freeze(langs.slice()));
   }
   if (cfg.brave) {
@@ -972,18 +1003,30 @@ function fpMain(cfg) {
       if (document.fonts && document.fonts.check) {
         const origCheck = document.fonts.check.bind(document.fonts);
         document.fonts.check = mark(function (font, text) {
-          for (const f of famOf(font)) if (known.has(f)) return have.has(f);
+          const fams = famOf(font);
+          if (fams.some((f) => have.has(f))) return true;
+          if (fams.some((f) => known.has(f))) return false;
           return origCheck(font, text);
         }, origCheck);
       }
       const origMeasure = CanvasRenderingContext2D.prototype.measureText;
+      const GENERIC = ['sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'system-ui'];
       CanvasRenderingContext2D.prototype.measureText = mark(function (text) {
         try {
           const fams = famOf(this.font);
           const missing = fams.some((f) => known.has(f) && !have.has(f));
-          if (missing) {
+          const present = fams.some((f) => have.has(f));
+          if (missing && !present) {
+            // Ukur HANYA dengan generic fallback yang memang ditulis di
+            // daftar font (mis. "'Menlo', monospace" -> monospace saja),
+            // persis seperti browser tanpa font itu. Mengganti semuanya
+            // jadi sans-serif membuat lebarnya beda dari baseline
+            // monospace/serif, sehingga detector membaca font macOS/Linux
+            // sebagai "terpasang" di profil Windows (whoer: Fonts
+            // Windows+macOS+Linux).
+            const generic = fams.find((f) => GENERIC.includes(f)) || 'sans-serif';
             const saved = this.font;
-            this.font = saved.replace(/^(.*?\d+(?:px|pt|em|rem|%)\s*(?:\/\s*[^\s]+\s*)?).*$/i, '$1sans-serif');
+            this.font = saved.replace(/^(.*?\d+(?:px|pt|em|rem|%)\s*(?:\/\s*[^\s]+\s*)?).*$/i, '$1' + generic);
             const r = origMeasure.call(this, text);
             this.font = saved;
             return r;
@@ -991,6 +1034,57 @@ function fpMain(cfg) {
         } catch (e) {}
         return origMeasure.call(this, text);
       }, origMeasure);
+    } catch (e) {}
+  }
+  // ClientRect: noise sub-piksel sangat halus, stabil per profil (seed)
+  // dan konsisten untuk rect yang sama, dengan relasi DOMRect tetap valid
+  // (right-left=width, bottom-top=height, x=left, y=top). Tanpa ini rect
+  // serba bulat/kaku terbaca "ClientRect Fingerprint Invalid"; noise kasar
+  // atau berubah tiap panggilan juga invalid dan bisa menggeser layout.
+  // Pergeseran maks ~0,01px: tidak terlihat dan tidak mengganggu klik.
+  if (cfg.clientRectNoise) {
+    try {
+      const rectNoise = (r) => {
+        if (!r || !isFinite(r.left) || !isFinite(r.top)) return r;
+        const q = (v) => Math.round(v * 64);
+        const dx = ((hash(q(r.left), q(r.top)) % 2001) - 1000) / 100000; // ±0,01px
+        const dy = ((hash(q(r.top), q(r.left) + 17) % 2001) - 1000) / 100000;
+        const dw = r.width > 0 ? ((hash(q(r.width), q(r.height) + 31) % 1001) - 500) / 100000 : 0; // ±0,005px
+        const dh = r.height > 0 ? ((hash(q(r.height), q(r.width) + 47) % 1001) - 500) / 100000 : 0;
+        const w = Math.max(0, r.width + dw);
+        const h = Math.max(0, r.height + dh);
+        if (typeof DOMRect === 'function') {
+          try { return new DOMRect(r.left + dx, r.top + dy, w, h); } catch (e) {}
+        }
+        const x = r.left + dx, y = r.top + dy;
+        return { x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h,
+          toJSON() { return { x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h }; } };
+      };
+      const patchRectProto = (proto) => {
+        if (!proto) return;
+        if (proto.getBoundingClientRect) {
+          const origGBCR = proto.getBoundingClientRect;
+          proto.getBoundingClientRect = mark(function () { return rectNoise(origGBCR.call(this)); }, origGBCR);
+        }
+        if (proto.getClientRects) {
+          const origGCR = proto.getClientRects;
+          proto.getClientRects = mark(function () {
+            const list = origGCR.call(this);
+            const items = [];
+            for (let i = 0; i < list.length; i++) items.push(rectNoise(list[i]));
+            // Kembalikan DOMRectList asli (bukan array biasa) agar
+            // instanceof/pemeriksaan tipe detector tetap valid.
+            let out;
+            try { out = Object.create(DOMRectList.prototype); } catch (e) { out = []; }
+            items.forEach((r, i) => { try { Object.defineProperty(out, i, { value: r, enumerable: true }); } catch (e) { out[i] = r; } });
+            try { Object.defineProperty(out, 'length', { value: items.length }); } catch (e) { out.length = items.length; }
+            out.item = (i) => items[i] || null;
+            return out;
+          }, origGCR);
+        }
+      };
+      patchRectProto(window.Element && Element.prototype);
+      patchRectProto(window.Range && Range.prototype);
     } catch (e) {}
   }
   if (cfg.titlePrefix && cfg.name && window === window.top) {
@@ -1158,6 +1252,14 @@ function fpMain(cfg) {
 function fingerprintScript(p) {
   const osKey = p.os || osFromPlatform(p.platform) || HOST_OS;
   const isMob = osKey === 'android' || osKey === 'ios';
+  // Font profil disaring ke set OS profil itu sendiri: profil Windows hanya
+  // mengaku font Windows wajar (base selalu ada, extra hanya yang memang
+  // tercatat di profil), font macOS/Linux dari data lama/restore/OS lain
+  // tidak ikut terbawa. Seed/identitas lain tidak diubah.
+  const fontSet = FONT_SETS[osKey] || FONT_SETS.windows;
+  const allowedFonts = new Set([...fontSet.base, ...fontSet.extra].map((f) => f.toLowerCase()));
+  const profileFonts = (Array.isArray(p.fonts) ? p.fonts : []).filter((f) => allowedFonts.has(String(f).toLowerCase()));
+  const fonts = [...new Set([...fontSet.base, ...profileFonts])];
   const cfg = {
     seed32: expandSeed(p),
     os: osKey,
@@ -1166,7 +1268,9 @@ function fingerprintScript(p) {
     mem: normDeviceMemory(p.deviceMemory, osKey),
     mobile: isMob,
     locale: p.locale || '',
-    fonts: Array.isArray(p.fonts) ? p.fonts : [],
+    languages: p.locale ? languagesFor(p.locale) : [],
+    clientRectNoise: p._actualBrowser !== 'brave',
+    fonts,
     knownFonts: ALL_KNOWN_FONTS,
     webglVendor: p.webglVendor || '',
     webglRenderer: p.webglRenderer || '',
@@ -1850,7 +1954,15 @@ async function launch(profile, opts = {}) {
       opts.args.push('--start-maximized');
       opts.viewport = null;
     }
-    if (eff.locale) opts.locale = eff.locale;
+    if (eff.locale) {
+      opts.locale = eff.locale;
+      // --lang + header eksplisit: bahasa berlaku sejak request pertama
+      // (tab restore sesi termasuk), tidak menunggu override CDP per halaman
+      // yang bisa balapan dengan navigasi. Berlaku semua negara proxy,
+      // locale selalu diturunkan dari IP di atas (COUNTRY_LOCALE).
+      opts.args.push(`--lang=${eff.locale}`);
+      opts.extraHTTPHeaders = { 'Accept-Language': acceptLanguageFor(eff.locale) };
+    }
     if (eff.timezone) opts.timezoneId = eff.timezone;
     if (geo && geo.lat != null && geo.lon != null) {
       opts.geolocation = { latitude: Number(geo.lat), longitude: Number(geo.lon), accuracy: 30 + (expandSeed(profile) % 70) };
@@ -1886,16 +1998,16 @@ async function launch(profile, opts = {}) {
       ].find((d) => localApp && hasWv(d));
       if (wvSrc) { try { fs.mkdirSync(profileDir, { recursive: true }); fs.cpSync(wvSrc, wvDst, { recursive: true, force: true }); } catch (e) {} }
     }
+    syncProfileLanguagePrefs(profileDir, eff.locale);
     ctx = await chromium.launchPersistentContext(profileDir, opts);
     await ctx.addInitScript(fingerprintScript(eff));
     if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
     ctx.geo = geo && { ...geo, locale: eff.locale, direct: !profile.proxyServer };
     if (uaMeta) {
-      const lang = eff.locale.split('-')[0];
       const applyUA = async (pg) => {
         try {
           const s = await ctx.newCDPSession(pg);
-          await s.send('Emulation.setUserAgentOverride', { userAgent: eff.userAgent, acceptLanguage: `${eff.locale},${lang};q=0.9`, platform: eff.platform, userAgentMetadata: uaMeta });
+          await s.send('Emulation.setUserAgentOverride', { userAgent: eff.userAgent, acceptLanguage: acceptLanguageFor(eff.locale), platform: eff.platform, userAgentMetadata: uaMeta });
         } catch (e) {}
       };
       await Promise.all(ctx.pages().map(applyUA));
@@ -3989,7 +4101,27 @@ function randomFonts(os) {
   const extra = [...f.extra].sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * Math.max(1, f.extra.length - 3)));
   return [...f.base, ...extra];
 }
-const ALL_KNOWN_FONTS = [...new Set(Object.values(FONT_SETS).flatMap((f) => [...f.base, ...f.extra]))];
+// Font dikenal = semua set OS + nama umum lain yang sering dites situs cek
+// fingerprint. Yang tidak ada di set OS profil dijawab "tidak terpasang"
+// oleh document.fonts.check/measureText, jadi profil Windows tidak mengaku
+// font macOS/Linux/Android hanya karena namanya tidak dikenal aplikasi.
+const EXTRA_KNOWN_FONTS = [
+  // macOS / iOS
+  'SF Pro Text', 'SF Pro Display', '-apple-system', 'PingFang SC', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
+  'Apple SD Gothic Neo', 'Apple Color Emoji', 'Chalkboard SE', 'Comic Sans', 'Copperplate', 'Geneva', 'New York',
+  'PT Sans', 'PT Serif', 'Rockwell', 'SignPainter', 'Skia', 'Snell Roundhand', 'Zapfino', 'Andale Mono',
+  // Linux
+  'Noto Sans Display', 'Noto Color Emoji', 'DejaVu Sans Condensed', 'Liberation Sans Narrow', 'Carlito', 'Caladea',
+  'Lato', 'Open Sans', 'Source Sans Pro', 'Fira Sans', 'Fira Code', 'JetBrains Mono', 'Hack', 'Inconsolata',
+  'PT Mono', 'Roboto Mono', 'Roboto Condensed', 'Kanit', 'Prompt', 'Sarabun',
+  // Android
+  'Roboto Flex', 'Noto Sans Arabic', 'Noto Sans Devanagari', 'Noto Sans Thai', 'Noto Sans Hebrew',
+  // Windows lain yang wajar dites
+  'Segoe UI Emoji', 'Segoe UI Symbol', 'Segoe UI Historic', 'Microsoft YaHei', 'Microsoft JhengHei', 'Malgun Gothic',
+  'Yu Gothic', 'Meiryo', 'SimSun', 'NSimSun', 'FangSong', 'KaiTi', 'DengXian', 'Leelawadee UI', 'Nirmala UI',
+  'Gadugi', 'Ebrima', 'Javanese Text', 'Myanmar Text', 'Mongolian Baiti', 'MV Boli', 'Ink Free',
+];
+const ALL_KNOWN_FONTS = [...new Set([...Object.values(FONT_SETS).flatMap((f) => [...f.base, ...f.extra]), ...EXTRA_KNOWN_FONTS])];
 
 function randomFingerprint(os, browser) {
   const key = OS_PRESETS[os] ? os : HOST_OS;
@@ -4203,7 +4335,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 55;
+const SERVER_VERSION = 56;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5738,7 +5870,11 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       '--disable-features=WebGPU',
       '--autoplay-policy=no-user-gesture-required', // konsisten dgn Start
     ];
-    if (manualLocale) args.push(`--lang=${manualLocale}`);
+    if (manualLocale) {
+      args.push(`--lang=${manualLocale}`);
+      args.push(`--accept-lang=${languagesFor(manualLocale).join(',')}`);
+      syncProfileLanguagePrefs(profileDir, manualLocale);
+    }
     if ((p.webrtcMode || 'proxy') !== 'real') args.push(...WEBRTC_FLAGS);
     const mw = Number(p.winWidth) || (isMobileOs ? 430 : Number(p.width) || 0);
     const mh = Number(p.winHeight) || (isMobileOs ? 920 : Number(p.height) || 0);
