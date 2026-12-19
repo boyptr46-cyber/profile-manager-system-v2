@@ -2,12 +2,11 @@
 const fs = require('fs');
 const path = require('path');
 
-module.exports = function initRotation({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR }) {
+module.exports = function initRotation({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry }) {
   const ROT_FILE = path.join(DATA_DIR, 'rotation.json');
 
-  const profileCountry = (p) => String(
-    p.country || (p.lastCheck && p.lastCheck.ok && p.lastCheck.country) || (p.lastGeo && p.lastGeo.country) || ''
-  ).trim();
+  const nc = typeof normCountry === 'function' ? normCountry : (v) => String(v || '').trim().toUpperCase();
+  const profileCountry = (p) => nc(p.country || (p.lastCheck && p.lastCheck.ok && p.lastCheck.country) || (p.lastGeo && p.lastGeo.country) || '');
 
   function loadConfig() {
     try {
@@ -33,8 +32,7 @@ module.exports = function initRotation({ app, load, launch, running, timers, sav
     const out = [];
     for (const s of rawSteps) {
       if (!s || typeof s !== 'object') continue;
-      let country = String(s.country ?? '').trim();
-      if (/^[a-z]{2}$/i.test(country)) country = country.toUpperCase();
+      const country = nc(s.country);
       if (seen.has(country)) continue;
       seen.add(country);
       const dm = Math.max(1, Math.round(Number(s.durationMinutes) || 0));

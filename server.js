@@ -95,20 +95,21 @@ function rotateDbBackup() {
 const load = () => {
   if (!fs.existsSync(DB_FILE)) return [];
   try {
-    return mapSecrets(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')), decryptValue);
+    return normalizeCountries(mapSecrets(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')), decryptValue));
   } catch (e) {
     // profiles.json rusak: pulihkan dari backup rotasi terbaru yang masih valid.
     console.error('profiles.json rusak, mencoba backup terakhir:', e.message);
     try {
       const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^profiles-.*\.json$/.test(f)).sort().reverse();
       for (const f of files) {
-        try { return mapSecrets(JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, f), 'utf8')), decryptValue); } catch (e2) {}
+        try { return normalizeCountries(mapSecrets(JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, f), 'utf8')), decryptValue)); } catch (e2) {}
       }
     } catch (e2) {}
     return [];
   }
 };
 const save = (list) => {
+  normalizeCountries(list); // data lama (mis. "sweeden") tersimpan sebagai kode ISO (SE)
   rotateDbBackup();
   writeFileAtomic(DB_FILE, JSON.stringify(mapSecrets(list, encryptValue), null, 2));
 };
@@ -2725,8 +2726,8 @@ app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
-require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 15;
+require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
+const SERVER_VERSION = 16;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -3116,9 +3117,49 @@ app.post('/api/profiles/proxy', (req, res) => {
   res.json({ updated: n });
 });
 
+// Normalisasi negara menyeluruh: varian nama/typo -> kode ISO 2 huruf,
+// supaya negara yang sama tidak berceceran jadi grup/pill terpisah
+// (mis. "sweeden" + "SE" + "Swedia" semua jadi SE). Negara tak dikenal
+// dibiarkan apa adanya. Berlaku saat load/save/restore/pindah negara,
+// jadi data lama ikut menyatu otomatis tanpa pindah manual.
+const COUNTRY_ALIASES = {
+  sweeden: 'SE', sweden: 'SE', swedia: 'SE', sverige: 'SE',
+  germany: 'DE', jerman: 'DE', deutschland: 'DE', german: 'DE',
+  france: 'FR', prancis: 'FR', perancis: 'FR', french: 'FR',
+  singapore: 'SG', singapura: 'SG',
+  indonesia: 'ID', indo: 'ID',
+  uk: 'GB', inggris: 'GB', england: 'GB', 'great britain': 'GB', britain: 'GB', 'united kingdom': 'GB',
+  netherlands: 'NL', belanda: 'NL', holland: 'NL', dutch: 'NL',
+  japan: 'JP', jepang: 'JP', korea: 'KR', 'south korea': 'KR', 'korea selatan': 'KR',
+  malaysia: 'MY', australia: 'AU', canada: 'CA', kanada: 'CA',
+  switzerland: 'CH', swiss: 'CH', italy: 'IT', italia: 'IT',
+  spain: 'ES', spanyol: 'ES', poland: 'PL', polandia: 'PL',
+  norway: 'NO', norwegia: 'NO', finland: 'FI', finlandia: 'FI',
+  'new zealand': 'NZ', 'selandia baru': 'NZ',
+  america: 'US', 'united states': 'US', 'amerika serikat': 'US', usa: 'US',
+  thailand: 'TH', vietnam: 'VN', philippines: 'PH', filipina: 'PH',
+  india: 'IN', brazil: 'BR', brasil: 'BR', russia: 'RU', rusia: 'RU',
+  turkey: 'TR', turki: 'TR', austria: 'AT', belgium: 'BE', belgia: 'BE',
+  denmark: 'DK', ireland: 'IE', irlandia: 'IE', portugal: 'PT',
+  czech: 'CZ', 'czech republic': 'CZ', ceko: 'CZ', hungary: 'HU', hongaria: 'HU',
+  romania: 'RO', rumania: 'RO', greece: 'GR', yunani: 'GR',
+};
 const normCountry = (v) => {
   const s = String(v || '').trim();
-  return /^[a-z]{2}$/i.test(s) ? s.toUpperCase() : s;
+  if (!s) return '';
+  if (/^[a-z]{2}$/i.test(s)) return COUNTRY_ALIASES[s.toLowerCase()] || s.toUpperCase();
+  return COUNTRY_ALIASES[s.toLowerCase()] || s;
+};
+// Samakan country (+ lastCheck/lastGeo) semua profil ke kode ISO.
+const normalizeCountries = (list) => {
+  if (!Array.isArray(list)) return list;
+  for (const p of list) {
+    if (!p || typeof p !== 'object') continue;
+    if ('country' in p) p.country = normCountry(p.country);
+    if (p.lastCheck && p.lastCheck.country) p.lastCheck.country = normCountry(p.lastCheck.country);
+    if (p.lastGeo && p.lastGeo.country) p.lastGeo.country = normCountry(p.lastGeo.country);
+  }
+  return list;
 };
 
 app.post('/api/profiles/country', (req, res) => {
@@ -3814,6 +3855,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     applyTimerRandomFields(prof, prof); // backup lama tanpa field acak -> 0-0
     applyMacroFields(prof, prof); // normalisasi makro; backup lama tetap terbaca
     prof.requireProxy = prof.requireProxy !== false; // backup lama tanpa field ini -> wajib proxy ON (aman dari bocor IP)
+    prof.country = normCountry(prof.country); // restore: varian nama negara -> kode ISO, langsung menyatu
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
     const ck = b.cookies && b.cookies[prof.id];

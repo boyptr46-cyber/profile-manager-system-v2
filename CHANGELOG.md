@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Normalisasi negara menyeluruh (tidak berceceran lagi)
+- Varian nama/typo negara otomatis disamakan ke kode ISO 2 huruf
+  di server saat **load, save, restore, dan Pindah negara**:
+  `sweeden`/`sweden`/`Swedia` → `SE`, `germany`/`jerman` → `DE`,
+  `france`/`prancis` → `FR`, `singapore`/`singapura` → `SG`,
+  `indonesia` → `ID`, `uk`/`inggris`/`england`/`great britain` → `GB`,
+  dst. Negara tak dikenal dibiarkan apa adanya.
+- Jadi pill/grup/filter/statistik/rotasi langsung menyatu tanpa
+  pindah manual — mis. `SE Swedia 9` + `sweeden 10` jadi satu
+  grup **SE 19**. Data lama ikut tersimpan sebagai kode ISO pada
+  penyimpanan berikutnya.
+- Aksi massal **Pindah negara** tetap ada untuk koreksi manual.
+- SERVER_VERSION 16.
+
 ### Bar statistik pindah ke bawah header + warna negara lebih lembut
 - Bar statistik kecil (profil aktif, CPU %, RAM %, chip negara)
   dipindah ke **tepat di bawah header**, rapat tanpa ruang kosong

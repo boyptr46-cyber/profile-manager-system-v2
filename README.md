@@ -120,7 +120,11 @@ Edge/browser lain:
   bila tidak ada yang aktif. Warna yang sama dipakai di chip statistik,
   pill negara (angka aktif/total), judul grup, dan badge negara di baris
   profil. Nama negara yang tertulis beda/typo (mis. `sweeden`) otomatis
-  digabung ke kodenya (`SE`) di tampilan, tanpa mengubah data profil.
+  digabung ke kodenya (`SE`) — normalisasi ini berlaku menyeluruh di
+  server (load/save/restore/Pindah negara), jadi pill, grup, filter,
+  statistik, dan rotasi menyatu (mis. `SE 9` + `sweeden 10` = `SE 19`)
+  dan data lama tersimpan sebagai kode ISO. Aksi massal **Pindah
+  negara** tetap tersedia untuk koreksi manual.
 
 ## Auto refresh dashboard
 
