@@ -148,7 +148,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroFollowGlobal', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -311,7 +311,29 @@ const normMacroSongsPerArtist = (v) => {
   const n = Math.round(Number(v) || 0);
   return n ? Math.min(MACRO_SONGS_MAX, Math.max(MACRO_SONGS_MIN, n)) : MACRO_SONGS_DEFAULT;
 };
-const macroSettings = (profile) => ({
+// Bentuk tersimpan pengaturan makro (field macro* yang sama di profil
+// maupun makro global), ternormalisasi.
+const macroFieldsOf = (src) => ({
+  macroAutoOn: !!(src && src.macroAutoOn),
+  macroNonPause: !!(src && src.macroNonPause),
+  macroSearchTitle: !!(src && src.macroSearchTitle),
+  macroAutoPlayRam: !!(src && src.macroAutoPlayRam),
+  macroShuffleLoop: !src || src.macroShuffleLoop !== false,
+  macroSongTitle: normMacroTitle(src && src.macroSongTitle),
+  macroSongsPerArtist: normMacroSongsPerArtist(src && src.macroSongsPerArtist),
+  macroLikeSongs: normMacroLikeSongsText(src && src.macroLikeSongs),
+});
+const normMacroGlobal = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? macroFieldsOf(v) : null);
+// Makro efektif: profil dengan macroFollowGlobal === true mengikuti
+// makro global; profil lama (field belum ada) dan yang memilih
+// pengaturan sendiri tetap memakai field makro profilnya. Pengaturan
+// per profil lama tidak pernah ditimpa diam-diam oleh fitur global.
+const effectiveMacroFields = (profile, global) => (
+  profile && profile.macroFollowGlobal === true && global
+    ? macroFieldsOf(global)
+    : macroFieldsOf(profile)
+);
+const macroSettingsRaw = (profile) => ({
   autoOn: !!(profile && profile.macroAutoOn),
   nonPause: !!(profile && profile.macroNonPause),
   searchTitle: !!(profile && profile.macroSearchTitle),
@@ -325,6 +347,14 @@ const macroSettings = (profile) => ({
   likeSongsText: normMacroLikeSongsText(profile && profile.macroLikeSongs),
   likeSongs: parseMacroLikeSongs(profile && profile.macroLikeSongs),
 });
+// loadMacroGlobal/ensureMacroGlobal didefinisikan di bagian settings
+// (function declaration, ter-hoist). Profil pengikut global yang
+// globalnya belum pernah disimpan memicu seeding sekali.
+const macroSettings = (profile) => macroSettingsRaw(
+  profile && profile.macroFollowGlobal === true
+    ? effectiveMacroFields(profile, ensureMacroGlobal())
+    : profile,
+);
 // State selesai scan follow+like (persisten di data profil, ikut
 // Backup/Restore; clone TIDAK mewarisi — akun bisa beda). Signature
 // dari setting relevan: mode like (daftar spesifik vs top-N), daftar
@@ -416,6 +446,7 @@ const noteSpotifyLoggedOutConfirmed = (id) => {
   noteSpotifyLogin(id, false);
 };
 function applyMacroFields(target, body) {
+  if ('macroFollowGlobal' in body) target.macroFollowGlobal = !!body.macroFollowGlobal;
   if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
   if ('macroNonPause' in body) target.macroNonPause = !!body.macroNonPause;
   if ('macroSearchTitle' in body) target.macroSearchTitle = !!body.macroSearchTitle;
@@ -487,21 +518,63 @@ const ramStateOf = (id) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard) };
-  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null) }; }
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal) };
+  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null }; }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
-// autoRefresh dan sebaliknya.
+// autoRefresh/makro global dan sebaliknya.
 function saveSettings(st) {
   const cur = loadSettings();
   const next = {
     defaultBrowser: normBrowser(st && st.defaultBrowser) || cur.defaultBrowser,
     autoRefresh: st && st.autoRefresh ? normAutoRefresh(st.autoRefresh) : cur.autoRefresh,
     ramGuard: st && st.ramGuard ? normRamGuardSettings(st.ramGuard) : cur.ramGuard,
+    macroGlobal: st && st.macroGlobal ? normMacroGlobal(st.macroGlobal) : cur.macroGlobal,
   };
+  if (!next.macroGlobal) delete next.macroGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
+  macroGlobalCache = next.macroGlobal || null;
   return next;
 }
+// ---------- Makro global (satu pengaturan untuk profil pengikut) ----------
+// Tersimpan di data/settings.json (ikut Backup/Restore lewat settings).
+// Cache di memori: macroSettings() dipanggil watcher berkala.
+let macroGlobalCache; // undefined = belum dibaca, null = belum ada
+function loadMacroGlobal() {
+  if (macroGlobalCache !== undefined) return macroGlobalCache;
+  macroGlobalCache = loadSettings().macroGlobal;
+  return macroGlobalCache;
+}
+// Pertama kali fitur global dipakai: isi dari pengaturan makro yang
+// paling umum di profil yang makronya aktif (seri -> yang pertama
+// ditemukan); tidak ada yang aktif -> paling umum dari semua profil.
+// Profil lama sendiri tidak diubah apa pun oleh seeding ini.
+function ensureMacroGlobal() {
+  const cur = loadMacroGlobal();
+  if (cur) return cur;
+  const list = load();
+  const active = list.filter((p) => p && p.macroAutoOn);
+  const candidates = active.length ? active : list;
+  const counts = new Map();
+  for (const p of candidates) {
+    const fields = macroFieldsOf(p);
+    const key = JSON.stringify(fields);
+    const hit = counts.get(key);
+    if (hit) hit.n++; else counts.set(key, { n: 1, fields });
+  }
+  let seed = macroFieldsOf(null);
+  let best = 0;
+  for (const hit of counts.values()) {
+    if (hit.n > best) { best = hit.n; seed = hit.fields; }
+  }
+  try { saveSettings({ macroGlobal: seed }); } catch (e) { macroGlobalCache = seed; }
+  return seed;
+}
+const macroGlobalCounts = (list) => ({
+  total: list.length,
+  follow: list.filter((p) => p && p.macroFollowGlobal === true).length,
+  own: list.filter((p) => !p || p.macroFollowGlobal !== true).length,
+});
 
 function registryAppPath(exeName) {
   if (process.platform !== 'win32' || !exeName) return null;
@@ -3582,7 +3655,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 47;
+const SERVER_VERSION = 48;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3763,7 +3836,12 @@ app.post('/api/proxy/check', async (req, res) => {
     catch (e) { return res.json({ ok: false, error: String(e.message || e).split('\n')[0] }); }
   }
   try {
-    const parsed = b.raw ? parseProxyInput(b.raw, b.protocol)
+    // Cek proxy pilihan dari daftar tersimpan (Edit Profil): kredensial
+    // diambil server-side dari pool, tidak perlu dikirim/ditampilkan UI.
+    const fromPool = b.poolId ? poolEntryById(String(b.poolId)) : null;
+    if (b.poolId && !fromPool) return res.json({ ok: false, error: 'Proxy tersimpan tidak ditemukan (mungkin sudah dihapus dari daftar)' });
+    const parsed = fromPool ? normalizeProxyFields(fromPool.fields)
+      : b.raw ? parseProxyInput(b.raw, b.protocol)
       : normalizeProxyFields({ proxyServer: b.proxyServer, proxyUsername: b.proxyUsername, proxyPassword: b.proxyPassword, proxyProtocol: b.protocol });
     if (!parsed || !parsed.proxyServer) return res.json({ ok: false, error: 'Proxy kosong' });
     res.json(await checkProxyBoth(parsed));
@@ -3887,6 +3965,95 @@ function poolPublic(x, usageOf) {
     usedBy, usedCount: usedBy.length,
   };
 }
+// Upsert satu proxy ke daftar tersimpan (sinkron Edit Profil <-> pool):
+// kunci dedupe host:port+username. Entri lama dengan username kosong
+// di host:port yang sama dianggap proxy yang sama dan diperbarui
+// (bukan duplikat); begitu pula proxy tanpa username bila hanya ada
+// satu entri di host:port itu. info = hasil cek/geo terakhir bila ada
+// ({type, country, city, lat, lon, timezone, ms, health, lastError,
+// protocol}); tanpa info, metadata lama dipertahankan.
+function upsertPoolEntry(pool, norm, info) {
+  if (!norm || !norm.host || !norm.port) return null;
+  const user = norm.proxyUsername || '';
+  const key = poolKey(norm.host, norm.port, user);
+  let entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === key);
+  if (!entry) {
+    const sameHostPort = pool.filter((x) => String(x.host).toLowerCase() === String(norm.host).toLowerCase() && Number(x.port) === Number(norm.port));
+    entry = sameHostPort.find((x) => !decryptValue(x.username || ''))
+      || (!user && sameHostPort.length === 1 ? sameHostPort[0] : null);
+  }
+  const added = !entry;
+  if (!entry) {
+    entry = { id: crypto.randomBytes(8).toString('hex'), host: norm.host, port: norm.port, createdAt: new Date().toISOString() };
+    pool.push(entry);
+  }
+  entry.host = norm.host; entry.port = norm.port;
+  entry.username = encryptValue(user);
+  entry.password = encryptValue(norm.proxyPassword || '');
+  const inf = info || {};
+  const proto = normProxyProtocol(inf.protocol, '') || normProxyProtocol(norm.proxyProtocol, '');
+  if (proto) entry.protocol = proto;
+  if (inf.type) entry.type = String(inf.type).slice(0, 20);
+  if (inf.country) entry.country = normCountry(inf.country);
+  if (inf.city) entry.city = String(inf.city).slice(0, 80);
+  if (validLatLon(inf.lat, inf.lon)) { entry.lat = Number(inf.lat); entry.lon = Number(inf.lon); }
+  if (validTimezone(inf.timezone)) entry.timezone = validTimezone(inf.timezone);
+  if (Number(inf.ms) > 0) entry.ms = Math.round(Number(inf.ms));
+  if (inf.health === 'alive' || inf.health === 'dead') {
+    entry.health = inf.health;
+    entry.lastError = inf.health === 'dead' ? String(inf.lastError || 'gagal cek').slice(0, 160) : '';
+    entry.lastChecked = new Date().toISOString();
+  }
+  entry.updatedAt = new Date().toISOString();
+  return { entry, added };
+}
+// Sinkronkan proxy profil ke daftar tersimpan. Proxy kosong/Direct
+// tidak menghapus apa pun dari daftar. Kegagalan sinkron tidak boleh
+// menggagalkan simpan profil.
+function syncPoolFromProfile(profile, check) {
+  try {
+    if (!profile || !String(profile.proxyServer || '').trim()) return null;
+    const norm = normalizeProxyFields(profile);
+    if (!norm.host || !norm.port) return null;
+    const geo = profile.proxyGeo || {};
+    const info = {
+      type: (check && (check.ipType || check.type)) || '',
+      country: (check && check.country) || geo.country || profile.country || '',
+      city: (check && check.city) || geo.city || '',
+      lat: check && check.lat != null ? check.lat : geo.lat,
+      lon: check && check.lon != null ? check.lon : geo.lon,
+      timezone: (check && check.timezone) || geo.timezone || '',
+      ms: check && check.ms,
+      protocol: (check && check.protocol) || '',
+      health: check && typeof check.ok === 'boolean' ? (check.ok ? 'alive' : 'dead') : '',
+      lastError: check && check.ok === false ? check.error : '',
+    };
+    const pool = loadPool();
+    const r = upsertPoolEntry(pool, norm, info);
+    if (!r) return null;
+    savePool(pool);
+    return { added: r.added, updated: !r.added, id: r.entry.id };
+  } catch (e) {
+    console.error('[proxy-pool] sinkron dari profil gagal:', e.message);
+    return null;
+  }
+}
+// Ambil entri pool by id untuk dipilih dari Edit Profil: kredensial
+// hanya dipakai server-side mengisi field profil, tidak ditampilkan.
+function poolEntryById(id) {
+  const entry = loadPool().find((x) => x.id === id);
+  if (!entry) return null;
+  return {
+    entry,
+    fields: {
+      proxyServer: `${entry.protocol === 'socks5' ? 'socks5' : 'http'}://${entry.host}:${entry.port}`,
+      proxyUsername: decryptValue(entry.username || ''),
+      proxyPassword: decryptValue(entry.password || ''),
+      proxyProtocol: normProxyProtocol(entry.protocol, 'auto'),
+    },
+  };
+}
+
 // Simpan/perbarui entri pool dari hasil cek (bila proxy-nya sudah ada di
 // daftar): tipe DC/ISP, negara, ms, protokol, waktu cek ikut ter-update,
 // jadi proxy "Belum dicek" pindah grup otomatis setelah dicek.
@@ -3989,6 +4156,18 @@ app.post('/api/proxy/pool/load', (req, res) => {
     });
   res.json({ items });
 });
+// Terapkan pilihan proxy tersimpan (body.proxyPoolId dari Edit Profil)
+// ke objek profil/patch: field proxy + negara/GPS/timezone dari entri
+// pool. Mengembalikan pesan error, atau null bila berhasil/tidak ada
+// pilihan pool.
+function applyPoolChoice(target, body) {
+  if (!body || !body.proxyPoolId) return null;
+  const found = poolEntryById(String(body.proxyPoolId));
+  if (!found) return 'Proxy tersimpan tidak ditemukan (mungkin sudah dihapus dari daftar)';
+  Object.assign(target, found.fields);
+  applyProxyGeo(target, found.entry);
+  return null;
+}
 app.post('/api/proxy/pool/delete', (req, res) => {
   const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
   const group = String((req.body && req.body.group) || '');
@@ -4072,6 +4251,11 @@ const withStatus = (p) => {
   const guard = effectiveRamGuard(p);
   return {
     ...p,
+    // Field makro yang dikirim ke dashboard = makro EFEKTIF (global
+    // untuk pengikut global), supaya ceklis baris & form Edit Profil
+    // menampilkan yang benar-benar jalan. Data tersimpan tidak diubah.
+    macroFollowGlobal: p.macroFollowGlobal === true,
+    ...effectiveMacroFields(p, p.macroFollowGlobal === true ? ensureMacroGlobal() : null),
     timer: timers.get(p.id) || null,
     requireProxy: requireProxyOf(p),
     proxyBlocked: proxyGuardBlocked(p),
@@ -4270,6 +4454,48 @@ app.post('/api/profiles/macro-rescan', (req, res) => {
   res.json({ reset, live, total: ids.size });
 });
 
+// Makro global: satu pengaturan untuk semua profil pengikut global.
+// GET bebas (melihat), POST kena gerbang password dashboard seperti
+// mutasi /api lain. Simpan saja = hanya profil pengikut yang berubah;
+// applyAll = semua profil dijadikan pengikut global (dengan salinan
+// nilainya ke field profil) sesudah konfirmasi di UI.
+app.get('/api/macro-global', (req, res) => {
+  const global = ensureMacroGlobal();
+  res.json({ global, counts: macroGlobalCounts(load()) });
+});
+app.post('/api/macro-global', (req, res) => {
+  const body = req.body || {};
+  const global = macroFieldsOf(body.global && typeof body.global === 'object' ? body.global : body);
+  if (global.macroAutoOn
+    && !global.macroNonPause && !global.macroSearchTitle && !global.macroAutoPlayRam && !global.macroShuffleLoop) {
+    return res.status(400).json({ error: 'Ceklis minimal satu makro, atau matikan Auto ON Makro global.' });
+  }
+  if (global.macroAutoOn && global.macroSearchTitle
+    && !parseMacroArtists(global.macroSongTitle).length && !parseMacroLikeSongs(global.macroLikeSongs).length) {
+    return res.status(400).json({ error: 'Makro artis & lagu butuh daftar artis atau daftar lagu di makro global.' });
+  }
+  saveSettings({ macroGlobal: global });
+  const list = load();
+  const applyAll = body.applyAll === true;
+  if (applyAll) {
+    for (const p of list) {
+      Object.assign(p, global);
+      p.macroFollowGlobal = true;
+    }
+    save(list);
+  }
+  // Profil pengikut yang berjalan langsung menjalankan makro dengan
+  // setting global baru, tanpa restart.
+  let live = 0;
+  for (const p of list) {
+    if (p.macroFollowGlobal === true && running.has(p.id) && macroSettings(p).autoOn) {
+      scheduleSpotifyMacro(p.id, 'settings', 800);
+      live++;
+    }
+  }
+  res.json({ ok: true, global, counts: macroGlobalCounts(list), appliedAll: applyAll, live });
+});
+
 app.post('/api/profiles/resolution', (req, res) => {
   const ids = new Set(req.body.ids || []), list = load();
   const follow = !!req.body.followScreen, w = Math.round(Number(req.body.width)), h = Math.round(Number(req.body.height));
@@ -4384,6 +4610,17 @@ app.post('/api/profiles/proxy', (req, res) => {
       if (i >= 0) applyTo(i, px[a.proxyIndex]);
     }
     if (result.assignments.length) save(list);
+    // Proxy yang diterapkan ikut sinkron ke daftar tersimpan (dedupe
+    // host:port+username; yang sudah ada diperbarui, bukan duplikat).
+    for (const a of result.assignments) {
+      const p = px[a.proxyIndex];
+      const i = list.findIndex((x) => x.id === a.profileId);
+      if (i >= 0) syncPoolFromProfile(list[i], {
+        ipType: (p && (p.type || p.ipType)) || '', country: p && p.country,
+        city: p && p.city, lat: p && p.lat, lon: p && p.lon, timezone: p && p.timezone,
+        ms: p && p.ms, protocol: list[i].proxyProtocol,
+      });
+    }
     res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges, geoChanges });
   } catch (e) { return res.status(400).json({ error: e.message }); }
 });
@@ -4520,15 +4757,21 @@ app.post('/api/profiles', (req, res) => {
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   p.ramMode = normRamMode(p.ramMode, '');
   applyMacroFields(p, p); // normalisasi boolean makro + judul (bawaan OFF)
+  // Profil baru mengikuti makro global, kecuali dinyatakan sendiri.
+  if (!('macroFollowGlobal' in (req.body || {}))) p.macroFollowGlobal = true;
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
   if (p.proxyGeo) { const g = proxyGeoOf(p.proxyGeo); if (g) { p.proxyGeo = g; if (g.timezone) p.timezone = g.timezone; } else delete p.proxyGeo; }
+  const poolErr = applyPoolChoice(p, req.body);
+  if (poolErr) return res.status(400).json({ error: poolErr });
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
-  res.status(201).json(withStatus(p));
+  // Proxy manual profil baru ikut masuk daftar tersimpan (sinkron).
+  const poolSync = syncPoolFromProfile(p, req.body && req.body.proxyCheck);
+  res.status(201).json({ ...withStatus(p), poolSync });
 });
 
 app.put('/api/profiles/:id', (req, res) => {
@@ -4565,6 +4808,10 @@ app.put('/api/profiles/:id', (req, res) => {
     if (running.has(req.params.id)) running.get(req.params.id).skipSaveUrls = true;
   }
   if ('proxyGeo' in patch) { const g = proxyGeoOf(patch.proxyGeo); if (g) { patch.proxyGeo = g; if (g.timezone) patch.timezone = g.timezone; } else delete patch.proxyGeo; }
+  // Pilihan dari daftar proxy tersimpan menang atas field manual:
+  // kredensial + geo diambil server-side dari pool.
+  const poolErr = applyPoolChoice(patch, req.body);
+  if (poolErr) return res.status(400).json({ error: poolErr });
   list[i] = { ...list[i], ...patch };
   if ('zoom' in patch && running.has(req.params.id)) {
     const ctx = running.get(req.params.id);
@@ -4579,7 +4826,13 @@ app.put('/api/profiles/:id', (req, res) => {
     && running.has(req.params.id) && macroSettings(list[i]).autoOn) {
     scheduleSpotifyMacro(req.params.id, 'settings', 800);
   }
-  res.json(withStatus(list[i]));
+  // Proxy hasil edit sinkron ke daftar tersimpan: entri yang sama
+  // diperbarui (dedupe host:port+username), bukan duplikat. Direct/
+  // kosong tidak menghapus entri pool.
+  const poolSync = ('proxyServer' in patch || (req.body && req.body.proxyPoolId))
+    ? syncPoolFromProfile(list[i], req.body && req.body.proxyCheck)
+    : null;
+  res.json({ ...withStatus(list[i]), poolSync });
 });
 
 app.delete('/api/profiles/:id', async (req, res) => {
@@ -5098,6 +5351,8 @@ app.post('/api/profiles/:id/check', async (req, res) => {
     if (result.ok && result.swapped) { const t = list[i].proxyUsername; list[i].proxyUsername = list[i].proxyPassword; list[i].proxyPassword = t; }
     if (result.ok && result.protocol) list[i].proxyProtocol = result.protocol;
     list[i].lastCheck = result; save(list);
+    // Hasil cek ikut sinkron ke daftar proxy tersimpan.
+    if (list[i].proxyServer) syncPoolFromProfile(list[i], result);
   }
   res.json(result);
 });
@@ -5110,6 +5365,7 @@ app.get('/api/backup', async (req, res) => {
   for (const p of profiles) { const c = readCookies(p.id); if (c.length) cookies[p.id] = c; }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
+  ensureMacroGlobal(); // makro global ikut ter-backup lewat settings
   const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings() };
   // ?ext=1: sertakan folder ekstensi dashboard + storage ekstensi per
   // profil (akun/wallet/2FA). File backup jadi SANGAT sensitif.
@@ -5137,7 +5393,19 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     prof.requireProxy = prof.requireProxy !== false; // backup lama tanpa field ini -> wajib proxy ON (aman dari bocor IP)
     prof.country = normCountry(prof.country); // restore: varian nama negara -> kode ISO, langsung menyatu
     const i = list.findIndex((x) => x.id === prof.id);
-    if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
+    if (i >= 0) {
+      // Update profil yang sudah ada: pilihan ikut-global lama tetap
+      // bila backup lama tidak menyatakannya.
+      if (prof.macroFollowGlobal === undefined && list[i].macroFollowGlobal !== undefined) {
+        prof.macroFollowGlobal = list[i].macroFollowGlobal;
+      }
+      list[i] = prof; updated++;
+    } else {
+      // Profil hasil restore yang baru masuk mengikuti makro global,
+      // kecuali backup menyatakannya sendiri.
+      if (prof.macroFollowGlobal === undefined) prof.macroFollowGlobal = true;
+      list.push(prof); added++;
+    }
     const ck = b.cookies && b.cookies[prof.id];
     if (Array.isArray(ck) && ck.length) {
       // Normalisasi format cookie restore (domain/path/secure/
@@ -5157,6 +5425,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     const patch = {};
     if (normBrowser(b.settings.defaultBrowser)) patch.defaultBrowser = b.settings.defaultBrowser;
     if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
+    if (normMacroGlobal(b.settings.macroGlobal)) patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal);
     if (Object.keys(patch).length) saveSettings(patch);
   }
   res.json({ added, updated, skipped, total: list.length, extRestored });
@@ -5657,7 +5926,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { launch, checkProxy, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong };
+module.exports = { launch, checkProxy, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

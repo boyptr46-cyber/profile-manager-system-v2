@@ -5,6 +5,35 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro global + edit proxy sinkron daftar tersimpan
+- Tombol **🎵 Makro Global** di Aksi Massal: satu pengaturan makro
+  (Auto ON, non-pause, artis, daftar lagu untuk di-like, jumlah lagu
+  per artis, shuffle+looping) untuk semua profil pengikut global,
+  tersimpan di `data/settings.json` dan ikut Backup/Restore.
+  Dialog menampilkan berapa profil mengikuti global vs pengaturan
+  sendiri. **Simpan** hanya mengubah pengikut global (yang berjalan
+  langsung menjalankan makro baru); **Terapkan ke semua profil**
+  (dengan konfirmasi jumlah profil) menjadikan semua profil
+  pengikut global. Pertama kali dibuka, makro global diisi dari
+  pengaturan makro aktif yang paling umum; profil lama tidak
+  ditimpa diam-diam dan tetap pengaturan sendiri sampai user
+  menerapkan ke semua atau mencentang **Ikuti makro global** di
+  Edit Profil → Timer & Lainnya. Profil baru/restore otomatis
+  mengikuti global. Baris profil pengikut ditandai 🌐. Mengubah
+  makro global/terapkan semua kena kunci password dashboard.
+- Edit Profil → Proxy & Jaringan kini punya **Pilih dari daftar
+  proxy tersimpan** (grup ISP/DC/Belum dicek, negara, ms, label
+  Dipakai/Belum dipakai/Mati, ada pencarian). Memilih satu mengisi
+  proxy profil dari daftar; kredensial tidak ditampilkan (diambil
+  server-side). Sebaliknya proxy manual yang disimpan di Edit
+  Profil otomatis masuk/ter-update di daftar tersimpan yang sama
+  (dedupe host:port+username, info negara/ISP-DC/ms/health dari
+  cek terakhir ikut), begitu pula proxy hasil Set proxy massal dan
+  hasil Cek IP profil. Mengedit proxy memperbarui entri yang sama,
+  bukan duplikat; memilih Direct/mengosongkan proxy profil tidak
+  menghapusnya dari daftar tersimpan.
+- SERVER_VERSION 48.
+
 ### Ceklis lepas otomatis sesudah Pindah negara
 - Sesudah aksi massal Pindah negara berhasil, ceklis profil yang
   baru dipindah dilepas otomatis dan hitungan "profil dipilih"

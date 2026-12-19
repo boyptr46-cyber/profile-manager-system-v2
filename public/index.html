@@ -380,6 +380,7 @@
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + pilih makro (non-pause, artis follow+like lalu play Lagu yang Disukai, auto play habis clean RAM) untuk profil terpilih atau semua profil">🎵 Makro</button>
+    <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk semua profil pengikut global (profil baru/restore otomatis mengikuti)">🎵 Makro Global</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
@@ -471,7 +472,17 @@
           <label>Mode
             <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
           </label>
-          <label id="proxyBox">Proxy (copas format apa saja)
+          <div class="full" id="editPoolBox">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+              <b style="font-size:13px">📦 Pilih dari daftar proxy tersimpan</b>
+              <input type="search" id="editPoolQ" placeholder="🔍 Cari host / negara…" style="flex:1;min-width:140px">
+            </div>
+            <div id="editPoolList" style="max-height:180px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px">
+              <span class="mut">⏳ Mengambil daftar proxy tersimpan…</span>
+            </div>
+            <div class="mut" style="font-size:11px;margin-top:4px">Pilih satu = proxy profil ini memakai proxy tersimpan itu (grup ISP/DC, negara &amp; ms tampil; kredensial tidak ditampilkan). Proxy manual yang disimpan di bawah otomatis masuk/ter-update di daftar yang sama.</div>
+          </div>
+          <label id="proxyBox">Proxy manual (copas format apa saja)
             <input id="proxyLine" autocomplete="off" placeholder="Tempel proxy di sini">
             <span class="mut" id="proxyPreview" style="font-size:11px"></span>
           </label>
@@ -547,6 +558,7 @@
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
           <h3>🎵 Makro Spotify Web</h3>
+          <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox" style="margin-top:3px"><span>🎵 Ikuti <b>makro global</b><div class="mut">ON = profil ini memakai pengaturan 🎵 Makro Global (field di bawah tampil sebagai nilai global dan tidak bisa diedit di sini). Hilangkan ceklis untuk pengaturan sendiri profil ini. Profil baru/restore bawaan ON; profil lama tetap pengaturan sendiri sampai diubah.</div></span></label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoOn" type="checkbox"> Auto ON Makro untuk profil ini</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> Non-pause (ke-pause → play lagi)</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> Masukin artis &amp; lagu (follow + like)</label>
@@ -782,7 +794,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1247,7 +1259,7 @@ function profileRow(p) {
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
       <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
       <button class="sec" onclick="clearHistory('${p.id}')" ${p.running || p.manualLogin || p.timer ? 'disabled title="Tutup profil dulu untuk menghapus history + cache"' : 'title="Hapus history + cache profil ini (login/cookies tetap aman)"'}>🧹 History</button>
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify: centang untuk membuka popup pilihan makro (non-pause, artis follow+like, auto play habis clean RAM)"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro</label>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup pilihan makro (non-pause, artis follow+like, auto play habis clean RAM)"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
       <button class="sec" onclick="macroDlg(['${p.id}'],false)" title="Atur makro Spotify profil ini">🎵</button>
       <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
       <button class="sec" onclick="edit('${p.id}')">Edit</button>
@@ -1676,7 +1688,7 @@ function macroDlg(ids, bulk) {
     <label style="margin-bottom:6px">Jumlah lagu per artis yang di-like (1–10)
       <input id="mcSongs" type="number" min="1" max="10" step="1" value="${init.songsPerArtist}">
     </label>
-    <div class="note" style="margin-top:8px">Profil yang sedang berjalan langsung menjalankan makro setelah disimpan, tanpa restart. Artis juga bisa diedit per profil di Edit Profil → Timer &amp; Lainnya. Habis clean RAM, makro langsung play dari Lagu yang Disukai bila daftar artis tidak berubah.</div>
+    <div class="note" style="margin-top:8px">Profil yang sedang berjalan langsung menjalankan makro setelah disimpan, tanpa restart. Artis juga bisa diedit per profil di Edit Profil → Timer &amp; Lainnya. Habis clean RAM, makro langsung play dari Lagu yang Disukai bila daftar artis tidak berubah. Menyimpan di popup ini membuat profil cakupan memakai <b>pengaturan sendiri</b> (lepas dari makro global); untuk satu pengaturan bersama pakai tombol <b>🎵 Makro Global</b>.</div>
     <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px"><button class="sec" data-v="2" style="font-size:12px" title="Hapus tanda scan follow+like selesai; makro scan ulang sekali untuk profil cakupan ini">🔄 Scan ulang makro</button><span style="display:flex;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>`;
   const scopeSel = d.querySelector('#mcScope');
   if (scopeSel) scopeSel.value = ids.length ? 'selected' : 'all';
@@ -1701,6 +1713,7 @@ function macroDlg(ids, bulk) {
     const title = d.querySelector('#mcTitle').value.trim();
     const body = {
       ids: scopeIds,
+      macroFollowGlobal: false,
       macroAutoOn: autoOn.checked,
       macroNonPause: d.querySelector('#mcNonPause').checked,
       macroSearchTitle: d.querySelector('#mcSearch').checked,
@@ -1736,6 +1749,82 @@ function macroDlg(ids, bulk) {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroBulkBtn').onclick = () => macroDlg([...selected], true);
+// ---- Makro global: satu pengaturan untuk profil pengikut global ----
+// Profil baru/restore otomatis mengikuti; profil lama tetap pengaturan
+// sendiri sampai user menekan "Terapkan ke semua profil" (konfirmasi).
+let macroGlobalCfg = null;
+async function loadMacroGlobal() {
+  const r = await api('/api/macro-global');
+  macroGlobalCfg = r.global;
+  return r;
+}
+async function macroGlobalDlg() {
+  let data;
+  try { data = await loadMacroGlobal(); } catch (e) { alert(e.message); return; }
+  const g = data.global, counts = data.counts;
+  const d = document.createElement('dialog');
+  d.style.width = '500px';
+  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🎵 Makro Global</div>
+    <div class="mut" style="margin-bottom:12px;font-size:12px">Satu pengaturan makro Spotify untuk semua profil <b>pengikut global</b>. Saat ini <b>${counts.follow} profil mengikuti global</b>, ${counts.own} profil pengaturan sendiri (total ${counts.total}). Profil baru/restore otomatis mengikuti global. Profil lama tidak berubah sampai kamu menekan <b>Terapkan ke semua profil</b>.</div>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
+    <div id="mgChoices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgSearch" ${g.macroSearchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgAutoPlayRam" ${g.macroAutoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgShuffleLoop" ${g.macroShuffleLoop !== false ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping ON</b><div class="mut">Shuffle aktif dan Repeat = repeat all, dicek ulang berkala.</div></span></label>
+    </div>
+    <label style="margin-bottom:6px">Artis — satu atau banyak, pisah koma / baris baru
+      <textarea id="mgTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu">${esc(g.macroSongTitle || '')}</textarea>
+    </label>
+    <label style="margin-bottom:6px">Daftar lagu untuk di-like (opsional) — satu lagu per baris, Judul atau Judul - Artis
+      <textarea id="mgLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(g.macroLikeSongs || '')}</textarea>
+      <span class="mut" style="font-size:11px">Bila diisi, yang di-like lagu-lagu ini (bukan top lagu per artis).</span>
+    </label>
+    <label style="margin-bottom:6px">Jumlah lagu per artis yang di-like (1–10)
+      <input id="mgSongs" type="number" min="1" max="10" step="1" value="${Math.min(10, Math.max(1, Math.round(Number(g.macroSongsPerArtist) || 5)))}">
+    </label>
+    <div class="note" style="margin-top:8px"><b>Simpan</b> hanya mengubah profil pengikut global (${counts.follow} profil; yang berjalan langsung menjalankan makro baru). <b>Terapkan ke semua profil</b> menjadikan semua ${counts.total} profil pengikut global dengan pengaturan ini.</div>
+    <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="sec" data-v="2" title="Jadikan semua profil pengikut makro global ini">🌐 Terapkan ke semua profil (${counts.total})</button><span style="display:flex;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>`;
+  const autoOn = d.querySelector('#mgAutoOn'), choices = d.querySelector('#mgChoices');
+  const syncEnabled = () => { choices.style.opacity = autoOn.checked ? '1' : '.45'; };
+  autoOn.onchange = syncEnabled; syncEnabled();
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v === '0') { close(); return; }
+    const global = {
+      macroAutoOn: autoOn.checked,
+      macroNonPause: d.querySelector('#mgNonPause').checked,
+      macroSearchTitle: d.querySelector('#mgSearch').checked,
+      macroAutoPlayRam: d.querySelector('#mgAutoPlayRam').checked,
+      macroShuffleLoop: d.querySelector('#mgShuffleLoop').checked,
+      macroSongTitle: d.querySelector('#mgTitle').value.trim(),
+      macroLikeSongs: d.querySelector('#mgLikeSongs').value.trim(),
+      macroSongsPerArtist: Math.min(10, Math.max(1, Math.round(Number(d.querySelector('#mgSongs').value) || 5))),
+    };
+    if (global.macroAutoOn && !global.macroNonPause && !global.macroSearchTitle && !global.macroAutoPlayRam && !global.macroShuffleLoop) {
+      alert('Ceklis minimal satu makro, atau matikan Auto ON Makro global.'); return;
+    }
+    if (global.macroAutoOn && global.macroSearchTitle && !global.macroSongTitle && !global.macroLikeSongs) {
+      alert('Makro artis & lagu butuh daftar artis atau daftar lagu di makro global.'); return;
+    }
+    const applyAll = v === '2';
+    if (applyAll && !await askConfirm(`Terapkan makro global ini ke SEMUA ${counts.total} profil?\nSemua profil jadi pengikut global (pengaturan makro sendiri yang lama diganti pengaturan global ini). Profil pengikut yang berjalan langsung menjalankan makro.`)) return;
+    try {
+      const r = await api('/api/macro-global', 'POST', { global, applyAll });
+      macroGlobalCfg = r.global;
+      close();
+      toast(applyAll
+        ? `🎵 Makro global diterapkan ke semua ${r.counts.total} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}.`
+        : `🎵 Makro global tersimpan untuk ${r.counts.follow} profil pengikut${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}. ${r.counts.own} profil pengaturan sendiri tidak berubah.`);
+      refresh();
+    } catch (err) { alert(err.message); }
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+$('#macroGlobalBtn').onclick = () => macroGlobalDlg();
 // Ceklis Auto ON Makro per profil: mencentang membuka popup pilihan
 // makro; menghilangkan centang langsung mematikan makro profil itu.
 async function toggleMacroAuto(id, el) {
@@ -1744,7 +1833,7 @@ async function toggleMacroAuto(id, el) {
   if (el.checked) { el.checked = false; macroDlg([id], false); return; }
   try {
     await api('/api/profiles/macro', 'POST', {
-      ids: [id], macroAutoOn: false,
+      ids: [id], macroFollowGlobal: false, macroAutoOn: false,
       macroNonPause: !!p.macroNonPause, macroSearchTitle: !!p.macroSearchTitle,
       macroAutoPlayRam: !!p.macroAutoPlayRam, macroShuffleLoop: macroOf(p).shuffleLoop,
       macroLikeSongs: p.macroLikeSongs || '', applySongs: true, macroSongTitle: p.macroSongTitle || '',
@@ -1994,6 +2083,75 @@ function formatProxy(p) {
   const proto = p.proxyProtocol || (scheme === 'socks5' ? 'socks5' : 'http');
   return (proto === 'socks5' ? 'socks5://' : '') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
 }
+// Pilihan proxy dari daftar tersimpan di Edit Profil: yang dipilih
+// hanya ID pool-nya; kredensial diambil server-side saat cek/simpan,
+// tidak ditampilkan di kolom manual.
+let editPoolItems = [], editPoolSelId = '', editPoolLine = '';
+async function loadEditPool(p) {
+  const box = $('#editPoolList'); if (!box) return;
+  editPoolSelId = ''; editPoolLine = '';
+  box.innerHTML = '<span class="mut">⏳ Mengambil daftar proxy tersimpan…</span>';
+  try {
+    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua' });
+    editPoolItems = r.items || [];
+  } catch (e) {
+    editPoolItems = [];
+    box.innerHTML = `<span class="mut">❌ ${esc(e.message)}</span>`;
+    return;
+  }
+  // Profil yang proxy-nya sudah ada di daftar: tandai terpilih.
+  if (p && p.proxyServer) {
+    const hp = String(p.proxyServer).replace(/^[a-z0-9]+:\/\//i, '');
+    const sameHp = editPoolItems.filter((x) => `${x.host}:${x.port}` === hp);
+    const hit = sameHp.find((x) => (x.usedBy || []).includes(p.name))
+      || (sameHp.length === 1 ? sameHp[0] : null);
+    if (hit) {
+      editPoolSelId = hit.id; editPoolLine = `${hit.host}:${hit.port}`;
+      // Tampilkan host:port saja; kredensial tersimpan tidak ditampilkan.
+      $('#proxyLine').value = editPoolLine;
+      setProto('proxyProtoUi', hit.protocol || 'auto');
+      $('#proxyPreview').textContent = `Dipilih dari daftar tersimpan: ${hit.group}${hit.country ? ' · ' + normCountry(hit.country) : ''}${hit.ms ? ' · ' + hit.ms + ' ms' : ''} · kredensial tersimpan tidak ditampilkan`;
+    }
+  }
+  renderEditPool();
+}
+function renderEditPool() {
+  const box = $('#editPoolList'); if (!box) return;
+  const q = ($('#editPoolQ').value || '').trim().toLowerCase();
+  const groups = ['ISP', 'DC', 'Belum dicek'];
+  const match = (x) => !q || (`${x.host}:${x.port} ${x.country || ''} ${x.group} ${(x.usedBy || []).join(' ')}`.toLowerCase().includes(q));
+  if (!editPoolItems.length) {
+    box.innerHTML = '<span class="mut">Belum ada proxy tersimpan. Isi proxy manual di bawah lalu Simpan — otomatis masuk daftar ini.</span>';
+    return;
+  }
+  const html = groups.filter((g) => editPoolItems.some((x) => x.group === g && match(x))).map((g) => {
+    const rows = editPoolItems.filter((x) => x.group === g && match(x)).map((x) => {
+      const cc = x.country ? normCountry(x.country) : '';
+      const use = x.dead ? `🔴 Mati${x.usedCount ? ` · dipakai ${x.usedCount}` : ''}`
+        : x.usedCount ? `🟠 Dipakai ${x.usedCount} profil` : '🟢 Belum dipakai';
+      return `<label style="flex-direction:row;align-items:center;gap:7px;color:var(--txt);font-size:12px;padding:3px 2px;cursor:pointer${x.dead ? ';opacity:.65' : ''}">`
+        + `<input type="radio" name="editPoolSel" value="${esc(x.id)}"${editPoolSelId === x.id ? ' checked' : ''}>`
+        + `<span>${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span><span>${x.ms ? esc(x.ms) + ' ms' : '—'}</span>`
+        + `<span style="font-family:monospace">${esc(x.host + ':' + x.port)}</span>`
+        + `<span class="mut">${use}</span><span class="mut">${esc(x.type || g)}</span></label>`;
+    }).join('');
+    return `<div style="font-weight:600;font-size:12px;margin:6px 0 2px">${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g}</div>${rows}`;
+  }).join('');
+  box.innerHTML = html || '<span class="mut">Tidak ada proxy yang cocok dengan pencarian.</span>';
+  box.querySelectorAll('input[name="editPoolSel"]').forEach((r) => r.onchange = () => {
+    const x = editPoolItems.find((it) => it.id === r.value);
+    if (!x) return;
+    editPoolSelId = x.id;
+    editPoolLine = `${x.host}:${x.port}`;
+    $('#proxyMode').value = 'proxy';
+    $('#proxyLine').value = editPoolLine;
+    setProto('proxyProtoUi', x.protocol || 'auto');
+    syncMode();
+    $('#proxyPreview').textContent = `Dipilih dari daftar tersimpan: ${x.group}${x.country ? ' · ' + normCountry(x.country) : ''}${x.ms ? ' · ' + x.ms + ' ms' : ''} · kredensial tersimpan tidak ditampilkan`;
+  });
+}
+const editPoolActive = () => !!editPoolSelId && $('#proxyMode').value === 'proxy'
+  && $('#proxyLine').value.trim() === editPoolLine;
 const protoOf = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || 'auto';
 const setProto = (name, v) => { document.querySelectorAll(`input[name="${name}"]`).forEach((r) => { r.checked = r.value === v; }); };
 function readProxy() { return $('#proxyMode').value === 'direct' ? null : parseProxy($('#proxyLine').value, protoOf('proxyProtoUi')); }
@@ -2009,6 +2167,8 @@ function proxyPreview() {
 }
 function syncMode() {
   const direct = $('#proxyMode').value === 'direct';
+  if (direct) { editPoolSelId = ''; editPoolLine = ''; renderEditPool(); }
+  $('#editPoolBox').style.display = direct ? 'none' : '';
   $('#proxyBox').style.display = direct ? 'none' : '';
   $('#proxyProtoRow').style.display = direct ? 'none' : 'flex';
   $('#killRow').style.display = direct ? 'none' : '';
@@ -2016,7 +2176,14 @@ function syncMode() {
   $('#proxyResult').textContent = ''; proxyPreview();
 }
 $('#proxyMode').onchange = syncMode;
-$('#proxyLine').addEventListener('input', proxyPreview);
+$('#proxyLine').addEventListener('input', () => {
+  // Ketik manual = lepas pilihan daftar tersimpan.
+  if (editPoolSelId && $('#proxyLine').value.trim() !== editPoolLine) {
+    editPoolSelId = ''; editPoolLine = ''; renderEditPool();
+  }
+  proxyPreview();
+});
+$('#editPoolQ').addEventListener('input', renderEditPool);
 document.querySelectorAll('input[name="proxyProtoUi"]').forEach((r) => r.addEventListener('change', proxyPreview));
 
 // Terapkan hasil cek yang berhasil (protokol/urutan user-pass) ke objek proxy.
@@ -2048,7 +2215,9 @@ function showResult(r) {
     : `❌ ${r.protocols ? protoMsText(r) + ' · ' : ''}${r.error}`;
 }
 const runProxyCheck = (px) => px
-  ? api('/api/proxy/check', 'POST', { raw: $('#proxyLine').value, protocol: protoOf('proxyProtoUi') })
+  ? api('/api/proxy/check', 'POST', editPoolActive()
+    ? { poolId: editPoolSelId }
+    : { raw: $('#proxyLine').value, protocol: protoOf('proxyProtoUi') })
   : api('/api/proxy/check', 'POST', { direct: true });
 $('#checkProxyBtn').onclick = async () => {
   const btn = $('#checkProxyBtn'), el = $('#proxyResult');
@@ -2933,6 +3102,16 @@ function syncGpsNote(p) {
     ? `📍 GPS mengikuti IP proxy: <b>${esc(g.city || '')}${g.city ? ', ' : ''}${esc(g.country || '')}</b> (${Number(g.lat).toFixed(4)}, ${Number(g.lon).toFixed(4)})${g.approx ? ' — perkiraan ibu kota' : ''}${g.timezone ? ' · timezone ' + esc(g.timezone) : ''}. Berlaku saat Start berikutnya.`
     : '📍 GPS, timezone &amp; bahasa <b>otomatis mengikuti IP</b> saat profil di-Start.';
 }
+// Ikuti makro global: field makro per profil tampil sebagai nilai
+// global (efektif dari server) dan terkunci; lepas ceklis untuk edit
+// pengaturan sendiri.
+function syncMacroFollow() {
+  const f = $('#form').elements;
+  const follow = !!(f.macroFollowGlobal && f.macroFollowGlobal.checked);
+  for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs']) {
+    if (f[name]) f[name].disabled = follow;
+  }
+}
 function syncMacroRescan(p) {
   const btn = $('#macroRescanBtn'), note = $('#macroRescanNote');
   if (!btn) return;
@@ -2942,6 +3121,7 @@ function syncMacroRescan(p) {
     ? 'Scan follow+like sudah selesai untuk setting ini — buka profil langsung play.'
     : 'Scan follow+like belum ditandai selesai.');
 }
+$('#form').elements.macroFollowGlobal.onchange = syncMacroFollow;
 $('#macroRescanBtn').onclick = async () => {
   if (!editing) return;
   try {
@@ -2973,7 +3153,8 @@ async function edit(id) {
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
     setProto('proxyProtoUi', p.proxyProtocol || (String(p.proxyServer || '').startsWith('socks5') ? 'socks5' : 'http'));
-    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p); syncGpsNote(p);
+    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p); syncGpsNote(p); syncMacroFollow();
+    loadEditPool(p);
   } else {
     editingLock = '';
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
@@ -2983,9 +3164,23 @@ async function edit(id) {
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
     fill({ ...DEFAULTS, width: 1366, height: 768 });
-    syncBrowserLockUI(); syncMacroRescan(null); syncGpsNote(null);
+    syncBrowserLockUI(); syncMacroRescan(null); syncGpsNote(null); syncMacroFollow();
     $('#dlg').showModal(); updateCookiePanel();
+    loadEditPool(null);
+    // Profil baru mengikuti makro global: tampilkan nilai globalnya.
+    try {
+      const { global } = await loadMacroGlobal();
+      const f = $('#form').elements;
+      for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop']) {
+        if (f[name]) f[name].checked = !!global[name];
+      }
+      if (f.macroSongTitle) f.macroSongTitle.value = global.macroSongTitle || '';
+      if (f.macroLikeSongs) f.macroLikeSongs.value = global.macroLikeSongs || '';
+      if (f.macroSongsPerArtist) f.macroSongsPerArtist.value = global.macroSongsPerArtist || 5;
+      syncMacroFollow();
+    } catch (e) {}
     await randomize();
+    syncMacroFollow();
     return;
   }
   $('#dlg').showModal(); updateCookiePanel();
@@ -3015,10 +3210,24 @@ $('#form').onsubmit = async (e) => {
     if (r.ok) Object.assign(body, applyCheckResult(px, r));
     if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
     if (r.ok && r.country) { body.country = r.country; body.proxyGeo = { country: r.country, city: r.city || '', lat: r.lat, lon: r.lon, timezone: r.timezone || '' }; }
+    // Hasil cek untuk sinkron daftar proxy tersimpan di server
+    // (negara/ISP-DC/ms/health), tanpa IP/kredensial.
+    body.proxyCheck = {
+      ok: !!r.ok, ipType: r.ipType || '', country: r.country || '', city: r.city || '',
+      lat: r.lat, lon: r.lon, timezone: r.timezone || '', ms: r.ms, protocol: r.protocol || '',
+      error: r.ok ? '' : (r.error || ''),
+    };
+    if (editPoolActive()) body.proxyPoolId = editPoolSelId;
   } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; body.proxyProtocol = 'http'; }
-  await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
+  const saved = await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
   if (body.country) { collapsedGroups.delete(body.country); saveCollapsed(); }
-  $('#dlg').close(); refresh();
+  $('#dlg').close();
+  if (saved && saved.poolSync) {
+    toast(saved.poolSync.added
+      ? '📦 Proxy tersimpan ke daftar proxy (sinkron).'
+      : '📦 Daftar proxy tersimpan ter-update (sinkron, tanpa duplikat).');
+  }
+  refresh();
 };
 
 pollStats();
