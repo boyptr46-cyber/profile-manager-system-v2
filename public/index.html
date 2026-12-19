@@ -392,6 +392,11 @@
           <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
           <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
           <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
+          <label>🎲 Random buka dari (menit)<input name="randomOpenMin" type="number" min="0" max="1440" step="0.1" value="0"></label>
+          <label>🎲 Random buka sampai (menit)<input name="randomOpenMax" type="number" min="0" max="1440" step="0.1" value="0"></label>
+          <label>🎲 Random tutup dari (menit)<input name="randomCloseMin" type="number" min="0" max="1440" step="0.1" value="0"></label>
+          <label>🎲 Random tutup sampai (menit)<input name="randomCloseMax" type="number" min="0" max="1440" step="0.1" value="0"></label>
+          <div class="note full">Jeda acak dalam <b>menit</b> (boleh desimal, mis. 0.5; 0–0 = mati) ditambahkan ke timer: profil nyala lagi sesudah Jeda + acak buka, dan ditutup sesudah Nyala + acak tutup — tiap profil dapat angka acak sendiri, jadi buka/tutup tidak serentak. Range yang sama dipakai Start/Stop <b>massal</b> sebagai jeda sebelum aksi. Start/Stop manual satu profil tetap langsung (sekaligus membatalkan jeda massal yang pending).</div>
           <h3>🧠 Monitor RAM &amp; Auto-Restart</h3>
           <label>Auto-restart bila RAM membengkak
             <select name="ramGuard">
@@ -473,7 +478,7 @@ function askConfirm(msg) {
 function timerDlg(ids) {
   const p = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
   const d = document.createElement('dialog');
-  d.style.width = '380px';
+  d.style.width = '420px';
   d.innerHTML = `<div style="margin-bottom:12px">⏱ Timer — ${p ? esc(p.name) : ids.length + ' profil'}</div>
     <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${!p || p.timerOn ? 'checked' : ''}> Aktifkan timer</label>
     <div style="display:flex;gap:8px;margin-top:10px">
@@ -481,8 +486,17 @@ function timerDlg(ids) {
       <label style="width:50%">Jeda (menit)<input type="number" min="1" value="${esc((p && p.offMinutes) || 300)}"></label>
     </div>
     <label style="margin-top:10px">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input type="number" min="0" value="${esc((p && p.loopCount) || 0)}"></label>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <label style="width:50%">🎲 Random buka dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomOpenMin) || 0)}"></label>
+      <label style="width:50%">🎲 Random buka sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomOpenMax) || 0)}"></label>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <label style="width:50%">🎲 Random tutup dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMin) || 0)}"></label>
+      <label style="width:50%">🎲 Random tutup sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMax) || 0)}"></label>
+    </div>
+    <div class="note" style="margin-top:8px">Jeda acak (menit, 0–0 = mati) ditambahkan ke Jeda/Nyala timer dan dipakai Start/Stop massal, biar profil tidak buka/tutup serentak. Tiap profil dapat angka acak sendiri.</div>
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></div>`;
-  const [on, onM, offM, loops] = d.querySelectorAll('input');
+  const [on, onM, offM, loops, rOpenMin, rOpenMax, rCloseMin, rCloseMax] = d.querySelectorAll('input');
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const v = e.target.dataset.v;
@@ -490,7 +504,7 @@ function timerDlg(ids) {
     close();
     if (v !== '1') return;
     try {
-      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value });
+      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value, randomOpenMin: rOpenMin.value, randomOpenMax: rOpenMax.value, randomCloseMin: rCloseMin.value, randomCloseMax: rCloseMax.value });
       toast(on.checked ? '✅ Timer disimpan. Profil yang belum jalan: klik Start.' : '✅ Timer dimatikan.');
     } catch (err) { alert(err.message); }
     refresh();
@@ -543,9 +557,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 8) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 9) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroSongTitle: '', macroSongsPerArtist: 5 };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroSongTitle: '', macroSongsPerArtist: 5 };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -834,7 +848,7 @@ function profileRow(p) {
     <td>${fpCell(p)}</td>
     <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
-      ${p.running || p.timer || p.manualLogin ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+      ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
       <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
       <button class="sec" onclick="clearHistory('${p.id}')" ${p.running || p.manualLogin || p.timer ? 'disabled title="Tutup profil dulu untuk menghapus history + cache"' : 'title="Hapus history + cache profil ini (login/cookies tetap aman)"'}>🧹 History</button>
@@ -1080,7 +1094,11 @@ function timerInfo(p) {
     const isLast = p.timer.phase === 'on' && maxL > 0 && loop >= maxL;
     const lbl = p.timer.phase === 'on' ? (isLast ? 'OFF dalam' : 'Jeda dalam') : 'Nyala lagi';
     const loopTxt = maxL > 0 ? `Loop ${loop}/${maxL}` : `Loop ${loop}/∞`;
-    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b> · ${loopTxt}</div>`);
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b> · ${loopTxt}${p.timer.randomDelayMin > 0 ? ` · 🎲 acak ${esc(p.timer.randomDelayMin)} mnt` : ''}</div>`);
+  }
+  if (p.pendingAction) {
+    const lbl = p.pendingAction.action === 'start' ? '🎲 Buka acak dalam' : '🎲 Tutup acak dalam';
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl}: <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b> (jeda ${esc(p.pendingAction.delayMin)} mnt)</div>`);
   }
   return parts.join('');
 }
@@ -1190,7 +1208,11 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       toast(`✅ ${r.updated} profil diperbarui. Berlaku saat Start berikutnya.`);
     }
     else if (kind === 'start' || kind === 'stop') {
-      for (const id of ids) { const p = profiles.find((x) => x.id === id); if (p && (p.running || (kind === 'stop' && !!p.timer)) === (kind === 'stop')) await api(`/api/profiles/${id}/${kind}`, 'POST').catch((e) => alert(`${p.name}: ${e.message}`)); }
+      const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: kind });
+      const maxDelay = Math.max(0, ...(r.scheduled || []).map((x) => x.delayMin || 0));
+      toast(maxDelay > 0
+        ? `🎲 ${r.scheduled.length} profil dijadwalkan ${kind === 'start' ? 'buka' : 'tutup'} acak (jeda maks ${maxDelay} menit, lihat Status tiap profil).`
+        : `▶ ${r.scheduled.length} profil ${kind === 'start' ? 'dibuka' : 'ditutup'} berurutan.`);
     } else if (kind === 'del') {
       if (!await askConfirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
       for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');

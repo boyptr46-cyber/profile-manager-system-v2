@@ -310,6 +310,24 @@ timer sebentar lagi mematikan profil. Mode Ringan tidak menyentuh timer.
 belum tersimpan di tab itu bisa hilang (form terisi dideteksi dan dilewati
 di mode Ringan/Bertahap tahap pertama).
 
+### Timer acak buka/tutup (menit)
+
+Di Edit Profil → Timer & Lainnya dan popup ⏱ Timer (per profil /
+Aksi Massal) ada isian manual dalam **menit** (boleh desimal, mis.
+0.5): **Random buka dari–sampai** dan **Random tutup dari–sampai**.
+Bawaan **0–0 = mati**, perilaku lama tidak berubah sampai diisi.
+
+Jeda acak ditambahkan ke durasi dasar timer: profil ditutup
+sesudah Nyala + acak tutup, dan nyala lagi sesudah Jeda + acak
+buka. Tiap profil mengundi angka sendiri di dalam range-nya, jadi
+buka/tutup menyebar dan tidak serentak. Range yang sama dipakai
+**Start/Stop massal** sebagai jeda sebelum aksi (dieksekusi
+berurutan sesuai waktu jatuh tempo); Start/Stop manual satu profil
+tetap langsung dan membatalkan jeda massal yang pending. Jeda yang
+terpilih tampil di kolom Status (🎲 acak X mnt / hitung mundur
+buka-tutup acak). Setting ikut tersimpan, ter-clone, dan masuk
+Backup/Restore (backup lama tanpa field ini terbaca 0–0).
+
 ### Makro Spotify Web (non-pause, artis follow+like, auto play clean RAM)
 
 Tiap profil punya ceklis **Auto ON Makro** di barisnya. Mencentang

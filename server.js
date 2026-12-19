@@ -115,13 +115,14 @@ const save = (list) => {
 
 const running = new Map(); // id -> BrowserContext
 const manualRunning = new Map(); // id -> { proc, cleanup }
-const timers = new Map(); // id -> { phase: 'on'|'off', until, busy }
+const timers = new Map(); // id -> { phase: 'on'|'off', until, busy, randomDelayMin }
+const pendingActions = new Map(); // id -> { action: 'start'|'stop', until, delayMin, token } (Start/Stop massal ber-jeda acak)
 
 const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroSongTitle', 'macroSongsPerArtist',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroSongTitle', 'macroSongsPerArtist',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -246,6 +247,40 @@ function applyMacroFields(target, body) {
   if ('macroSongsPerArtist' in body) target.macroSongsPerArtist = normMacroSongsPerArtist(body.macroSongsPerArtist);
   return target;
 }
+// ---------- Timer acak buka/tutup (menit, manual per profil) ----------
+// Range jeda acak dalam MENIT (boleh desimal, mis. 0.5). Bawaan 0-0 =
+// mati, perilaku lama tidak berubah sampai user mengisi. Jeda acak
+// DITAMBAHKAN ke durasi dasar: fase nyala = onMinutes + acak tutup,
+// fase jeda = offMinutes + acak buka, jadi tiap profil buka/tutup
+// menyebar dan tidak serentak. Start/Stop massal memakai range yang
+// sama sebagai jeda sebelum aksi; Start/Stop manual satu profil
+// TIDAK dijeda (langsung, sekaligus membatalkan aksi massal pending).
+const RANDOM_MINUTES_MAX = 1440;
+const normRandomMinutes = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(RANDOM_MINUTES_MAX, Math.round(n * 100) / 100);
+};
+const normRandomRange = (minV, maxV) => {
+  let lo = normRandomMinutes(minV), hi = normRandomMinutes(maxV);
+  if (hi < lo) [lo, hi] = [hi, lo]; // dari > sampai: tukar, bukan error
+  return [lo, hi];
+};
+function applyTimerRandomFields(target, body) {
+  const merged = { ...target, ...body };
+  const [oLo, oHi] = normRandomRange(merged.randomOpenMin, merged.randomOpenMax);
+  const [cLo, cHi] = normRandomRange(merged.randomCloseMin, merged.randomCloseMax);
+  target.randomOpenMin = oLo; target.randomOpenMax = oHi;
+  target.randomCloseMin = cLo; target.randomCloseMax = cHi;
+  return target;
+}
+const randomDelayMinutes = (profile, kind) => {
+  const [lo, hi] = kind === 'open'
+    ? normRandomRange(profile && profile.randomOpenMin, profile && profile.randomOpenMax)
+    : normRandomRange(profile && profile.randomCloseMin, profile && profile.randomCloseMax);
+  if (hi <= 0) return 0;
+  return Math.round((lo + Math.random() * (hi - lo)) * 100) / 100;
+};
 // State makro runtime saja (tidak disimpan): busy, timer terjadwal,
 // kapan terakhir klik play (throttle non-pause), aksi/error terakhir
 // untuk ditampilkan di kolom Status dashboard.
@@ -2177,7 +2212,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 8;
+const SERVER_VERSION = 9;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -2266,9 +2301,11 @@ const minutes = (v, def) => (Number(v) > 0 ? Number(v) : def) * 60000;
 const normLoops = (v) => Math.max(0, Math.floor(Number(v) || 0));
 function startTimer(p, loop = 1) {
   if (p.timerOn) {
+    const randomDelayMin = randomDelayMinutes(p, 'close');
     timers.set(p.id, {
       phase: 'on',
-      until: Date.now() + minutes(p.onMinutes, 600),
+      until: Date.now() + minutes(p.onMinutes, 600) + randomDelayMin * 60000,
+      randomDelayMin,
       loop: Math.max(1, Number(loop) || 1),
       maxLoops: normLoops(p.loopCount),
     });
@@ -2297,7 +2334,8 @@ async function timerTick() {
           timers.delete(id);
         } else {
           t.phase = 'off';
-          t.until = Date.now() + minutes(p.offMinutes, 300);
+          t.randomDelayMin = randomDelayMinutes(p, 'open');
+          t.until = Date.now() + minutes(p.offMinutes, 300) + t.randomDelayMin * 60000;
           t.maxLoops = maxLoops;
         }
       } else {
@@ -2319,6 +2357,7 @@ const withStatus = (p) => {
   return {
     ...p,
     timer: timers.get(p.id) || null,
+    pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
     manualLogin: manualRunning.has(p.id),
     startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
@@ -2406,6 +2445,7 @@ app.post('/api/profiles/timer', (req, res) => {
     p.onMinutes = Number(req.body.onMinutes) || 600;
     p.offMinutes = Number(req.body.offMinutes) || 300;
     p.loopCount = normLoops(req.body.loopCount);
+    applyTimerRandomFields(p, req.body);
   }
   save(list);
   for (const p of chosen) {
@@ -2415,7 +2455,7 @@ app.post('/api/profiles/timer', (req, res) => {
     if (ramState.get(p.id)?.restarting) continue;
     if (!p.timerOn) timers.delete(p.id);
     else if (running.has(p.id)) startTimer(p, (t && t.loop) || 1); // langsung berlaku
-    else if (t) timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300), loop: t.loop || 1, maxLoops: p.loopCount });
+    else if (t) { const rd = randomDelayMinutes(p, 'open'); timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: p.loopCount }); }
   }
   res.json({ updated: chosen.length });
 });
@@ -2603,6 +2643,7 @@ app.post('/api/profiles', (req, res) => {
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   p.ramMode = normRamMode(p.ramMode, '');
   applyMacroFields(p, p); // normalisasi boolean makro + judul (bawaan OFF)
+  applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
@@ -2628,6 +2669,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
   applyMacroFields(patch, patch);
+  if (['randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
   if ('proxyServer' in patch || 'proxyUsername' in patch || 'proxyPassword' in patch || 'proxyProtocol' in patch) {
     try {
       const norm = normalizeProxyFields({ ...list[i], ...patch });
@@ -2662,7 +2704,7 @@ app.put('/api/profiles/:id', (req, res) => {
 app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
-  timers.delete(id); ramState.delete(id);
+  timers.delete(id); pendingActions.delete(id); ramState.delete(id);
   { const ms = macroState.get(id); if (ms && ms.timer) clearTimeout(ms.timer); macroState.delete(id); }
   if (running.has(id)) await running.get(id).close().catch(() => {});
   save(load().filter((p) => p.id !== id));
@@ -2952,21 +2994,85 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   }
 });
 
+async function doStartProfile(p) {
+  if (manualRunning.has(p.id)) { const e = new Error('Tutup jendela Login Manual dulu sebelum klik Start.'); e.status = 409; throw e; }
+  const ctx = await launch(p);
+  { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
+  startTimer(p);
+  { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
+  if (ctx.geo) {
+    const list = load();
+    const i = list.findIndex((x) => x.id === p.id);
+    if (i >= 0) { list[i].lastGeo = ctx.geo; save(list); }
+  }
+  return ctx.geo || null;
+}
+async function doStopProfile(id) {
+  timers.delete(id);
+  { const ms = macroState.get(id); if (ms && ms.timer) { clearTimeout(ms.timer); ms.timer = null; } }
+  { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
+  const ctx = running.get(id);
+  if (ctx) { await saveCookiesNow(id); await ctx.close().catch(() => {}); }
+  running.delete(id);
+  const man = manualRunning.get(id);
+  if (man) {
+    try { man.proc.kill(); } catch (e) {}
+    await man.cleanup().catch(() => {});
+    manualRunning.delete(id);
+  }
+}
+
+// Start/Stop massal ber-jeda acak: tiap profil menunggu jeda acak
+// sendiri (range buka untuk Start, range tutup untuk Stop, dalam
+// menit) lalu dieksekusi berurutan sesuai waktu jatuh temponya, jadi
+// tidak serentak. Range 0-0 = langsung (tetap berurutan). Aksi
+// pending tampil di Status dan batal bila user klik Start/Stop
+// manual profil itu, menghapus profil, atau menjadwalkan aksi
+// massal berlawanan.
+app.post('/api/profiles/bulk-action', (req, res) => {
+  const action = req.body && req.body.action;
+  if (action !== 'start' && action !== 'stop') return res.status(400).json({ error: 'Aksi tidak dikenal' });
+  const list = load();
+  const scheduled = [];
+  let skipped = 0;
+  for (const id of idsOf(req)) {
+    const prof = list.find((x) => x.id === id);
+    if (!prof) { skipped++; continue; }
+    if (action === 'start' && (running.has(id) || manualRunning.has(id))) { skipped++; continue; }
+    if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
+    const delayMin = randomDelayMinutes(prof, action === 'start' ? 'open' : 'close');
+    const entry = { action, delayMin, until: Date.now() + delayMin * 60000, token: crypto.randomUUID() };
+    pendingActions.set(id, entry);
+    scheduled.push({ id, name: prof.name, delayMin, until: entry.until, token: entry.token });
+  }
+  scheduled.sort((a, b) => a.until - b.until);
+  (async () => {
+    for (const item of scheduled) {
+      const wait = item.until - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const cur = pendingActions.get(item.id);
+      if (!cur || cur.token !== item.token) continue; // dibatalkan manual / diganti aksi lain
+      pendingActions.delete(item.id);
+      try {
+        if (action === 'start') {
+          const prof = load().find((x) => x.id === item.id);
+          if (prof && !running.has(item.id)) await doStartProfile(prof);
+        } else {
+          await doStopProfile(item.id);
+        }
+      } catch (e) { console.error('Aksi massal', action, item.name, e.message); }
+    }
+  })().catch((e) => console.error('Aksi massal', e));
+  res.json({ scheduled: scheduled.map(({ token, ...rest }) => rest), skipped });
+});
+
 app.post('/api/profiles/:id/start', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
-  if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Tutup jendela Login Manual dulu sebelum klik Start.' });
+  pendingActions.delete(p.id); // Start manual: langsung, batalkan jeda massal
   try {
-    const ctx = await launch(p);
-    { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
-    startTimer(p);
-    { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
-    if (ctx.geo) {
-      const list = load();
-      const i = list.findIndex((x) => x.id === p.id);
-      if (i >= 0) { list[i].lastGeo = ctx.geo; save(list); }
-    }
-    res.json({ running: true, geo: ctx.geo || null });
+    const geo = await doStartProfile(p);
+    res.json({ running: true, geo });
   } catch (e) {
     const msg = String(e.message || e);
     if (/existing browser session|ProcessSingleton|SingletonLock|already in use/i.test(msg)) {
@@ -2975,23 +3081,13 @@ app.post('/api/profiles/:id/start', async (req, res) => {
           'Tutup jendela browser profil tersebut, atau akhiri proses "chrome.exe" milik Playwright lewat Task Manager (Ctrl+Shift+Esc), lalu klik Start lagi.',
       });
     }
-    res.status(500).json({ error: msg.split('\n')[0] });
+    res.status(e.status || 500).json({ error: msg.split('\n')[0] });
   }
 });
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
-  timers.delete(req.params.id);
-  { const ms = macroState.get(req.params.id); if (ms && ms.timer) { clearTimeout(ms.timer); ms.timer = null; } }
-  { const st = ramState.get(req.params.id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
-  const ctx = running.get(req.params.id);
-  if (ctx) { await saveCookiesNow(req.params.id); await ctx.close().catch(() => {}); }
-  running.delete(req.params.id);
-  const man = manualRunning.get(req.params.id);
-  if (man) {
-    try { man.proc.kill(); } catch (e) {}
-    await man.cleanup().catch(() => {});
-    manualRunning.delete(req.params.id);
-  }
+  pendingActions.delete(req.params.id); // Stop manual: langsung, batalkan jeda massal
+  await doStopProfile(req.params.id);
   res.json({ running: false });
 });
 
@@ -3123,6 +3219,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     const { running: _r, cookieCount: _c, ...prof } = raw;
     prof.browser = normBrowser(prof.browser);
     prof.browserLock = normBrowser(prof.browserLock); // nilai tak dikenal -> tidak terkunci
+    applyTimerRandomFields(prof, prof); // backup lama tanpa field acak -> 0-0
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
     const ck = b.cookies && b.cookies[prof.id];

@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Timer acak buka/tutup (menit)
+- Isian manual baru per profil di Edit Profil → Timer & Lainnya dan
+  popup ⏱ Timer massal: **Random buka dari–sampai (menit)** dan
+  **Random tutup dari–sampai (menit)**, boleh desimal, bawaan
+  0–0 = mati (perilaku lama tetap).
+- Jeda acak ditambahkan ke Nyala/Jeda timer, tiap profil mengundi
+  sendiri, jadi buka/tutup tidak serentak. Start/Stop massal memakai
+  range yang sama sebagai jeda sebelum aksi; Start/Stop manual satu
+  profil tetap langsung dan membatalkan jeda pending. Status
+  menampilkan jeda acak terpilih + hitung mundur. Ikut clone dan
+  Backup/Restore.
+- Perlu dites di RDP: isi mis. buka 0–5 / tutup 0–5 menit untuk
+  beberapa profil, Start massal dan timer looping, pastikan
+  buka/tutup menyebar; klik Stop manual saat jeda pending dan
+  pastikan profil tidak jadi terbuka.
+
 ### run.bat: error tidak lagi menutup diam-diam + run.log
 - `run.bat` ditulis ulang lebih sederhana dan tahan gagal: folder
   `data/` dibuat di awal, unduhan Node.js memakai curl.exe dengan
