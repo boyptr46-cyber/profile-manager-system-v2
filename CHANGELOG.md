@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### run.bat: error tidak lagi menutup diam-diam + run.log
+- `run.bat` ditulis ulang lebih sederhana dan tahan gagal: folder
+  `data/` dibuat di awal, unduhan Node.js memakai curl.exe dengan
+  fallback PowerShell TLS 1.2, dan setiap kegagalan menampilkan
+  pesan error berbahasa Indonesia lalu `pause` (jendela tidak
+  menutup sendiri). Semua langkah dicatat ke `run.log` di folder
+  aplikasi; kirim file itu bila install gagal.
+- `hidden.vbs` kini memakai `.node\node.exe` secara eksplisit bila
+  ada, jadi server tidak bergantung pada PATH.
+- Bila aplikasi tidak terbuka setelah `run.bat`, cek `run.log`
+  dan `data\server.log`.
+
 ### run.bat sekali klik: Node.js + Chromium otomatis
 - `run.bat` kini mengecek Node.js (folder portable `.node/`, Program
   Files, lalu PATH). Bila belum ada, Node.js LTS portable resmi

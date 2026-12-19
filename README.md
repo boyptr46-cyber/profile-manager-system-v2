@@ -15,6 +15,9 @@ dari nodejs.org ke folder `.node/` (tanpa admin/installer), lalu memasang
 paket npm dan Chromium Playwright (`npx --yes`, prompt dijawab otomatis).
 Bila Node.js/paket/Chromium sudah terpasang, langkah itu dilewati.
 Aplikasi terbuka sebagai jendela sendiri; menutup jendela mematikan server.
+Bila ada error, jendela `run.bat` tidak menutup sendiri dan langkahnya
+dicatat di `run.log` di folder aplikasi (kirim file itu untuk dibantu cek);
+log server ada di `data\server.log`.
 
 ## Renovasi v2
 

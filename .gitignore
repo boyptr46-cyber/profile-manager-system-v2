@@ -14,3 +14,4 @@ profile-manager-backup-*.json
 *cookies*.json
 *cookies*.txt
 .node/
+run.log
