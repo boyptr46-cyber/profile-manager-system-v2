@@ -2728,7 +2728,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 24;
+const SERVER_VERSION = 25;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2779,14 +2779,10 @@ app.get('/api/app/update/check', async (req, res) => {
   }
   let localSha = '';
   try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
-  // Ada update bila versi remote lebih tinggi ATAU commit main berbeda
-  // dari commit lokal yang tercatat. Bila versi tidak terbaca dan commit
-  // lokal belum tercatat (instalasi ZIP manual), anggap ada update agar
-  // user tidak mentok di "mengecek lalu batal" — menerapkan versi yang
-  // sama pun aman (backup dulu, data tidak disentuh).
-  const updateAvailable = (remoteVersion != null && remoteVersion > SERVER_VERSION)
-    || !!(latestSha && localSha && latestSha !== localSha)
-    || (remoteVersion == null && !!latestSha && !localSha);
+  // Ada update HANYA bila versi remote lebih tinggi dari versi lokal.
+  // Commit berbeda tapi versi sama/lebih lama (catatan commit lokal basi)
+  // tidak boleh memunculkan banner "versi 24 (sekarang versi 24)".
+  const updateAvailable = remoteVersion != null && remoteVersion > SERVER_VERSION;
   res.json({
     currentVersion: SERVER_VERSION, remoteVersion,
     localSha: localSha.slice(0, 7), latestSha: latestSha.slice(0, 7),

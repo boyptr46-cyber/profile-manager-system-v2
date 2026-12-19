@@ -5,7 +5,7 @@ Dashboard kini berbranding **Profile Manager Versi 2** dengan header terkelompok
 dan toolbar aksi massal yang rapi. Semua opsi tampilan lama tetap ada dan bisa dikombinasikan:
 8 tema warna (Dark, Light, Ocean, Purple, Forest, Sunset, Midnight, Rose) dan
 5 tata letak (Tabel Klasik, Ringkas/Compact, Kartu Grid, Sidebar Negara, Minimalis)
-lewat tombol 🎨 Tampilan.
+lewat tombol 🎨 Tampilan. Di dialog yang sama ada **✏️ Edit Tata Letak Header**: posisi bar statistik (kiri/tengah), 1 atau 2 baris, ukuran huruf statistik, tampil/sembunyi chip negara & tombol Update, dan warna banner update (hijau/kuning) — langsung berlaku, tersimpan di browser ini, ada tombol Reset.
 Dialog Edit Profil/Profil Baru memakai **5 tab** di atas: Umum, Browser & Fingerprint,
 Proxy & Jaringan, Ekstensi & Data, dan Timer & Lainnya. Semua field lama ada di salah
 satu tab; tombol Simpan/Batal selalu terlihat di footer dan Simpan membaca semua tab.
@@ -39,8 +39,12 @@ log server ada di `data\server.log`.
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
      dibuka + tiap 45 menit): **tidak ada update = tidak ada notifikasi**;
-     tombolnya **abu-abu** bila sudah terbaru; ada update = tombol + banner **kuning** `⬆ Update tersedia ke versi X` dengan tombol
-     **[Update sekarang] [Nanti]** (Nanti menyembunyikan banner untuk versi
+     tombolnya **abu-abu** bila sudah terbaru; ada update = banner satu baris
+     **hijau lembut** `⬆ Update tersedia ke versi X` dengan tombol
+     **[Update sekarang] [Nanti]** dan tombol header disembunyikan selama
+     banner tampil (cukup banner saja). Update hanya dianggap ada bila versi
+     remote lebih tinggi — commit berbeda dengan versi sama tidak memunculkan
+     banner. (Nanti menyembunyikan banner untuk versi
      itu, muncul lagi bila ada versi lebih baru). Klik manual tombolnya
      memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
      dulu (tidak pernah update diam-diam),

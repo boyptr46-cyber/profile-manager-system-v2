@@ -73,6 +73,25 @@
   #statsBar b { color:var(--txt); font-weight:600; }
   #statsBar .hot { color:var(--warn); font-weight:700; }
   #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:flex-start; }
+  #statsBar[data-align="center"] { align-items:center; text-align:center; }
+  #statsBar[data-align="center"] .srow, #statsBar[data-align="center"] .ccounts { justify-content:center; }
+  #statsBar[data-rows="1"] { flex-direction:row; flex-wrap:wrap; gap:3px 14px; }
+  #statsBar[data-size="medium"] { font-size:13px; }
+  #statsBar[data-size="medium"] .cbadge { font-size:11.5px; }
+  /* Banner update: satu baris ringkas, hijau lembut (atau kuning via Edit tata letak) */
+  #appUpdateBanner { display:none; padding:6px 16px; font-size:13px; font-weight:600; align-items:center; justify-content:center; text-align:center; gap:10px; flex-wrap:nowrap; }
+  #appUpdateBanner.green { background:#bfe8cc; color:#123d22; border-bottom:1px solid #6fbf8a; }
+  #appUpdateBanner.yellow { background:#f7d774; color:#3a2e00; border-bottom:1px solid #d9a514; }
+  #appUpdateBannerText { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #appUpdateBanner button { flex:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12.5px; }
+  #appUpdateNowBtn { border:0; font-weight:700; }
+  #appUpdateBanner.green #appUpdateNowBtn { background:#14532d; color:#d9f7e3; }
+  #appUpdateBanner.yellow #appUpdateNowBtn { background:#3a2e00; color:#f7d774; }
+  #appUpdateLaterBtn { background:transparent; border:1px solid currentColor; color:inherit; }
+  .lay-edit { display:grid; grid-template-columns:1fr 1fr; gap:8px 14px; margin-top:8px; }
+  .lay-edit label { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; color:var(--txt); font-size:12.5px; }
+  .lay-edit select { padding:4px 8px; font-size:12.5px; }
+  @media (max-width:560px) { .lay-edit { grid-template-columns:1fr; } }
   /* Banner + tombol update kuning lembut saat ada versi baru */
   #appUpdateBtn:not(.has-update) { background:transparent; border-color:var(--line); color:var(--mut); }
   #appUpdateBtn.has-update { background:#f2c94c; border-color:#d9a514; color:#3a2e00; font-weight:700; }
@@ -278,10 +297,10 @@
 <body>
 <div id="toast"></div>
 <div id="oldSrv" style="display:none;background:#b42318;color:#fff;padding:10px 24px;font-weight:600">⚠ Server lama masih berjalan di latar belakang (versi tidak cocok), jadi fitur baru/acak tidak bekerja. Tutup aplikasi, buka Task Manager → akhiri semua "Node.js JavaScript Runtime" &amp; "chrome/chromium", lalu jalankan run.bat lagi.</div>
-<div id="appUpdateBanner" style="display:none;background:#f7d774;color:#3a2e00;padding:10px 24px;font-weight:600;align-items:center;justify-content:center;text-align:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #d9a514">
+<div id="appUpdateBanner" class="green">
   <span id="appUpdateBannerText"></span>
-  <button type="button" id="appUpdateNowBtn" style="background:#3a2e00;color:#f7d774;border:0;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer">Update sekarang</button>
-  <button type="button" id="appUpdateLaterBtn" style="background:transparent;color:#3a2e00;border:1px solid rgba(58,46,0,.55);padding:6px 14px;border-radius:6px;cursor:pointer">Nanti</button>
+  <button type="button" id="appUpdateNowBtn">Update sekarang</button>
+  <button type="button" id="appUpdateLaterBtn">Nanti</button>
 </div>
 <header>
   <div class="brand">
@@ -703,6 +722,30 @@ function applyLook(theme, layout) {
 }
 applyLook(curTheme, curLayout);
 
+// ---- Edit tata letak header (diatur sendiri, tersimpan di browser ini) ----
+const HEADER_LAYOUT_DEFAULTS = { statsAlign:'left', statsRows:2, showChips:true, showUpdateBtn:true, statsSize:'small', bannerColor:'green' };
+let headerLayout = { ...HEADER_LAYOUT_DEFAULTS };
+try { Object.assign(headerLayout, JSON.parse(localStorage.getItem('pm-header-layout') || '{}')); } catch (e) {}
+if (!['left','center'].includes(headerLayout.statsAlign)) headerLayout.statsAlign = 'left';
+headerLayout.statsRows = Number(headerLayout.statsRows) === 1 ? 1 : 2;
+if (!['small','medium'].includes(headerLayout.statsSize)) headerLayout.statsSize = 'small';
+if (!['green','yellow'].includes(headerLayout.bannerColor)) headerLayout.bannerColor = 'green';
+let appUpdateBannerVisible = false;
+function syncUpdateBtnVisibility() {
+  const b = $('#appUpdateBtn'); if (!b) return;
+  // Ada banner update = tombol header disembunyikan, cukup banner saja.
+  b.style.display = (appUpdateBannerVisible || !headerLayout.showUpdateBtn) ? 'none' : '';
+}
+function applyHeaderLayout() {
+  localStorage.setItem('pm-header-layout', JSON.stringify(headerLayout));
+  const bar = $('#statsBar');
+  if (bar) { bar.dataset.align = headerLayout.statsAlign; bar.dataset.rows = headerLayout.statsRows; bar.dataset.size = headerLayout.statsSize; }
+  const banner = $('#appUpdateBanner');
+  if (banner) { banner.classList.toggle('green', headerLayout.bannerColor === 'green'); banner.classList.toggle('yellow', headerLayout.bannerColor === 'yellow'); }
+  syncUpdateBtnVisibility();
+  if (typeof renderStats === 'function') renderStats();
+}
+
 function openLookDlg() {
   const d = document.createElement('dialog');
   d.style.width = '580px';
@@ -719,15 +762,31 @@ function openLookDlg() {
       <div class="lay-grid">${LAYOUTS.map(([id, title, desc]) =>
         `<button type="button" class="lay-card ${curLayout === id ? 'active' : ''}" data-ly="${id}"><b>${title}${curLayout === id ? ' ✓' : ''}</b><span>${desc}</span></button>`
       ).join('')}</div>
-      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button type="button" data-v="0">Selesai</button></div>`;
+      <div class="mut" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-top:12px">✏️ Edit Tata Letak Header</div>
+      <div class="lay-edit">
+        <label>Posisi bar statistik <select data-hl="statsAlign"><option value="left"${headerLayout.statsAlign==='left'?' selected':''}>Kiri</option><option value="center"${headerLayout.statsAlign==='center'?' selected':''}>Tengah</option></select></label>
+        <label>Bar statistik <select data-hl="statsRows"><option value="2"${headerLayout.statsRows===2?' selected':''}>2 baris</option><option value="1"${headerLayout.statsRows===1?' selected':''}>1 baris</option></select></label>
+        <label>Ukuran huruf statistik <select data-hl="statsSize"><option value="small"${headerLayout.statsSize==='small'?' selected':''}>Kecil</option><option value="medium"${headerLayout.statsSize==='medium'?' selected':''}>Sedang</option></select></label>
+        <label>Warna banner update <select data-hl="bannerColor"><option value="green"${headerLayout.bannerColor==='green'?' selected':''}>Hijau</option><option value="yellow"${headerLayout.bannerColor==='yellow'?' selected':''}>Kuning</option></select></label>
+        <label>Tampilkan chip negara <input type="checkbox" data-hl="showChips"${headerLayout.showChips?' checked':''}></label>
+        <label>Tampilkan tombol Update <input type="checkbox" data-hl="showUpdateBtn"${headerLayout.showUpdateBtn?' checked':''}></label>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:14px"><button type="button" class="sec" data-hl-reset="1">↺ Reset tata letak</button><button type="button" data-v="0">Selesai</button></div>`;
   };
   renderLook();
+  d.onchange = (e) => {
+    const el = e.target.closest('[data-hl]'); if (!el) return;
+    const k = el.dataset.hl;
+    headerLayout[k] = el.type === 'checkbox' ? el.checked : (k === 'statsRows' ? Number(el.value) : el.value);
+    applyHeaderLayout();
+  };
   const close = () => { d.close(); d.remove(); };
   d.onclick = (e) => {
     const th = e.target.closest('[data-th]');
     if (th) { applyLook(th.dataset.th, null); renderLook(); return; }
     const ly = e.target.closest('[data-ly]');
     if (ly) { applyLook(null, ly.dataset.ly); renderLook(); return; }
+    if (e.target.closest('[data-hl-reset]')) { headerLayout = { ...HEADER_LAYOUT_DEFAULTS }; applyHeaderLayout(); renderLook(); return; }
     if (e.target.dataset && e.target.dataset.v === '0') close();
   };
   d.oncancel = () => d.remove();
@@ -873,7 +932,7 @@ function renderStats() {
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
     `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
-    (chips ? `<span class="srow ccounts">${chips}</span>` : '');
+    (chips && headerLayout.showChips ? `<span class="srow ccounts">${chips}</span>` : '');
 }
 let statsPolling = false;
 async function pollStats() {
@@ -2231,15 +2290,17 @@ async function appUpdateCheck(manual) {
   const c = await api('/api/app/update/check', 'GET', null, 25000);
   appUpdateInfo = c;
   const banner = $('#appUpdateBanner');
-  $('#appUpdateBtn').classList.toggle('has-update', !!c.updateAvailable);
-  if (!c.updateAvailable) { banner.style.display = 'none'; return c; }
+  // Versi sama/lebih lama tidak pernah dianggap update, walau commit beda.
+  const available = !!c.updateAvailable && c.remoteVersion != null && c.remoteVersion > c.currentVersion;
+  $('#appUpdateBtn').classList.toggle('has-update', available);
+  if (!available) { banner.style.display = 'none'; appUpdateBannerVisible = false; syncUpdateBtnVisibility(); return { ...c, updateAvailable:false }; }
   const snoozed = localStorage.getItem('pmUpdateSnooze');
-  if (manual || snoozed !== String(c.remoteVersion || c.latestSha)) {
-    $('#appUpdateBannerText').textContent =
-      `⬆ Update tersedia ke versi ${c.remoteVersion || '?'} (sekarang versi ${c.currentVersion})`;
-    banner.style.display = 'flex';
-  }
-  return c;
+  if (manual || snoozed !== String(c.remoteVersion)) {
+    $('#appUpdateBannerText').textContent = `⬆ Update tersedia ke versi ${c.remoteVersion}`;
+    banner.style.display = 'flex'; appUpdateBannerVisible = true;
+  } else { banner.style.display = 'none'; appUpdateBannerVisible = false; }
+  syncUpdateBtnVisibility();
+  return { ...c, updateAvailable:true };
 }
 async function appUpdateFlow(manual) {
   const b = $('#appUpdateBtn'); b.disabled = true; b.textContent = '⬆ Mengecek…';
@@ -2281,8 +2342,9 @@ $('#appUpdateBtn').onclick = () => appUpdateFlow(true);
 $('#appUpdateNowBtn').onclick = () => appUpdateFlow(true);
 $('#appUpdateLaterBtn').onclick = () => {
   if (appUpdateInfo) localStorage.setItem('pmUpdateSnooze', String(appUpdateInfo.remoteVersion || appUpdateInfo.latestSha));
-  $('#appUpdateBanner').style.display = 'none';
+  $('#appUpdateBanner').style.display = 'none'; appUpdateBannerVisible = false; syncUpdateBtnVisibility();
 };
+applyHeaderLayout();
 // Cek diam-diam saat dashboard dibuka + tiap 45 menit; gagal/offline =
 // diam saja, tidak ada notifikasi.
 appUpdateCheck(false).catch(() => {});

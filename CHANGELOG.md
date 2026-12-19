@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Banner update hijau + Edit tata letak header
+- Perbaikan banner "Update tersedia ke versi 24 (sekarang versi 24)":
+  update hanya dianggap ada bila versi remote **lebih tinggi** dari versi
+  lokal; commit berbeda dengan versi sama tidak lagi memunculkan banner.
+- Banner update sekarang **hijau lembut, satu baris ringkas**
+  `⬆ Update tersedia ke versi X [Update sekarang] [Nanti]`, dan selama
+  banner tampil tombol **Update aplikasi** di header disembunyikan (cukup
+  banner saja). Tidak ada update = tidak ada banner, tombol abu-abu.
+- **✏️ Edit Tata Letak Header** di dialog 🎨 Tampilan: posisi bar statistik
+  kiri/tengah, 1/2 baris, ukuran huruf statistik kecil/sedang, tampil/
+  sembunyi chip negara & tombol Update, warna banner hijau/kuning. Langsung
+  berlaku (live preview), tersimpan di browser ini, ada tombol Reset.
+- SERVER_VERSION 25.
+
 ### Perbaikan tombol Update aplikasi
 - Klik **⬆ Update aplikasi** yang terasa "mengecek lalu batal": cek versi
   sekarang paralel dari GitHub API + raw dengan cache-bust (satu sumber
