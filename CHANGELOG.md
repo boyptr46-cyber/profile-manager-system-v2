@@ -5,6 +5,21 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Bar statistik pindah ke bawah header + warna negara lebih lembut
+- Bar statistik kecil (profil aktif, CPU %, RAM %, chip negara)
+  dipindah ke **tepat di bawah header**, rapat tanpa ruang kosong
+  besar, di atas pill negara.
+- Warna negara dibuat **lembut/tidak mencolok** (palet desaturated,
+  latar chip sangat tipis, tanpa glow) di chip statistik, pill,
+  judul grup, dan badge baris profil; negara aktif tetap bisa
+  dibedakan, yang tidak aktif abu-abu.
+- Chip statistik & badge profil tidak lagi memakai emoji bendera
+  (di Windows tampil sebagai huruf sehingga terlihat dobel,
+  mis. `DE DE 0`) — diganti titik warna kecil + kode negara.
+- Nama negara beda/typo (mis. `sweeden`) otomatis digabung ke
+  kode negaranya (`SE`) di tampilan/grup, data profil tidak diubah.
+- SERVER_VERSION 15.
+
 ### Cek proxy tampil ms HTTP + SOCKS5 sekaligus
 - Cek proxy (dialog **Set proxy massal** dan Edit Profil) sekarang
   menguji **HTTP dan SOCKS5 paralel** dan menampilkan ms keduanya

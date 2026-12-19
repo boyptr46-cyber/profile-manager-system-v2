@@ -108,17 +108,19 @@ Edge/browser lain:
 
 ## Statistik dashboard & warna negara aktif
 
-- Di atas daftar profil ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
+- Tepat di bawah header ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
   RAM 62% (12,4/20,0 GB)**, diikuti chip jumlah profil aktif per negara
-  (mis. `DE 5`, `FR 3`). CPU/RAM adalah beban seluruh mesin/VM tempat
-  aplikasi jalan, diperbarui tiap 4 detik; di atas 85% angkanya berwarna
-  peringatan.
-- Tiap negara berwarna beda (DE oranye, FR biru, GB ungu, SG pink,
-  SE cyan, ID hijau, dst). Negara tampil berwarna bila minimal 1
+  (mis. `DE 5`, `FR 3`, titik warna kecil — tanpa emoji bendera yang di
+  Windows tampil sebagai huruf dobel). CPU/RAM adalah beban seluruh
+  mesin/VM tempat aplikasi jalan, diperbarui tiap 4 detik; di atas 85%
+  angkanya berwarna peringatan.
+- Tiap negara berwarna beda tapi lembut/tidak mencolok. Negara tampil
+  berwarna bila minimal 1
   profilnya aktif — walau profil lain di negara itu mati — dan abu-abu
   bila tidak ada yang aktif. Warna yang sama dipakai di chip statistik,
   pill negara (angka aktif/total), judul grup, dan badge negara di baris
-  profil.
+  profil. Nama negara yang tertulis beda/typo (mis. `sweeden`) otomatis
+  digabung ke kodenya (`SE`) di tampilan, tanpa mengubah data profil.
 
 ## Auto refresh dashboard
 
