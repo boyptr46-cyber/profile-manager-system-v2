@@ -91,6 +91,10 @@
   .cbadge .cdot { width:6px; height:6px; border-radius:50%; background:var(--mut); opacity:.4; flex:none; }
   .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,var(--txt)); border-color:color-mix(in srgb,var(--cc) 38%,transparent); background:color-mix(in srgb,var(--cc) 9%,transparent); }
   .cbadge.on .cdot { background:var(--cc); opacity:.85; }
+  /* Badge akun Spotify per profil: kecil, sebaris nama + badge negara, warna lembut */
+  .spbadge { display:inline-flex; align-items:center; font-size:10.5px; font-weight:600; padding:1px 7px; margin-left:6px; border-radius:999px; border:1px solid var(--line); color:var(--mut); white-space:nowrap; vertical-align:1px; }
+  .spbadge.in { color:color-mix(in srgb,var(--ok) 78%,var(--txt)); border-color:color-mix(in srgb,var(--ok) 40%,transparent); background:color-mix(in srgb,var(--ok) 10%,transparent); }
+  .spbadge.out { color:color-mix(in srgb,var(--warn) 82%,var(--txt)); border-color:color-mix(in srgb,var(--warn) 42%,transparent); background:color-mix(in srgb,var(--warn) 10%,transparent); }
   [data-theme="light"] .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,#000); }
   .cpill .cdot { width:7px; height:7px; border-radius:50%; background:var(--mut); opacity:.45; flex:none; }
   .cpill.has-active:not(.active) { border-color:color-mix(in srgb,var(--cc) 40%,transparent); color:color-mix(in srgb,var(--cc) 72%,var(--txt)); font-weight:600; }
@@ -1042,7 +1046,11 @@ function renderStats() {
   const gb = (n) => (n / 1073741824).toFixed(1).replace('.', ',');
   const cpu = lastStats && lastStats.cpuPct != null ? lastStats.cpuPct : null;
   const ram = lastStats ? lastStats.ramUsedPct : null;
+  const spIn = profiles.filter((p) => p.spotifyLogin && p.spotifyLogin.loggedIn).length;
+  const spOut = profiles.filter((p) => p.spotifyLogin && !p.spotifyLogin.loggedIn).length;
+  const spUnknown = profiles.length - spIn - spOut;
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
+    `<span title="Akun Spotify terdeteksi: ${spIn} sudah login, ${spOut} belum login${spUnknown ? `, ${spUnknown} belum diketahui` : ''}">🎧 <b>${spIn}</b> login · <b>${spOut}</b> belum</span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
     `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
     (chips && headerLayout.showChips ? `<span class="srow ccounts">${chips}</span>` : '');
@@ -1187,11 +1195,18 @@ function visibleProfiles() {
   if (activeCountry !== 'ALL' && map.has(activeCountry)) return map.get(activeCountry);
   return keys.flatMap((k) => map.get(k));
 }
+function spotifyLoginBadge(p) {
+  const sl = p.spotifyLogin;
+  const checked = sl && sl.checkedAt ? ` · terakhir dicek ${ago(sl.checkedAt)}` : '';
+  if (sl && sl.loggedIn) return `<span class="spbadge in" title="Akun Spotify terdeteksi sudah login di profil ini${checked}">🎧 Login</span>`;
+  if (sl && !sl.loggedIn) return `<span class="spbadge out" title="Akun Spotify terdeteksi belum login di profil ini${checked}">🎧 Belum login</span>`;
+  return `<span class="spbadge" title="Status login Spotify profil ini belum diketahui — Start profilnya sekali agar terdeteksi">🎧 ?</span>`;
+}
 function profileRow(p) {
   return `<tr>
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span><div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${spotifyLoginBadge(p)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>

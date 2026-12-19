@@ -358,6 +358,37 @@ function markMacroDone(id, sig, notFound) {
   save(list);
   return true;
 }
+// Status akun Spotify per profil untuk badge dashboard: ada (sudah
+// login) / belum / belum diketahui. Persisten di data profil (ikut
+// Backup/Restore; clone TIDAK mewarisi — akun bisa beda) supaya profil
+// berhenti tetap kelihatan status terakhirnya sesudah restart.
+// Hanya ada/tidak ada + waktu cek; email/nama akun tidak disimpan.
+const normSpotifyLogin = (v) => {
+  if (!v || typeof v !== 'object' || typeof v.loggedIn !== 'boolean') return null;
+  return { loggedIn: v.loggedIn, at: Number(v.at) > 0 ? Number(v.at) : 0 };
+};
+const spotifyLoginRuntime = new Map(); // id -> { loggedIn, at } cek live terakhir
+function noteSpotifyLogin(id, loggedIn) {
+  if (typeof loggedIn !== 'boolean' || !id) return;
+  const now = Date.now();
+  const rt = spotifyLoginRuntime.get(id);
+  spotifyLoginRuntime.set(id, { loggedIn, at: now });
+  // Tulis ke profiles.json hanya bila status berubah atau cek
+  // terakhir sudah >10 menit, agar watcher tidak menulis file terus.
+  if (rt && rt.loggedIn === loggedIn && now - rt.at < 600000) return;
+  try {
+    const list = load();
+    const prof = list.find((x) => x.id === id);
+    if (!prof) return;
+    const cur = normSpotifyLogin(prof.spotifyLogin);
+    if (cur && cur.loggedIn === loggedIn && now - cur.at < 600000) return;
+    prof.spotifyLogin = { loggedIn, at: now };
+    save(list);
+  } catch (e) { /* badge saja: gagal simpan tidak mengganggu makro */ }
+}
+const noteSpotifyLoginFromState = (id, state) => {
+  if (state && typeof state.loggedIn === 'boolean') noteSpotifyLogin(id, state.loggedIn);
+};
 function applyMacroFields(target, body) {
   if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
   if ('macroNonPause' in body) target.macroNonPause = !!body.macroNonPause;
@@ -370,6 +401,10 @@ function applyMacroFields(target, body) {
   if ('macroDone' in target) {
     const done = normMacroDone(target.macroDone);
     if (done) target.macroDone = done; else delete target.macroDone;
+  }
+  if ('spotifyLogin' in target) {
+    const sl = normSpotifyLogin(target.spotifyLogin);
+    if (sl) target.spotifyLogin = sl; else delete target.spotifyLogin;
   }
   return target;
 }
@@ -413,7 +448,7 @@ const randomDelayMinutes = (profile, kind) => {
 const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing, playStatus, initialEnsureFor }
 const macroStateOf = (id) => {
   let st = macroState.get(id);
-  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0 }; macroState.set(id, st); }
+  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0 }; macroState.set(id, st); }
   return st;
 };
 const ramStateOf = (id) => {
@@ -1657,6 +1692,7 @@ async function spotifyPageState(page) {
         || document.querySelector('[data-testid="now-playing-widget"] a[href*="/track/"]')
         || document.querySelector('footer a[href*="/track/"]');
       const loginBtn = document.querySelector('button[data-testid="login-button"], a[href*="accounts.spotify.com"]');
+      const userWidget = document.querySelector('[data-testid="user-widget-link"], [data-testid="user-widget-avatar"], button[aria-label*="account" i][data-testid], a[href*="/user/"] img');
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       const metaTitle = (navigator.mediaSession && navigator.mediaSession.metadata
         && navigator.mediaSession.metadata.title) || '';
@@ -1679,12 +1715,17 @@ async function spotifyPageState(page) {
         progress: Number.isFinite(progress) ? progress : null,
         positionText: posEl ? String(posEl.textContent || '').trim() : '',
         loggedOut: (!!loginBtn && !btn) || /accounts\.spotify\.com|\/login\b/i.test(location.href),
+        // Untuk badge akun: true = sudah login, false = belum,
+        // null = halaman masih loading, belum bisa dinilai.
+        loggedIn: /accounts\.spotify\.com|\/login\b/i.test(location.href) ? false
+          : (btn || userWidget) && !loginBtn ? true
+          : loginBtn && !btn ? false : null,
         hasSearchInput: !!document.querySelector('input[data-testid="search-input"]'),
         hasTrackRows: !!document.querySelector('main [data-testid="tracklist-row"]'),
       };
     });
   } catch (e) {
-    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, hasSearchInput: false, hasTrackRows: false };
+    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, hasSearchInput: false, hasTrackRows: false };
   }
 }
 async function dismissSpotifyOverlays(page) {
@@ -1912,6 +1953,8 @@ async function ensureShuffleLoop(page, id, profileName) {
   return { ...modes, ok };
 }
 const macroPlayNote = (id, playStatus, action, error) => {
+  if (playStatus === 'logged-out') noteSpotifyLogin(id, false);
+  else if (playStatus === 'playing') noteSpotifyLogin(id, true);
   const st = macroStateOf(id);
   st.playStatus = playStatus;
   st.playing = playStatus === 'playing' ? true : (playStatus === 'failed' || playStatus === 'logged-out' ? false : st.playing);
@@ -2393,6 +2436,7 @@ async function runSpotifyMacro(id, reason) {
       initial = await spotifyPageState(page);
     }
     st.playing = initial.playing;
+    noteSpotifyLoginFromState(id, initial);
     if (initial.loggedOut && wantArtistFlow) {
       st.loginSeen = false; st.loginStableSince = 0;
       if (reason === 'login') st.loginRetryAfter = Date.now() + 60000;
@@ -2564,22 +2608,31 @@ async function macroTick() {
     const profiles = load();
     for (const id of [...running.keys()]) {
       const profile = profiles.find((x) => x.id === id);
-      const cfg = macroSettings(profile || {});
-      if (!profile || !cfg.autoOn || (!cfg.nonPause && !cfg.shuffleLoop && !cfg.searchTitle)) continue;
+      if (!profile) continue;
+      const cfg = macroSettings(profile);
+      const macroActive = cfg.autoOn && (cfg.nonPause || cfg.shuffleLoop || cfg.searchTitle);
       const st = macroStateOf(id);
-      if (st.busy) continue;
+      if (st.busy) continue; // alur makro mencatat status loginnya sendiri
       const ctx = running.get(id);
       const page = ctx && ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
       if (!page || page.isClosed()) {
         // Tab lagi di halaman login/captcha Spotify: catat belum
-        // login, jangan ganggu proses login user.
+        // login (badge + transisi makro), jangan ganggu login user.
         if (ctx && ctx.pages().some((pg) => /accounts\.spotify\.com/i.test(pg.url() || ''))) {
+          noteSpotifyLogin(id, false);
           if (st.loginSeen === true) st.loginAttempts = 0;
           st.loginSeen = false; st.loginStableSince = 0;
         }
         continue;
       }
+      // Badge akun Spotify dicek untuk semua profil berjalan, makro
+      // OFF sekalipun (deteksi ringan saja, makro tidak dijalankan);
+      // profil tanpa makro aktif cukup dicek tiap 15 detik.
+      if (!macroActive && Date.now() - (st.lastLoginCheckAt || 0) < 15000) continue;
+      st.lastLoginCheckAt = Date.now();
       const state = await spotifyPageState(page);
+      noteSpotifyLoginFromState(id, state);
+      if (!macroActive) continue;
       st.playing = state.playing;
       if (state.loggedOut && !state.hasPlayer) {
         if (st.loginSeen === true) st.loginAttempts = 0; // transisi login baru nanti
@@ -3101,7 +3154,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 36;
+const SERVER_VERSION = 37;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3582,6 +3635,14 @@ const withStatus = (p) => {
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
     manualLogin: manualRunning.has(p.id),
+    // Badge akun Spotify: cek live terakhir bila ada, selain itu
+    // status persisten terakhir; null = belum diketahui.
+    spotifyLogin: (() => {
+      const rt = spotifyLoginRuntime.get(p.id);
+      const saved = normSpotifyLogin(p.spotifyLogin);
+      const cur = rt && (!saved || rt.at >= saved.at) ? rt : saved;
+      return cur ? { loggedIn: cur.loggedIn, checkedAt: cur.at ? new Date(cur.at).toISOString() : null } : null;
+    })(),
     startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
     cookieCount: readCookies(p.id).length,
     ram: {
@@ -3665,7 +3726,7 @@ app.post('/api/profiles/clone', (req, res) => {
     const src = list.find((x) => x.id === id);
     if (!src) continue;
     const nid = crypto.randomUUID();
-    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, ...rest } = src; // clone tidak mewarisi state selesai makro
+    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, spotifyLogin: _sl, ...rest } = src; // clone tidak mewarisi state selesai makro / status login Spotify
     made.push({ ...rest, requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
     if (!running.has(id) && fs.existsSync(from)) {

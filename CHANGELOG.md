@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Badge akun Spotify per profil
+- Di sebelah nama profil (sebaris badge negara) kini ada badge
+  kecil: **🎧 Login**
+  (hijau lembut, akun Spotify terdeteksi sudah login), **🎧 Belum
+  login** (oranye lembut), atau **🎧 ?** (belum diketahui). Bar
+  statistik juga menampilkan ringkasan `🎧 X login · Y belum`.
+- Profil berjalan dideteksi live dari tab Spotify-nya, makro OFF
+  sekalipun (deteksi ringan tiap 15 detik, makro tidak dijalankan).
+  Status terakhir disimpan persisten per profil, jadi profil
+  berhenti tetap kelihatan sesudah restart; arahkan kursor ke badge
+  untuk waktu cek terakhir. Ikut Backup/Restore, clone profil mulai
+  dari belum diketahui. Email/nama akun tidak ditampilkan/disimpan.
+- Jendela Login Manual adalah browser eksternal tanpa akses
+  halaman, jadi badge-nya memakai status terakhir dan diperbarui
+  saat profil di-Start berikutnya.
+- SERVER_VERSION 37.
+
 ### Patokan makro: isi Liked Songs sebenarnya
 - Mode daftar lagu spesifik kini membaca **Liked Songs**
   (`/collection/tracks`, termasuk virtual scroll secukupnya) sebagai
