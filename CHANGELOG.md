@@ -5,6 +5,25 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Pengaman wajib proxy (anti bocor IP)
+- Ceklis baru **🛡 Wajib proxy** (Edit Profil → Proxy & Jaringan +
+  dialog Set proxy massal), **bawaan ON** untuk semua profil —
+  termasuk profil lama, backup lama, dan restore cookie yang
+  proxy-nya kosong (field tidak ada = ON). Profil Direct lama
+  yang mau tetap Direct: matikan ceklisnya.
+- Wajib proxy + proxy kosong = Start diblokir server-side di
+  semua jalur: manual, massal (dilewati + nama/alasan dilaporkan),
+  timer, rotasi negara, restart clean RAM, Login Manual. Baris
+  profil menampilkan ⚠ proxy kosong — Start diblokir.
+- Proxy terisi tapi mati/expired tidak fallback Direct: Start
+  massal pre-check proxy paralel (5 sekaligus, timeout 8
+  detik/profil) dan melewati yang mati; jalur lain gagal di cek
+  geo lewat proxy sebelum browser dibuka, dengan pesan
+  "proxy tidak bisa konek (mungkin mati/habis masa aktif)".
+- Kill switch tetap menghapus timer saat menghentikan profil,
+  jadi profil tidak hidup lagi lewat Direct.
+- Ikut tersimpan, clone, dan Backup/Restore. SERVER_VERSION 11.
+
 ### Makro Spotify: play lebih bandel + Shuffle/Looping + daftar lagu spesifik
 - Perbaikan "dibuka tapi tidak play" di sebagian profil: browser
   kini dibuka dengan `--autoplay-policy=no-user-gesture-required`

@@ -215,6 +215,23 @@ untuk semua bila hanya satu baris), dan proxy yang gagal cek tidak disimpan
 tanpa persetujuan. Password proxy tetap terenkripsi at-rest dan tidak pernah
 ditampilkan plaintext. Proxy lama tanpa pilihan protokol dianggap HTTP.
 
+**Pengaman wajib proxy (anti bocor IP):** ceklis **🛡 Wajib proxy** di Edit
+Profil → Proxy & Jaringan, **bawaan ON** — termasuk profil lama, hasil
+restore backup lama, dan profil restore cookie yang proxy-nya kosong
+(field tidak ada = ON). Selama wajib proxy ON dan proxy kosong, profil
+**tidak bisa dibuka sama sekali**: Start manual, Start massal (dilewati +
+dilaporkan namanya), timer, rotasi negara, restart clean RAM, dan Login
+Manual semua diblokir server-side dengan pesan jelas; baris profil
+menampilkan **⚠ proxy kosong — Start diblokir**. Profil yang memang mau
+Direct: matikan ceklis itu. Di dialog **Set proxy massal** ada ceklis yang
+sama untuk profil terpilih. Proxy terisi tapi **mati/habis masa aktif**
+juga tidak pernah fallback ke Direct: Start massal mengecek proxy dulu
+(paralel 5 sekaligus, timeout 8 detik/profil) dan melewati yang mati,
+sedangkan Start manual/timer/rotasi/clean RAM mengecek lewat deteksi geo
+melalui proxy sebelum browser dibuka — gagal = Start diblokir, browser
+tidak dibuka, IP asli tidak bocor. Kill switch yang menghentikan profil
+karena proxy mati juga menghapus timer-nya, jadi tidak hidup lagi sendiri.
+
 ### Profil fresh + proxy langsung dituduh bot
 
 Sebagian penyebabnya dari kode dan sudah dikurangi: flag otomasi Playwright

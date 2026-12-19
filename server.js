@@ -117,12 +117,35 @@ const running = new Map(); // id -> BrowserContext
 const manualRunning = new Map(); // id -> { proc, cleanup }
 const timers = new Map(); // id -> { phase: 'on'|'off', until, busy, randomDelayMin }
 const pendingActions = new Map(); // id -> { action: 'start'|'stop', until, delayMin, token } (Start/Stop massal ber-jeda acak)
+const proxyBlockState = new Map(); // id -> { at, reason } Start terakhir diblokir pengaman wajib proxy
+
+// ---------- Pengaman wajib proxy (anti bocor IP) ----------
+// requireProxy bawaan ON: field tidak ada (profil lama / backup lama /
+// hasil restore cookie) dianggap ON. Profil wajib proxy yang proxy-nya
+// kosong TIDAK boleh dibuka sama sekali (Start manual/massal, timer,
+// rotasi, restart clean RAM, Login Manual) agar IP asli PC/RDP tidak
+// terlihat situs. Profil yang memang mau Direct: matikan ceklis
+// "Wajib proxy" di Edit Profil -> Proxy & Jaringan.
+const requireProxyOf = (p) => !p || p.requireProxy !== false;
+const proxyGuardBlocked = (p) => requireProxyOf(p) && !String((p && p.proxyServer) || '').trim();
+function proxyGuardError(p) {
+  const e = new Error(`Start diblokir: profil "${(p && p.name) || ''}" wajib proxy tapi proxy-nya masih kosong, IP asli bisa bocor. Isi proxy dulu (Edit Profil -> Proxy & Jaringan), atau matikan ceklis "Wajib proxy" di sana kalau memang mau Direct.`);
+  e.status = 409; e.code = 'PROXY_REQUIRED';
+  return e;
+}
+function assertProxyAllowed(p) {
+  if (proxyGuardBlocked(p)) {
+    proxyBlockState.set(p.id, { at: Date.now(), reason: proxyGuardError(p).message });
+    throw proxyGuardError(p);
+  }
+  proxyBlockState.delete(p.id);
+}
 
 const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -1214,6 +1237,7 @@ const applyZoomToPage = async (pg, z) => {
 };
 
 async function launch(profile, opts = {}) {
+  assertProxyAllowed(profile); // wajib proxy + proxy kosong -> jangan buka browser sama sekali
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
   // Profil terkunci tidak boleh diam-diam fallback ke browser lain.
   const lockId = lockedBrowser(profile);
@@ -1236,7 +1260,19 @@ async function launch(profile, opts = {}) {
     let geo = null;
     // GPS, timezone & bahasa SELALU mengikuti IP (proxy, atau IP asli bila direct).
     // Sengaja gagal (bukan diam-diam fallback) agar tidak membuka profil dengan lokasi yang tidak cocok dengan IP.
-    geo = await detectGeo(proxy, !!profile.proxyServer);
+    try {
+      geo = await detectGeo(proxy, !!profile.proxyServer);
+    } catch (e) {
+      // Proxy terisi tapi mati/expired: JANGAN fallback Direct.
+      // Browser belum dibuka sama sekali, IP asli tidak bocor.
+      if (profile.proxyServer) {
+        const err = new Error(`Start diblokir: proxy profil "${profile.name || ''}" tidak bisa konek (mungkin mati/habis masa aktif). Profil tidak dibuka Direct agar IP asli tidak bocor. Isi/perpanjang proxy dulu, lalu Start lagi. Detail: ${String(e.message || e).split('\n')[0]}`);
+        err.status = 409; err.code = 'PROXY_DEAD';
+        proxyBlockState.set(profile.id, { at: Date.now(), reason: err.message });
+        throw err;
+      }
+      throw e;
+    }
     if (geo.timezone) eff.timezone = geo.timezone;
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
     // User-Agent dibangun dari browser yang BENAR-BENAR akan jalan (termasuk
@@ -2630,7 +2666,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 10;
+const SERVER_VERSION = 11;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -2763,6 +2799,9 @@ async function timerTick() {
       }
     } catch (e) {
       console.error('Timer', p.name, e.message);
+      // Wajib proxy tapi proxy kosong: fase off tetap menunggu, dicoba
+      // lagi 5 menit (siapa tahu proxy sudah diisi); status profil
+      // menampilkan ⚠ proxy kosong + alasan blokir terakhir.
       t.until = Date.now() + 5 * 60000; // coba lagi 5 menit
     } finally { t.busy = false; }
   }
@@ -2775,6 +2814,9 @@ const withStatus = (p) => {
   return {
     ...p,
     timer: timers.get(p.id) || null,
+    requireProxy: requireProxyOf(p),
+    proxyBlocked: proxyGuardBlocked(p),
+    proxyBlock: proxyBlockState.get(p.id) ? { at: new Date(proxyBlockState.get(p.id).at).toISOString(), reason: proxyBlockState.get(p.id).reason } : null,
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
     manualLogin: manualRunning.has(p.id),
@@ -2829,7 +2871,7 @@ app.post('/api/profiles/clone', (req, res) => {
     if (!src) continue;
     const nid = crypto.randomUUID();
     const { lastCheck, lastGeo, running: _r, cookieCount: _c, ...rest } = src;
-    made.push({ ...rest, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
+    made.push({ ...rest, requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
     if (!running.has(id) && fs.existsSync(from)) {
       try { fs.cpSync(from, path.join(PROFILES_DIR, nid), { recursive: true, filter: (s) => !/^(Singleton|lockfile)/.test(path.basename(s)) }); } catch (e) {}
@@ -2974,6 +3016,7 @@ app.post('/api/profiles/proxy', (req, res) => {
     let norm;
     try { norm = normalizeProxyFields(p); } catch (e) { return res.status(400).json({ error: e.message }); }
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
+    if (typeof req.body.requireProxy === 'boolean') list[i].requireProxy = req.body.requireProxy;
     delete list[i].lastCheck; n++;
   }
   save(list);
@@ -3066,6 +3109,7 @@ app.post('/api/profiles', (req, res) => {
   p.ramMode = normRamMode(p.ramMode, '');
   applyMacroFields(p, p); // normalisasi boolean makro + judul (bawaan OFF)
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
+  p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
   if (!p.name) p.name = `Profile ${list.length + 1}`;
@@ -3087,6 +3131,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('browserLock' in patch) patch.browserLock = normBrowser(patch.browserLock);
   if ('deviceMemory' in patch) patch.deviceMemory = normDeviceMemory(patch.deviceMemory, patch.os || list[i].os);
   if ('titlePrefix' in patch) patch.titlePrefix = !!patch.titlePrefix;
+  if ('requireProxy' in patch) patch.requireProxy = patch.requireProxy !== false;
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
@@ -3315,6 +3360,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const idx = list.findIndex((x) => x.id === req.params.id);
   if (idx < 0) return res.status(404).json({ error: 'Not found' });
   const p = list[idx];
+  if (proxyGuardBlocked(p)) { proxyBlockState.set(p.id, { at: Date.now(), reason: proxyGuardError(p).message }); return res.status(409).json({ error: proxyGuardError(p).message }); }
   if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
   if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
 
@@ -3452,17 +3498,47 @@ async function doStopProfile(id) {
 // pending tampil di Status dan batal bila user klik Start/Stop
 // manual profil itu, menghapus profil, atau menjadwalkan aksi
 // massal berlawanan.
-app.post('/api/profiles/bulk-action', (req, res) => {
+app.post('/api/profiles/bulk-action', async (req, res) => {
   const action = req.body && req.body.action;
   if (action !== 'start' && action !== 'stop') return res.status(400).json({ error: 'Aksi tidak dikenal' });
   const list = load();
   const scheduled = [];
+  const blocked = [];
   let skipped = 0;
+  // Pre-check proxy mati/expired untuk Start massal profil wajib
+  // proxy: paralel terbatas (5 sekaligus), timeout 8 dtk/profil,
+  // agar mass start tidak lambat berurutan. Yang gagal tidak
+  // dijadwalkan; launch() tetap mengecek ulang sebelum browser
+  // dibuka, jadi tidak ada fallback Direct di jalur mana pun.
+  const deadProxy = new Map(); // id -> alasan
+  if (action === 'start') {
+    const cand = idsOf(req).map((id) => list.find((x) => x.id === id))
+      .filter((prof) => prof && !running.has(prof.id) && !manualRunning.has(prof.id) && requireProxyOf(prof) && prof.proxyServer);
+    let ci = 0;
+    async function preWorker() {
+      while (ci < cand.length) {
+        const prof = cand[ci++];
+        try {
+          await Promise.race([checkProxy(prof), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
+        } catch (e) {
+          deadProxy.set(prof.id, `Start diblokir: proxy profil "${prof.name}" tidak bisa konek (mungkin mati/habis masa aktif). Isi/perpanjang proxy dulu. Detail: ${String(e.message || e).split('\n')[0]}`);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(5, cand.length || 1) }, preWorker));
+  }
   for (const id of idsOf(req)) {
     const prof = list.find((x) => x.id === id);
     if (!prof) { skipped++; continue; }
     if (action === 'start' && (running.has(id) || manualRunning.has(id))) { skipped++; continue; }
+    if (action === 'start' && proxyGuardBlocked(prof)) { skipped++; blocked.push({ id, name: prof.name, reason: 'proxy kosong' }); proxyBlockState.set(id, { at: Date.now(), reason: proxyGuardError(prof).message }); continue; }
     if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
+    if (action === 'start' && deadProxy.has(id)) {
+      skipped++;
+      blocked.push({ id, name: prof.name, reason: 'proxy mati/expired' });
+      proxyBlockState.set(id, { at: Date.now(), reason: deadProxy.get(id) });
+      continue;
+    }
     const delayMin = randomDelayMinutes(prof, action === 'start' ? 'open' : 'close');
     const entry = { action, delayMin, until: Date.now() + delayMin * 60000, token: crypto.randomUUID() };
     pendingActions.set(id, entry);
@@ -3486,7 +3562,7 @@ app.post('/api/profiles/bulk-action', (req, res) => {
       } catch (e) { console.error('Aksi massal', action, item.name, e.message); }
     }
   })().catch((e) => console.error('Aksi massal', e));
-  res.json({ scheduled: scheduled.map(({ token, ...rest }) => rest), skipped });
+  res.json({ scheduled: scheduled.map(({ token, ...rest }) => rest), skipped, blocked });
 });
 
 app.post('/api/profiles/:id/start', async (req, res) => {
@@ -3644,6 +3720,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     prof.browserLock = normBrowser(prof.browserLock); // nilai tak dikenal -> tidak terkunci
     applyTimerRandomFields(prof, prof); // backup lama tanpa field acak -> 0-0
     applyMacroFields(prof, prof); // normalisasi makro; backup lama tetap terbaca
+    prof.requireProxy = prof.requireProxy !== false; // backup lama tanpa field ini -> wajib proxy ON (aman dari bocor IP)
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
     const ck = b.cookies && b.cookies[prof.id];

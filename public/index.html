@@ -359,6 +359,10 @@
             <button type="button" class="sec" id="checkProxyBtn">🔍 Cek koneksi</button>
             <span id="proxyResult" class="mut"></span>
           </div>
+          <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
+            <input name="requireProxy" type="checkbox" checked style="margin-top:3px">
+            <span>🛡 Wajib proxy: blokir Start kalau proxy kosong<div class="mut">Bawaan ON, termasuk profil lama/restore. Start manual/massal, timer, rotasi, restart clean RAM &amp; Login Manual diblokir sampai proxy diisi, agar IP asli tidak bocor. Matikan hanya bila profil ini memang mau Direct.</div></span>
+          </label>
           <label class="full" id="killRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
             <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
             <span>🛡 Kill switch: hentikan profil otomatis jika proxy mati<div class="mut">Dicek tiap 15 dtk; 2× gagal berturut-turut → profil di-Stop (cookies disimpan). Tidak berlaku untuk mode Direct.</div></span>
@@ -445,6 +449,7 @@
   <form id="pxForm" onsubmit="return false">
     <h3 id="pxTitle">Set proxy</h3>
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
+    <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = Start diblokir selama proxy kosong (anti bocor IP). Kalau memilih Direct di atas, hilangkan ceklis ini bila profilnya memang boleh jalan tanpa proxy.</div></span></label>
     <label class="full" id="pxBox">Daftar proxy (satu per baris)
       <textarea id="pxText" rows="8" placeholder="Tempel proxy di sini, satu per baris"></textarea>
     </label>
@@ -559,9 +564,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
-api('/api/info').then((i) => { if ((i.version || 0) < 9) $('#oldSrv').style.display = 'block'; }).catch(() => {});
+api('/api/info').then((i) => { if ((i.version || 0) < 11) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -848,7 +853,7 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${p.running && p.proxyServer && p.killSwitch !== false ? '<div class="mut" style="font-size:11px">🛡 kill switch aktif</div>' : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
@@ -1212,9 +1217,10 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
     else if (kind === 'start' || kind === 'stop') {
       const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: kind });
       const maxDelay = Math.max(0, ...(r.scheduled || []).map((x) => x.delayMin || 0));
-      toast(maxDelay > 0
+      const blockedNote = (r.blocked && r.blocked.length) ? `\n⛔ ${r.blocked.length} profil DIBLOKIR wajib proxy: ${r.blocked.map((x) => `${x.name} (${x.reason || 'proxy kosong'})`).join(', ')}. Isi/perpanjang proxy dulu, profil tidak dibuka Direct.` : '';
+      toast((maxDelay > 0
         ? `🎲 ${r.scheduled.length} profil dijadwalkan ${kind === 'start' ? 'buka' : 'tutup'} acak (jeda maks ${maxDelay} menit, lihat Status tiap profil).`
-        : `▶ ${r.scheduled.length} profil ${kind === 'start' ? 'dibuka' : 'ditutup'} berurutan.`);
+        : `▶ ${r.scheduled.length} profil ${kind === 'start' ? 'dibuka' : 'ditutup'} berurutan.`) + blockedNote);
     } else if (kind === 'del') {
       if (!await askConfirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
       for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');
@@ -1673,7 +1679,7 @@ async function pxCheckAll() {
 }
 function openProxyDlg() {
   $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`;
-  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxResults').textContent = ''; pxLastCheck = null;
+  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true; $('#pxResults').textContent = ''; pxLastCheck = null;
   $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex'; $('#pxCheck').style.display = '';
   $('#dlgProxy').showModal();
 }
@@ -1694,8 +1700,8 @@ $('#pxOk').onclick = async () => {
   try {
     const direct = $('#pxDirect').checked;
     if (direct) {
-      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [] });
-      $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).`); refresh(); return;
+      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: $('#pxRequireProxy').checked });
+      $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? '\n⚠ Wajib proxy tetap ON: profil ini tidak bisa Start sampai proxy diisi lagi.' : '')); refresh(); return;
     }
     $('#pxResults').textContent = 'Memeriksa ms tiap proxy…';
     const { parsed, results } = await pxCheckAll();
@@ -1707,7 +1713,7 @@ $('#pxOk').onclick = async () => {
       const fixed = applyCheckResult(parsed[i], results[i]);
       return { proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername, proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol };
     });
-    const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: false, proxies });
+    const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: false, proxies, requireProxy: $('#pxRequireProxy').checked });
     $('#dlgProxy').close();
     alert(`${r.updated} profil diperbarui (${proxies.length} proxy berhasil cek, dibagi berurutan).`); refresh();
   } catch (e) { alert(e.message); }
