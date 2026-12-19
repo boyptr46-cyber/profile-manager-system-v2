@@ -234,7 +234,21 @@ async function main() {
 // package.json berubah (kode 10), lalu nyalakan server baru tersembunyi —
 // server baru membuka dashboard + profil yang tadi berjalan lagi.
 async function dashboardRestart() {
-  await new Promise((r) => setTimeout(r, 2500));
+  console.log('[Update] Helper dashboard-restart mulai, menunggu server lama keluar...');
+  // Tunggu port dashboard bebas (server lama benar-benar keluar) maks 20
+  // detik; dulu jeda tetap 2,5 detik bisa kalah cepat dari penutupan
+  // profil, lalu file ditimpa saat server lama masih jalan.
+  const net = require('net');
+  const port = Number(process.env.PORT || 3000);
+  for (let i = 0; i < 40; i++) {
+    const busy = await new Promise((resolve) => {
+      const s = net.connect(port, '127.0.0.1');
+      s.once('connect', () => { s.destroy(); resolve(true); });
+      s.once('error', () => resolve(false));
+    });
+    if (!busy) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
   let code = 0;
   try { code = await main(); } catch (e) { console.log('[Update] ' + e.message); }
   if (code === 10) {

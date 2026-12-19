@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Perbaikan tombol Update aplikasi
+- Klik **⬆ Update aplikasi** yang terasa "mengecek lalu batal": cek versi
+  sekarang paralel dari GitHub API + raw dengan cache-bust (satu sumber
+  gagal/rate-limit/cache basi tidak lagi menggagalkan seluruh cek), hasil
+  "sudah versi terbaru" dan error tampil sebagai dialog yang jelas (bukan
+  toast sekilas), error apply menampilkan alasannya.
+- Helper restart gagal start = error terlihat dan server tidak keluar
+  (dulu server bisa mati diam-diam); helper menunggu port bebas sebelum
+  menimpa file.
+- SERVER_VERSION 24.
+
 ### Bar statistik kiri 2 baris
 - Bar **Profil aktif • CPU • RAM** kembali **rata kiri** di bawah judul,
   dibuat **2 baris rapi**: baris 1 profil aktif/CPU/RAM, baris 2 chip

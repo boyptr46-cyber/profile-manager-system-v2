@@ -2728,7 +2728,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 23;
+const SERVER_VERSION = 24;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2745,36 +2745,54 @@ const UPDATE_REPO = 'boyptr46-cyber/profile-manager-system-v2';
 const RESTART_PROFILES_FILE = path.join(DATA_DIR, '.restart-profiles.json');
 let updateApplying = false;
 app.get('/api/app/update/check', async (req, res) => {
-  try {
-    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/commits/main`, {
-      headers: { 'User-Agent': 'profile-manager-updater', Accept: 'application/vnd.github+json' },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) throw new Error(`GitHub API HTTP ${r.status}`);
-    const latestSha = String((await r.json()).sha || '').trim();
-    let localSha = '';
-    try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
-    let remoteVersion = null;
-    try {
-      const rr = await fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/main/server.js`, {
-        headers: { 'User-Agent': 'profile-manager-updater' }, signal: AbortSignal.timeout(8000),
-      });
-      if (rr.ok) {
-        const m = (await rr.text()).match(/SERVER_VERSION\s*=\s*(\d+)/);
-        if (m) remoteVersion = Number(m[1]);
-      }
-    } catch (e) {}
-    const updateAvailable = remoteVersion != null
-      ? remoteVersion > SERVER_VERSION
-      : !!(latestSha && localSha && latestSha !== localSha);
-    res.json({
-      currentVersion: SERVER_VERSION, remoteVersion,
-      localSha: localSha.slice(0, 7), latestSha: latestSha.slice(0, 7),
-      updateAvailable, runningProfiles: running.size,
-    });
-  } catch (e) {
-    res.status(502).json({ error: 'Gagal cek update (cek internet): ' + String(e.message || e).split('\n')[0] });
+  // Dua sumber dicek PARALEL dan saling jadi cadangan: GitHub API (commit
+  // terbaru; bisa kena rate-limit 403 di IP bersama) dan raw server.js
+  // (nomor versi; CDN-nya bisa cache beberapa menit, jadi diberi
+  // cache-bust). Dulu API gagal = seluruh cek gagal diam-diam, dan raw
+  // basi sesaat setelah push membuat tombol terasa "mengecek lalu batal".
+  const bust = Date.now();
+  const errs = [];
+  const [apiRes, rawRes] = await Promise.allSettled([
+    fetch(`https://api.github.com/repos/${UPDATE_REPO}/commits/main?t=${bust}`, {
+      headers: { 'User-Agent': 'profile-manager-updater', Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(10000),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`GitHub API HTTP ${r.status}${r.status === 403 ? ' (rate limit)' : ''}`);
+      return String((await r.json()).sha || '').trim();
+    }),
+    fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/main/server.js?t=${bust}`, {
+      headers: { 'User-Agent': 'profile-manager-updater', 'Cache-Control': 'no-cache' },
+      signal: AbortSignal.timeout(10000),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`raw GitHub HTTP ${r.status}`);
+      const m = (await r.text()).match(/SERVER_VERSION\s*=\s*(\d+)/);
+      if (!m) throw new Error('nomor versi tidak ditemukan di server.js terbaru');
+      return Number(m[1]);
+    }),
+  ]);
+  const latestSha = apiRes.status === 'fulfilled' ? apiRes.value : '';
+  if (apiRes.status === 'rejected') errs.push(String(apiRes.reason.message || apiRes.reason).split('\n')[0]);
+  const remoteVersion = rawRes.status === 'fulfilled' ? rawRes.value : null;
+  if (rawRes.status === 'rejected') errs.push(String(rawRes.reason.message || rawRes.reason).split('\n')[0]);
+  if (!latestSha && remoteVersion == null) {
+    return res.status(502).json({ error: 'Gagal cek update (cek internet): ' + errs.join(' · ') });
   }
+  let localSha = '';
+  try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
+  // Ada update bila versi remote lebih tinggi ATAU commit main berbeda
+  // dari commit lokal yang tercatat. Bila versi tidak terbaca dan commit
+  // lokal belum tercatat (instalasi ZIP manual), anggap ada update agar
+  // user tidak mentok di "mengecek lalu batal" — menerapkan versi yang
+  // sama pun aman (backup dulu, data tidak disentuh).
+  const updateAvailable = (remoteVersion != null && remoteVersion > SERVER_VERSION)
+    || !!(latestSha && localSha && latestSha !== localSha)
+    || (remoteVersion == null && !!latestSha && !localSha);
+  res.json({
+    currentVersion: SERVER_VERSION, remoteVersion,
+    localSha: localSha.slice(0, 7), latestSha: latestSha.slice(0, 7),
+    updateAvailable, runningProfiles: running.size,
+    checkNote: errs.length ? errs.join(' · ') : '',
+  });
 });
 app.post('/api/app/update/apply', async (req, res) => {
   if (!req.body || req.body.confirm !== true) {
@@ -2788,20 +2806,29 @@ app.post('/api/app/update/apply', async (req, res) => {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(RESTART_PROFILES_FILE, JSON.stringify(runningIds));
   } catch (e) { /* tetap lanjut: cookies juga tersimpan berkala */ }
+  // Jalankan helper update DULU (detached, selamat dari proses ini).
+  // Dulu helper dijalankan setelah respons dan kegagalannya ditelan:
+  // server tetap keluar, tidak ada yang menyalakan lagi = aplikasi mati
+  // diam-diam. Sekarang gagal spawn = error terlihat, server TIDAK keluar.
+  let helper;
+  try {
+    const logFd = fs.openSync(path.join(DATA_DIR, 'update.log'), 'a');
+    helper = spawn(process.execPath, [path.join(__dirname, 'update.js'), '--dashboard-restart'], {
+      cwd: __dirname, detached: true, stdio: ['ignore', logFd, logFd],
+      env: { ...process.env, PM_UPDATE: '1' },
+    });
+    if (!helper.pid) throw new Error('helper update tidak ter-start');
+    helper.unref();
+  } catch (e) {
+    updateApplying = false;
+    console.error('[update] gagal menjalankan helper:', e.message);
+    return res.status(500).json({ error: 'Gagal menjalankan proses update: ' + e.message + ' (server tetap jalan, coba lagi atau update lewat run.bat)' });
+  }
   res.json({ ok: true, restarting: true, runningProfiles: runningIds.length });
-  // Beri waktu respons terkirim, lalu: jalankan helper update (detached,
-  // selamat dari proses ini), tutup profil + jendela aplikasi, keluar.
-  // Helper menunggu port bebas, menerapkan update, menyalakan server baru;
+  // Beri waktu respons terkirim, lalu tutup profil + jendela aplikasi dan
+  // keluar. Helper menunggu, menerapkan update, menyalakan server baru;
   // server baru membuka dashboard + profil yang tadi berjalan.
   setTimeout(async () => {
-    try {
-      const logFd = fs.openSync(path.join(DATA_DIR, 'update.log'), 'a');
-      const helper = spawn(process.execPath, [path.join(__dirname, 'update.js'), '--dashboard-restart'], {
-        cwd: __dirname, detached: true, stdio: ['ignore', logFd, logFd],
-        env: { ...process.env, PM_UPDATE: '1' },
-      });
-      helper.unref();
-    } catch (e) { console.error('[update] gagal menjalankan helper:', e.message); }
     closing = true; // cegah handler uiCtx.on('close') memanggil shutdown dobel
     for (const id of [...running.keys()]) {
       await saveCookiesNow(id).catch(() => {});

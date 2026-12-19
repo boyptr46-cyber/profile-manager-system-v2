@@ -558,9 +558,10 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
-const api = (url, method = 'GET', body) =>
-  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-    .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); return r.status === 204 ? null : r.json(); });
+const api = (url, method = 'GET', body, timeoutMs) =>
+  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined })
+    .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status + ' ' + r.statusText)); return r.status === 204 ? null : r.json(); })
+    .catch((e) => { throw new Error(e && e.name === 'TimeoutError' ? 'Permintaan timeout (server/internet lambat), coba lagi' : (e.message || e)); });
 // Dialog bawaan (confirm/alert) otomatis dibatalkan oleh Playwright di jendela aplikasi, jadi pakai dialog sendiri.
 function askConfirm(msg) {
   return new Promise((resolve) => {
@@ -651,7 +652,22 @@ function askSize(n) {
   });
 }
 window.alert = (m) => toast(String(m));
-function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500); }
+function toast(msg, ms, isErr) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; t.style.borderLeftColor = isErr ? 'var(--bad, #e5484d)' : ''; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms || 4500); }
+function toastErr(msg) { toast('⚠ ' + msg, 12000, true); }
+// Dialog info satu tombol: hasil cek update/error HARUS terlihat, tidak
+// cukup toast sekilas yang gampang terlewat (terasa seperti "batal sendiri").
+function showInfo(msg) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.style.width = '420px';
+    d.innerHTML = '<div style="white-space:pre-line;margin-bottom:16px"></div><div class="row"><button data-v="1">OK</button></div>';
+    d.firstChild.textContent = msg;
+    const done = () => { try { d.close(); } catch (e) {} d.remove(); resolve(); };
+    d.onclick = (e) => { if (e.target.dataset && e.target.dataset.v != null) done(); };
+    d.oncancel = done;
+    document.body.appendChild(d); d.showModal();
+  });
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
@@ -2212,7 +2228,7 @@ async function loadVers() { try { vers = await api('/api/versions'); hostOs = ve
 // — streaming terputus sesaat, jadi diperingatkan di konfirmasi.
 let appUpdateInfo = null;
 async function appUpdateCheck(manual) {
-  const c = await api('/api/app/update/check');
+  const c = await api('/api/app/update/check', 'GET', null, 25000);
   appUpdateInfo = c;
   const banner = $('#appUpdateBanner');
   $('#appUpdateBtn').classList.toggle('has-update', !!c.updateAvailable);
@@ -2230,7 +2246,7 @@ async function appUpdateFlow(manual) {
   try {
     const c = await appUpdateCheck(manual);
     if (!c.updateAvailable) {
-      if (manual) alert(`Sudah versi terbaru (versi ${c.currentVersion}${c.latestSha ? ', commit ' + c.latestSha : ''}).`);
+      if (manual) await showInfo(`✅ Sudah versi terbaru (versi ${c.currentVersion}${c.latestSha ? ', commit ' + c.latestSha : ''}).\nTidak ada update yang perlu diterapkan.`);
       return;
     }
     const active = profiles.filter((p) => p.running || p.manualLogin).length;
@@ -2253,7 +2269,12 @@ async function appUpdateFlow(manual) {
       await new Promise((r) => setTimeout(r, 2000));
       try { const info = await api('/api/info'); if (info && info.version) { location.reload(); return; } } catch (e) {}
     }
-  } catch (e) { if (manual) alert(e.message); }
+  } catch (e) {
+    // Error cek/apply update tidak boleh diam: tampilkan alasannya.
+    console.error('[update]', e);
+    if (manual) await showInfo('⚠ Update aplikasi gagal:\n' + (e.message || e) + '\n\nCek koneksi internet, lalu klik Update aplikasi lagi. Kalau tetap gagal, tutup aplikasi dan jalankan run.bat (update lewat sana).');
+    else toastErr('Cek update gagal: ' + (e.message || e));
+  }
   finally { b.disabled = false; b.textContent = '⬆ Update aplikasi'; }
 }
 $('#appUpdateBtn').onclick = () => appUpdateFlow(true);
