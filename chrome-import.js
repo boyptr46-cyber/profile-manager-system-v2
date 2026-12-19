@@ -173,6 +173,7 @@ module.exports = function setupChromeImport({ app, load, save, PROFILES_DIR, nor
           country,
           macroFollowGlobal: true,
           requireProxy: true,
+          connectionMode: '', // belum dipilih: Start menunggu pilihan Proxy/Direct user
           width: 1366,
           height: 768,
           browser: 'chrome',

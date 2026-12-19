@@ -5,6 +5,59 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Privasi IP: pilihan Proxy/Direct eksplisit, backup per negara, restore tidak menimpa
+- Mode koneksi profil kini pilihan eksplisit di Edit Profil:
+  **🛡 Proxy** (bawaan, aman) vs **⚠ Direct — IP asli PC/RDP
+  terbaca**. Direct hanya aktif bila dipilih sendiri dengan
+  konfirmasi peringatan; tidak pernah jadi bawaan/fallback dari
+  restore, impor, clone, Set proxy, edit, timer, atau Cek IP.
+  Mode belum dipilih/proxy kosong = Start dan Cek IP menunggu
+  pilihan, bukan jalan direct diam-diam.
+- Cek IP profil wajib lewat proxy profil itu. Proxy kosong/gagal
+  tidak pernah fallback direct dan tidak mengubah label negara,
+  GPS, timezone, atau bahasa profil. Hasil scan direct lama pada
+  profil wajib proxy/negara luar dibersihkan dari tampilan.
+- Bila IP keluar terbaca negara berbeda dari proxy terpasang,
+  baris profil menampilkan peringatan merah dan kill switch
+  menghentikan profil berjalan (2x ketidakcocokan tegas, cookies
+  disimpan). Kolom IP menampilkan jelas **via proxy** vs
+  **direct ⚠ IP asli** vs **mode belum dipilih ⚠**.
+- **Backup per negara**: dialog Backup/Restore punya pilihan
+  negara (Semua negara / negara yang ada + jumlah profil /
+  Tanpa Negara). File hanya berisi profil negara itu (+ cookies,
+  data ekstensi, proxy yang dipakai profil itu), nama file
+  mengandung kode negara + tanggal, format sama dan bisa
+  di-restore lagi. Password dashboard tetap berlaku.
+- **Restore tidak pernah menimpa profil yang sudah ada**: ID atau
+  nama yang sama dilewati dan dilaporkan (ditambah X, dilewati Y
+  karena sudah ada); proxy, cookie, dan setting profil lama —
+  termasuk profil Singapura yang sudah dipasangi proxy — utuh.
+- **Diagnosa gagal play spesifik**: status tidak lagi tebakan umum.
+  Makro membedakan iklan sedang jalan (ditunggu selesai, batas
+  waktu diperpanjang), dialog/banner menghalangi (ditutup
+  otomatis), Liked Songs kosong, error playback Spotify (teks
+  toast ditampilkan), lagu termuat tapi progress macet (reload
+  sekali), tombol play tidak ditemukan/nonaktif, tab tidak fokus,
+  dan IP tidak sesuai negara akun — yang terakhir berhenti cepat
+  dengan pesan "pasang proxy <negara>" tanpa klik play berulang
+  80 detik. Play terkonfirmasi kini mensyaratkan progress/posisi
+  bergerak atau mediaSession playing, bukan label Pause saja.
+- **Tombol 👁 View** di baris profil berjalan: jendela Chrome
+  profil itu dibawa ke depan (restore bila minimize, fokus, tab
+  Spotify aktif) dan judul tab diberi prefix [nama profil] agar
+  dikenali di taskbar/Alt-Tab; profil baru bawaan prefix judul ON.
+  Profil berhenti tidak menampilkan tombol View. View ikut
+  password dashboard bila terpasang.
+- **Baris profil lebih rapi**: ikon History, 🎵 makro, ⏱ timer
+  (dan kunci browser) tidak lagi tampil di baris profil — semuanya
+  masuk dialog **Edit Profil** tab **⏱ Timer, Makro & History**
+  (bagian Timer, Makro Spotify, dan 🧹 Hapus History + Cache;
+  kunci browser di tab Browser & Fingerprint). Baris profil
+  tinggal Start/Stop, 👁 View, 🔑 Login, Auto ON Makro, dan Edit.
+  Fungsi dan syaratnya sama (History hanya saat profil tertutup),
+  password dashboard tetap berlaku. Popup makro/timer massal di
+  Aksi Massal tidak berubah.
+
 ### Audit menyeluruh: bugfix keamanan, proxy sinkron, tombol duplikat
 - Keamanan: jalur API huruf kapital (mis. `/API/BACKUP`) tidak lagi
   bisa melewati sesi + kunci password. Password proxy tidak lagi

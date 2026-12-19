@@ -409,7 +409,7 @@
         <button type="button" role="tab" aria-selected="false" data-etab="browser">🖥 Browser &amp; Fingerprint</button>
         <button type="button" role="tab" aria-selected="false" data-etab="koneksi">🛡 Proxy &amp; Jaringan</button>
         <button type="button" role="tab" aria-selected="false" data-etab="cookies">🧩 Ekstensi &amp; Data</button>
-        <button type="button" role="tab" aria-selected="false" data-etab="timer">⏱ Timer &amp; Lainnya</button>
+        <button type="button" role="tab" aria-selected="false" data-etab="timer">⏱ Timer, Makro &amp; History</button>
       </div>
 
       <div class="edlg-main">
@@ -469,8 +469,13 @@
         <!-- Pane 3: Proxy & Jaringan -->
         <div class="edlg-pane" data-epane="koneksi">
           <h3>Proxy &amp; Jaringan</h3>
-          <label>Mode
-            <select id="proxyMode"><option value="direct">Direct (tanpa proxy)</option><option value="proxy">Pakai proxy</option></select>
+          <label>Mode koneksi (wajib dipilih)
+            <select id="proxyMode" name="connectionMode">
+              <option value="proxy">🛡 Proxy — aman (IP proxy yang terbaca)</option>
+              <option value="direct">⚠ Direct — IP asli PC/RDP terbaca</option>
+              <option value="">Belum dipilih — Start &amp; Cek IP menunggu pilihan</option>
+            </select>
+            <span class="mut" id="modeNote" style="font-size:11px"></span>
           </label>
           <div class="full" id="editPoolBox">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
@@ -498,7 +503,7 @@
           </div>
           <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
             <input name="requireProxy" type="checkbox" checked style="margin-top:3px">
-            <span>🛡 Wajib proxy: blokir Start kalau proxy kosong<div class="mut">Bawaan ON, termasuk profil lama/restore. Start manual/massal, timer, rotasi, restart clean RAM &amp; Login Manual diblokir sampai proxy diisi, agar IP asli tidak bocor. Matikan hanya bila profil ini memang mau Direct.</div></span>
+            <span>🛡 Wajib proxy: blokir Start kalau proxy kosong<div class="mut">Mengikuti mode koneksi di atas: mode Proxy/belum dipilih = ON (Start &amp; Cek IP diblokir sampai proxy diisi/dipilih, IP asli tidak asal masuk). Mode Direct hanya aktif bila kamu sendiri memilihnya + konfirmasi peringatan.</div></span>
           </label>
           <label class="full" id="killRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)">
             <input name="killSwitch" type="checkbox" checked style="margin-top:3px">
@@ -526,9 +531,9 @@
           </div>
           <div id="profExtHost" class="full"></div>
         </div>
-        <!-- Pane 5: Timer & Lainnya -->
+        <!-- Pane 5: Timer, Makro & History -->
         <div class="edlg-pane" data-epane="timer">
-          <h3>Timer &amp; Lainnya</h3>
+          <h3>⏱ Timer</h3>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="timerOn" type="checkbox"> Ulangi otomatis: nyala lalu jeda (aktif saat klik Start)</label>
           <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
           <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
@@ -569,6 +574,12 @@
           <label class="full">Daftar lagu untuk di-like (opsional) — satu lagu per baris, format Judul atau Judul - Artis. Bila diisi, yang di-like lagu ini (bukan top lagu artis)<textarea name="macroLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua"></textarea></label>
           <div class="full" style="display:flex;align-items:center;gap:8px"><button type="button" class="sec" id="macroRescanBtn" style="font-size:12px;padding:4px 10px" title="Hapus tanda scan follow+like selesai profil ini; makro scan ulang sekali (langsung bila profil berjalan, atau saat Start berikutnya)">🔄 Scan ulang makro</button><span class="mut" id="macroRescanNote" style="font-size:11px"></span></div>
           <div class="note full">Makro artis mengunjungi tiap artis, Follow, me-like lagu teratasnya (jumlah di atas, bawaan 5), lalu play dari Lagu yang Disukai. Scan follow+like hanya jalan sekali per setting: bila sudah selesai dan artis/daftar lagu/jumlah tidak berubah, profil dibuka langsung play dari Lagu yang Disukai tanpa scan lagi. Setting berubah = scan sekali lagi. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
+          <h3>🧹 History</h3>
+          <div class="full" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="sec" id="editHistoryBtn" title="Hapus history + cache profil ini (login/cookies tetap aman)">🧹 Hapus History + Cache</button>
+            <span class="mut" id="editHistoryNote" style="font-size:11px"></span>
+          </div>
+          <div class="note full">Yang dihapus hanya riwayat browsing (history) dan cache profil ini. Cookies/login, bookmark, password, dan ekstensi <b>tidak</b> dihapus — akun tetap terhubung. Profil harus ditutup dulu (Stop / tutup Login Manual) sebelum history bisa dihapus.</div>
           <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik di kolom Status (angka saja, tanpa grafik), tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
@@ -591,8 +602,8 @@
     </div>
     <div id="pxStatus"></div>
     <div class="px-body">
-    <label class="full" id="pxDirectRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
-    <label class="full" id="pxRequireRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = Start diblokir selama proxy kosong (anti bocor IP). Kalau memilih Direct di atas, hilangkan ceklis ini bila profilnya memang boleh jalan tanpa proxy.</div></span></label>
+    <label class="full" id="pxDirectRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> ⚠ Direct — hapus proxy, IP asli PC/RDP terbaca (butuh konfirmasi)</label>
+    <label class="full" id="pxRequireRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = mode Proxy: Start &amp; Cek IP diblokir selama proxy kosong (anti bocor IP). Direct di atas hanya aktif sesudah konfirmasi peringatan IP asli.</div></span></label>
     <div class="full" id="pxAssignRow" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxMatchCountry" checked> 🌍 Sesuaikan negara profil</label>
       <span class="mut" id="pxMatchHint"></span>
@@ -797,7 +808,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1259,13 +1270,10 @@ function profileRow(p) {
     <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
+      ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
-      <button class="sec" onclick="toggleBrowserLock('${p.id}')" title="${p.browserLock ? `Terkunci ke ${BR[p.browserLock] || p.browserLock} — klik untuk membuka kunci` : `Kunci profil ke ${BR[effBrowser(p)] || effBrowser(p)} agar Start selalu memakai browser ini`}">${p.browserLock ? '🔒' : '🔓'}</button>
-      <button class="sec" onclick="clearHistory('${p.id}')" ${p.running || p.manualLogin || p.timer ? 'disabled title="Tutup profil dulu untuk menghapus history + cache"' : 'title="Hapus history + cache profil ini (login/cookies tetap aman)"'}>🧹 History</button>
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup pilihan makro (non-pause, artis follow+like, auto play habis clean RAM)"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
-      <button class="sec" onclick="macroDlg(['${p.id}'],false)" title="Atur makro Spotify profil ini">🎵</button>
-      <button class="sec" onclick="timerDlg(['${p.id}'])" title="Atur timer">⏱${p.timerOn ? ` ${esc(p.onMinutes || 600)}/${esc(p.offMinutes || 300)} (${p.loopCount > 0 ? esc(p.loopCount) + '×' : '∞'})` : ''}</button>
-      <button class="sec" onclick="edit('${p.id}')">Edit</button>
+      <button class="sec" onclick="edit('${p.id}')" title="Edit profil — termasuk Timer, Makro, History, dan kunci browser">Edit</button>
     </td>
   </tr>`;
 }
@@ -1551,6 +1559,13 @@ $('#selAll').onchange = (e) => {
 };
 
 async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST'); } catch (e) { alert(e.message); } refresh(); }
+async function viewProfile(id) {
+  const p = profiles.find((x) => x.id === id);
+  try {
+    await api(`/api/profiles/${id}/view`, 'POST');
+    toast(`👁 Jendela profil ${p ? p.name : ''} ditampilkan ke depan.`);
+  } catch (e) { alert(e.message); refresh(); }
+}
 
 function manualLoginDlg(id) {
   const p = profiles.find((x) => x.id === id);
@@ -2178,13 +2193,25 @@ function proxyPreview() {
   } catch (e) { el.style.color = 'var(--bad)'; el.textContent = e.message.split('\n')[0]; }
 }
 function syncMode() {
-  const direct = $('#proxyMode').value === 'direct';
+  const mode = $('#proxyMode').value;
+  const direct = mode === 'direct';
   if (direct) { editPoolSelId = ''; editPoolLine = ''; renderEditPool(); }
   $('#editPoolBox').style.display = direct ? 'none' : '';
   $('#proxyBox').style.display = direct ? 'none' : '';
   $('#proxyProtoRow').style.display = direct ? 'none' : 'flex';
   $('#killRow').style.display = direct ? 'none' : '';
-  $('#checkProxyBtn').textContent = direct ? '🔍 Cek IP asli' : '🔍 Cek proxy + ms';
+  const req = $('#form').elements.requireProxy;
+  if (req) { req.checked = !direct; req.disabled = true; }
+  const note = $('#modeNote');
+  if (note) {
+    note.style.color = direct ? 'var(--bad)' : 'var(--mut)';
+    note.textContent = direct
+      ? '⚠ Direct: situs melihat IP asli PC/RDP kamu. Hanya aktif bila kamu simpan + konfirmasi.'
+      : mode === 'proxy'
+        ? '🛡 Proxy: situs hanya melihat IP proxy. Proxy kosong = Start & Cek IP diblokir, tidak fallback Direct.'
+        : '⚠ Belum dipilih: Start & Cek IP menunggu pilihanmu, profil tidak jalan Direct diam-diam.';
+  }
+  $('#checkProxyBtn').textContent = direct ? '⚠ Cek IP asli (direct)' : '🔍 Cek proxy + ms';
   $('#proxyResult').textContent = ''; proxyPreview();
 }
 $('#proxyMode').onchange = syncMode;
@@ -2230,12 +2257,13 @@ const runProxyCheck = (px) => px
   ? api('/api/proxy/check', 'POST', editPoolActive()
     ? { poolId: editPoolSelId }
     : { raw: $('#proxyLine').value, protocol: protoOf('proxyProtoUi') })
-  : api('/api/proxy/check', 'POST', { direct: true });
+  : api('/api/proxy/check', 'POST', { direct: true, confirmDirect: true });
 $('#checkProxyBtn').onclick = async () => {
   const btn = $('#checkProxyBtn'), el = $('#proxyResult');
   let px;
   try { px = readProxy(); } catch (e) { el.style.color = 'var(--bad)'; el.textContent = '❌ ' + e.message; return; }
-  if (!px && $('#proxyMode').value === 'proxy') { el.style.color = 'var(--bad)'; el.textContent = 'Isi proxy dulu'; return; }
+  if (!px && $('#proxyMode').value !== 'direct') { el.style.color = 'var(--bad)'; el.textContent = 'Cek IP diblokir: isi proxy dulu / pilih mode koneksi. Scan direct tidak dijalankan.'; return; }
+  if (!px && !await askConfirm('⚠ Cek IP asli (Direct)?\nIP asli PC/RDP kamu akan terbaca oleh layanan cek IP. Hasilnya tidak mengubah negara/GPS profil.')) return;
   btn.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa…';
   try {
     const r = await runProxyCheck(px); showResult(r);
@@ -2491,6 +2519,8 @@ function openProxyDlg(mode = 'assign') {
 }
 $('#proxyPoolBtn').onclick = () => openProxyDlg('pool');
 $('#pxDirect').onchange = (e) => { pxStatus('');
+  const req = $('#pxRequireProxy');
+  if (req) { req.checked = !e.target.checked; req.disabled = e.target.checked; }
   $('#pxPasteWrap').style.display = e.target.checked ? 'none' : '';
   $('#pxAssignRow').style.display = e.target.checked ? 'none' : 'flex';
   pxCheckBtns().forEach((b) => b.style.display = e.target.checked ? 'none' : '');
@@ -2519,10 +2549,11 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     if (pxMode === 'pool') { pxStatus('⏳ Menyimpan proxy baru…'); await pxPoolSave('selected'); return; }
     const direct = $('#pxDirect').checked;
     if (direct) {
+      if (!await askConfirm(`⚠ Terapkan mode Direct ke ${selected.size} profil terpilih?\nProxy dihapus dan situs akan melihat IP asli PC/RDP kamu.\nBatal bila profil ini seharusnya memakai proxy negara lain.`)) return;
       pxStatus('⏳ Menerapkan Direct…');
-      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: $('#pxRequireProxy').checked });
+      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: false, confirmDirect: true });
       $('#dlgProxy').close();
-      toast(`✅ ${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? ' ⚠ Wajib proxy tetap ON: profil tidak bisa Start sampai proxy diisi lagi.' : ''), 7000);
+      toast(`⚠ ${r.updated} profil sekarang mode Direct (IP asli terbaca), sesuai pilihanmu.`, 7000);
       refresh(); return;
     }
     pxSyncRows();
@@ -2774,14 +2805,27 @@ async function pxPoolSave(mode) {
 const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s} dtk lalu` : s < 3600 ? `${Math.round(s / 60)} mnt lalu` : `${Math.round(s / 3600)} jam lalu`; };
 const checking = new Set();
 function ipCell(p) {
-  const c = p.lastCheck;
+  const mode = p.proxyServer ? 'proxy' : (p.connectionMode || '');
+  const modeLabel = mode === 'proxy'
+    ? '<span style="color:var(--ok)">via proxy</span>'
+    : mode === 'direct'
+      ? '<span style="color:var(--bad);font-weight:700">direct ⚠ IP asli</span>'
+      : '<span style="color:var(--bad);font-weight:700">mode belum dipilih ⚠</span>';
+  if (!p.proxyServer && mode !== 'direct') {
+    // Proxy kosong/wajib proxy: cek IP direct DIBLOKIR, hasil lama
+    // direct tidak ditampilkan (IP asli tidak terus tampil).
+    return `<div class="ipbox"><span style="color:var(--bad);font-size:11px" title="Isi proxy / pilih mode koneksi di Edit Profil. Scan direct tidak dijalankan agar IP asli tidak terbaca.">⚠ ${mode === 'proxy' ? 'proxy kosong' : 'mode belum dipilih'} — cek IP diblokir</span><div>${modeLabel}</div></div>`;
+  }
+  const c = (p.lastCheck && p.lastCheck.direct && mode !== 'direct') ? null : p.lastCheck;
   if (checking.has(p.id)) return '<span class="ipc mut"><span class="dot wait"></span>Memeriksa…</span>';
-  if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek"><span class="dot"></span>Belum dicek</span>`;
+  if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek"><span class="dot"></span>Belum dicek</span><div>${modeLabel}</div>`;
   const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang`;
   if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${tip}"><span class="dot bad"></span>MATI</span><div class="mut" style="font-size:11px">${esc((c.error || '').replace(/^Gagal mendeteksi lokasi IP \(cek proxy\): /, '').replace(/^apiRequestContext\.\w+: /, '').replace(/connect ECONNREFUSED.*/, 'proxy menolak koneksi').replace(/Timeout.*exceeded.*/i, 'timeout').slice(0, 40))}</div>`;
   const t = c.ipType, badge = t ? `<span class="pill ${t === 'DC' ? 'dc' : t === 'MOBILE' ? 'mob' : 'isp'}" title="${t === 'DC' ? 'Data center / hosting' : t === 'MOBILE' ? 'Jaringan seluler' : 'ISP (internet rumahan/kantor)'}">${t}</span>` : '';
+  const mismatch = c.mismatch || p.ipMismatch;
   return `<div class="ipbox"><span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(normCountry(c.country))} ${esc(normCountry(c.country) || '?')} · ${esc(c.ip || '')}</span>
-    <div>${badge}<span class="mut">${esc(c.city || '')} · ${c.ms} ms${c.direct ? ' · direct' : ''}</span></div>
+    <div>${badge}<span class="mut">${esc(c.city || '')} · ${c.ms} ms · </span>${modeLabel}</div>
+    ${mismatch ? `<div style="color:var(--bad);font-size:11px;font-weight:700">⚠ IP terbaca ${esc(mismatch.seen)}, proxy ${esc(mismatch.expected)} — cek/ganti proxy</div>` : ''}
     ${c.isp ? `<div class="mut" style="font-size:11px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.isp)}">${esc(c.isp)}</div>` : ''}</div>`;
 }
 async function checkIp(id) {
@@ -2789,7 +2833,11 @@ async function checkIp(id) {
   checking.add(id); const cell = $('#ip-' + id); const p = profiles.find((x) => x.id === id);
   const prevC = p ? profileCountry(p) : '';
   if (cell && p) cell.innerHTML = ipCell(p);
-  try { const r = await api(`/api/profiles/${id}/check`, 'POST'); if (p) p.lastCheck = r; }
+  try {
+    const r = await api(`/api/profiles/${id}/check`, 'POST');
+    if (r && r.blocked) { if (p) delete p.lastCheck; alert(r.error); }
+    else if (p) p.lastCheck = r;
+  }
   catch (e) { if (p) p.lastCheck = { ok: false, error: e.message, at: new Date().toISOString() }; }
   checking.delete(id);
   if (p && profileCountry(p) !== prevC) renderDashboard();
@@ -2797,7 +2845,9 @@ async function checkIp(id) {
 }
 async function checkAll() {
   const btn = $('#checkAllBtn'); btn.disabled = true;
-  const queue = profiles.map((p) => p.id);
+  // Scan otomatis HANYA profil berproxy (lewat proxy-nya). Profil
+  // direct/belum dipilih tidak di-scan agar IP asli tidak asal masuk.
+  const queue = profiles.filter((p) => p.proxyServer).map((p) => p.id);
   const worker = async () => { while (queue.length) await checkIp(queue.shift()); };
   await Promise.all([worker(), worker(), worker()]);
   btn.disabled = false;
@@ -2905,6 +2955,18 @@ $('#updBtn').onclick = async () => {
 // ---- Backup / Restore (1 tampilan terpadu) ----
 function openBackupDlg() {
   const withCk = profiles.filter((p) => (p.cookieCount || 0) > 0).length;
+  // Pilihan backup per negara: hanya negara yang benar-benar ada,
+  // dengan jumlah profilnya. '' = semua negara, '__none__' = tanpa negara.
+  const byCountry = new Map();
+  for (const p of profiles) {
+    const c = profileCountry(p) || '';
+    byCountry.set(c, (byCountry.get(c) || 0) + 1);
+  }
+  const countryOpts = `<option value="">🌐 Semua negara (${profiles.length} profil)</option>`
+    + [...byCountry.entries()].filter(([c]) => c)
+      .sort((a, b) => countryName(a[0]).localeCompare(countryName(b[0]), 'id'))
+      .map(([c, n]) => `<option value="${esc(c)}">${flag(c)} ${esc(countryName(c))} (${esc(c)}) — ${n} profil</option>`).join('')
+    + (byCountry.get('') ? `<option value="__none__">🌐 Tanpa Negara — ${byCountry.get('')} profil</option>` : '');
   const d = document.createElement('dialog');
   d.style.width = '540px';
   d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -2915,7 +2977,10 @@ function openBackupDlg() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
       <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
         <div style="font-weight:600;font-size:13px">⬇ Backup Data</div>
-        <div class="mut" style="flex:1">Unduh semua pengaturan profil &amp; cookies ke 1 file <code>.json</code> di folder Downloads.</div>
+        <div class="mut">Unduh pengaturan profil &amp; cookies ke 1 file <code>.json</code> di folder Downloads. Pilih negara untuk backup profil negara itu saja.</div>
+        <label style="color:var(--txt)">Negara yang di-backup
+          <select id="bkCountry">${countryOpts}</select>
+        </label>
         <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="bkExt" checked style="margin-top:3px"><span>Sertakan data ekstensi (folder ekstensi + akun/wallet/2FA di profil)<div class="mut">File backup jadi sangat sensitif — simpan aman, jangan dibagikan.</div></span></label>
         <button type="button" data-act="backup">⬇ Download Backup</button>
       </div>
@@ -2925,14 +2990,24 @@ function openBackupDlg() {
         <button type="button" class="sec" data-act="restore">⬆ Pilih File Backup</button>
       </div>
     </div>
-    <div class="note">ℹ Cookies bersifat universal (bisa dipakai di Chrome maupun Edge). Profil yang sedang berjalan tidak akan ditimpa saat Restore.</div>`;
+    <div class="note">ℹ Cookies bersifat universal (bisa dipakai di Chrome maupun Edge). Backup per negara hanya berisi profil negara itu dan bisa di-restore lagi seperti biasa. Restore tidak pernah menimpa profil yang sudah ada: ID/nama yang sama dilewati dan dilaporkan, proxy &amp; cookie profil lama utuh.</div>`;
   const close = () => { d.close(); d.remove(); };
   d.onclick = (e) => {
     const act = e.target.dataset && e.target.dataset.act;
     if (act === 'backup') {
       const withExt = !!(d.querySelector('#bkExt') && d.querySelector('#bkExt').checked);
+      const sel = d.querySelector('#bkCountry');
+      const country = sel ? sel.value : '';
+      const label = sel && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : 'Semua negara';
       close();
-      ensureUnlocked().then((ok) => { if (!ok) return; toast('⬇ Menyimpan file backup ke folder Downloads…'); location.href = '/api/backup' + (withExt ? '?ext=1' : ''); });
+      ensureUnlocked().then((ok) => {
+        if (!ok) return;
+        const q = new URLSearchParams();
+        if (withExt) q.set('ext', '1');
+        if (country) q.set('country', country);
+        toast(`⬇ Menyimpan backup ${label} ke folder Downloads…`);
+        location.href = '/api/backup' + (q.toString() ? '?' + q.toString() : '');
+      });
       return;
     }
     if (act === 'restore') {
@@ -2953,10 +3028,13 @@ $('#restoreFile').onchange = async (e) => {
   try { data = JSON.parse(await f.text()); } catch (err) { alert('File bukan JSON yang valid'); return; }
   if (data.app !== 'profile-manager') { alert('Ini bukan file backup Profile Manager Versi 2'); return; }
   const n = (data.profiles || []).length, ck = Object.keys(data.cookies || {}).length;
-  if (!await askConfirm(`Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil dengan ID sama akan ditimpa.`)) return;
+  const scopeTxt = data.scope === 'country'
+    ? (data.country ? `Backup negara ${countryName(data.country)} (${data.country}): ` : 'Backup profil tanpa negara: ')
+    : '';
+  if (!await askConfirm(`${scopeTxt}Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil yang sudah ada (ID/nama sama) TIDAK ditimpa — dilewati, proxy & cookie lama utuh.`)) return;
   try {
     const r = await api('/api/backup', 'POST', data);
-    alert(`Restore selesai: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
+    alert(`Restore selesai: ditambah ${r.added} profil baru${r.skippedExisting ? `, dilewati ${r.skippedExisting} karena sudah ada (tidak ditimpa)` : ''}${(r.skipped - (r.skippedExisting || 0)) > 0 ? `, ${r.skipped - (r.skippedExisting || 0)} dilewati lain` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
     await refresh();
   } catch (err) { alert('Restore gagal: ' + err.message); }
 };
@@ -3134,6 +3212,21 @@ function syncMacroRescan(p) {
     : 'Scan follow+like belum ditandai selesai.');
 }
 $('#form').elements.macroFollowGlobal.onchange = syncMacroFollow;
+function syncEditHistory(p) {
+  const btn = $('#editHistoryBtn'), note = $('#editHistoryNote');
+  if (!btn) return;
+  const blocked = !p || p.running || p.manualLogin || p.timer;
+  btn.disabled = blocked;
+  btn.style.opacity = blocked ? '.45' : '1';
+  note.textContent = !p ? 'Simpan profil dulu untuk menghapus history.'
+    : (p.running || p.manualLogin || p.timer) ? 'Profil sedang terbuka — tutup dulu (Stop) untuk menghapus history + cache.'
+    : 'Profil tertutup: history + cache bisa dihapus, login tetap aman.';
+}
+$('#editHistoryBtn').onclick = async () => {
+  if (!editing) return;
+  await clearHistory(editing);
+  syncEditHistory(profiles.find((x) => x.id === editing) || null);
+};
 $('#macroRescanBtn').onclick = async () => {
   if (!editing) return;
   try {
@@ -3162,10 +3255,10 @@ async function edit(id) {
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
     }
     fpExtra = pickExtra(p);
-    $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
+    $('#proxyMode').value = p.proxyServer ? 'proxy' : (p.connectionMode === 'direct' ? 'direct' : (p.connectionMode === 'proxy' ? 'proxy' : ''));
     $('#proxyLine').value = formatProxy(p);
     setProto('proxyProtoUi', p.proxyProtocol || (String(p.proxyServer || '').startsWith('socks5') ? 'socks5' : 'http'));
-    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p); syncGpsNote(p); syncMacroFollow();
+    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p); syncEditHistory(p); syncGpsNote(p); syncMacroFollow();
     loadEditPool(p);
   } else {
     editingLock = '';
@@ -3174,9 +3267,9 @@ async function edit(id) {
     $('#dlgTitle').textContent = 'Profil Baru';
     $('#dlgSub').textContent = preset ? `${flag(preset)} ${countryName(preset)}` : '';
     fillCountrySelect(preset);
-    $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
+    $('#proxyMode').value = 'proxy'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
     fill({ ...DEFAULTS, width: 1366, height: 768 });
-    syncBrowserLockUI(); syncMacroRescan(null); syncGpsNote(null); syncMacroFollow();
+    syncBrowserLockUI(); syncMacroRescan(null); syncEditHistory(null); syncGpsNote(null); syncMacroFollow();
     $('#dlg').showModal(); updateCookiePanel();
     loadEditPool(null);
     // Profil baru mengikuti makro global: tampilkan nilai globalnya.
@@ -3222,8 +3315,18 @@ async function submitProfileForm(e) {
   delete body.proxyProtoUi;
   body.autoGeo = true; Object.assign(body, fpExtra);
   if (editingLock) delete body.browser; // terkunci: pilihan browser tidak diubah dari form
+  const mode = $('#proxyMode').value;
+  body.connectionMode = mode;
+  body.requireProxy = mode !== 'direct';
+  if (!mode) { setEditTab('koneksi'); alert('Pilih mode koneksi dulu: Proxy (aman) atau Direct (IP asli terbaca). Profil tidak disimpan sebagai Direct diam-diam.'); return; }
+  if (mode === 'direct') {
+    const cur = editing ? profiles.find((x) => x.id === editing) : null;
+    const alreadyDirect = !!(cur && !cur.proxyServer && cur.connectionMode === 'direct');
+    if (!alreadyDirect && !await askConfirm('⚠ Aktifkan mode Direct?\nSitus akan melihat IP asli PC/RDP kamu, bukan IP proxy.\nPilih Proxy bila profil ini seharusnya negara lain.')) return;
+    body.confirmDirect = true;
+  }
   let px;
-  try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
+  try { px = readProxy(); if (!px && mode === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct dengan konfirmasi'); }
   catch (err) { setEditTab('koneksi'); $('#proxyLine').focus(); alert(err.message); return; }
   if (px && px.proxyPassword === '••••••' && editing && !editPoolActive()) {
     // Password tidak diubah (placeholder): server mempertahankan yang

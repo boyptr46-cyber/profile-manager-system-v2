@@ -148,9 +148,32 @@ const proxyBlockState = new Map(); // id -> { at, reason } Start terakhir diblok
 // terlihat situs. Profil yang memang mau Direct: matikan ceklis
 // "Wajib proxy" di Edit Profil -> Proxy & Jaringan.
 const requireProxyOf = (p) => !p || p.requireProxy !== false;
-const proxyGuardBlocked = (p) => requireProxyOf(p) && !String((p && p.proxyServer) || '').trim();
+// Mode koneksi EKSPLISIT per profil: 'proxy' (aman, bawaan) atau
+// 'direct' (IP asli terbaca; hanya sah bila user sendiri memilihnya
+// dengan konfirmasi). '' = belum dipilih: profil lama/restore/clone/
+// impor tanpa proxy TIDAK PERNAH dianggap Direct — Start & Cek IP
+// menunggu pilihan user di Edit Profil. Profil berproxy selalu 'proxy'.
+const connectionModeOf = (p) => {
+  if (!p) return '';
+  if (String(p.proxyServer || '').trim()) return 'proxy';
+  return p.connectionMode === 'direct' ? 'direct' : (p.connectionMode === 'proxy' ? 'proxy' : '');
+};
+const hadProxyOf = (p) => !!(p && (p.hadProxy || p.proxyServer || p.proxyGeo
+  || (p.lastCheck && p.lastCheck.ok && !p.lastCheck.direct)));
+const profileCountryCode = (p) => normCountry((p && p.country) || (p && p.proxyGeo && p.proxyGeo.country) || '');
+const directRiskProfile = (p) => {
+  const c = profileCountryCode(p);
+  return !!((c && c !== 'ID') || hadProxyOf(p));
+};
+// Start/Cek IP diblokir bila mode belum dipilih, atau mode proxy tapi
+// proxy kosong. Direct eksplisit (sudah dikonfirmasi user) boleh jalan.
+const proxyGuardBlocked = (p) => connectionModeOf(p) !== 'direct'
+  && !String((p && p.proxyServer) || '').trim();
 function proxyGuardError(p) {
-  const e = new Error(`Start diblokir: profil "${(p && p.name) || ''}" wajib proxy tapi proxy-nya masih kosong, IP asli bisa bocor. Isi proxy dulu (Edit Profil -> Proxy & Jaringan), atau matikan ceklis "Wajib proxy" di sana kalau memang mau Direct.`);
+  const mode = connectionModeOf(p);
+  const e = new Error(mode === 'proxy'
+    ? `Start diblokir: profil "${(p && p.name) || ''}" mode Proxy tapi proxy-nya masih kosong, IP asli bisa bocor. Isi proxy dulu (Edit Profil -> Proxy & Jaringan).`
+    : `Start diblokir: profil "${(p && p.name) || ''}" belum memilih mode koneksi. Pilih Proxy (aman) atau Direct (IP asli terbaca) di Edit Profil -> Proxy & Jaringan. Profil tidak dijalankan Direct diam-diam.`);
   e.status = 409; e.code = 'PROXY_REQUIRED';
   return e;
 }
@@ -161,11 +184,58 @@ function assertProxyAllowed(p) {
   }
   proxyBlockState.delete(p.id);
 }
+// Negara yang diharapkan dari proxy terpasang (label/geo hasil Terapkan).
+// Hasil scan negara lain = ketidakcocokan tegas: jangan timpa label/GPS.
+const expectedProxyCountry = (p) => normCountry((p && p.proxyGeo && p.proxyGeo.country) || (p && p.country) || '');
+const ipCountryMismatch = (p, result) => {
+  if (!p || !p.proxyServer || !result || !result.ok || result.direct) return null;
+  const seen = normCountry(result.country);
+  const expected = expectedProxyCountry(p);
+  if (!seen || !expected || seen === expected) return null;
+  return { seen, expected };
+};
+// Migrasi tampilan: hasil scan direct lama pada profil yang bukan
+// Direct eksplisit (wajib proxy / negara luar / pernah berproxy)
+// dibersihkan agar IP asli tidak terus tampil & tidak mengubah
+// negara/GPS. Dipanggil saat load/save lewat normalizeCountries.
+function scrubDirectChecks(list) {
+  if (!Array.isArray(list)) return list;
+  for (const p of list) {
+    if (!p || typeof p !== 'object') continue;
+    if (p.proxyServer) p.hadProxy = true;
+    const explicitDirect = !p.proxyServer && p.connectionMode === 'direct';
+    if (!explicitDirect && p.lastCheck && p.lastCheck.direct) delete p.lastCheck;
+    if (!explicitDirect && p.lastGeo && p.lastGeo.direct) delete p.lastGeo;
+  }
+  return list;
+}
+
+// Normalisasi mode koneksi saat buat/edit/restore. Mengembalikan pesan
+// error bila Direct diminta tanpa konfirmasi eksplisit, selain itu null.
+function normalizeConnectionMode(target, body, existing) {
+  if (String(target.proxyServer || '').trim()) {
+    target.connectionMode = 'proxy'; target.hadProxy = true; target.requireProxy = true;
+    return null;
+  }
+  const mode = target.connectionMode === 'direct' ? 'direct'
+    : target.connectionMode === 'proxy' ? 'proxy' : '';
+  if (mode === 'direct') {
+    const already = existing && !existing.proxyServer && existing.connectionMode === 'direct';
+    if (!already && !(body && body.confirmDirect === true)) {
+      return 'Mode Direct (IP asli terbaca) harus dipilih dan dikonfirmasi eksplisit dulu.';
+    }
+    target.connectionMode = 'direct'; target.requireProxy = false;
+    return null;
+  }
+  target.connectionMode = mode; // 'proxy' atau '' (belum dipilih)
+  target.requireProxy = true;
+  return null;
+}
 
 const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
-  'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
+  'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'connectionMode', 'hadProxy', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
   'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroFollowGlobal', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs',
 ];
 
@@ -1347,9 +1417,12 @@ async function detectGeo(proxy, hasProxy, deep) {
 // (host:port:A:B) dan percobaan pertama gagal, coba urutan tertukar;
 // bila protokol auto, coba HTTP lalu SOCKS5. Urutan/protokol yang berhasil
 // dikembalikan agar UI menyimpannya. Password tidak pernah dikembalikan.
-async function checkProxy(p, deep, smart) {
+async function checkProxy(p, deep, smart, allowDirect) {
   const n = normalizeProxyFields(p);
   if (!n.proxyServer) {
+    // IP asli TIDAK PERNAH asal masuk: scan direct hanya bila pemanggil
+    // menyatakan mode Direct eksplisit pilihan user (allowDirect).
+    if (!allowDirect) throw new Error('Cek IP diblokir: profil belum memilih mode koneksi / proxy kosong. Pilih Proxy (aman) atau Direct (IP asli terbaca) di Edit Profil; scan direct tidak dijalankan diam-diam.');
     const t0 = Date.now();
     const geo = await detectGeo(undefined, false, deep);
     return { ok: true, ms: Date.now() - t0, direct: true, ...geo };
@@ -1657,6 +1730,15 @@ async function launch(profile, opts = {}) {
       }
       throw e;
     }
+    // IP keluar lewat proxy tapi negaranya beda dari proxy terpasang:
+    // ketidakcocokan tegas — jangan buka profil, jangan timpa label/GPS.
+    const launchMismatch = ipCountryMismatch(profile, { ok: true, country: geo.country });
+    if (launchMismatch) {
+      const err = new Error(`Start diblokir: IP terbaca ${launchMismatch.seen}, proxy profil "${profile.name || ''}" seharusnya ${launchMismatch.expected}. Profil tidak dibuka; cek/ganti proxy-nya dulu.`);
+      err.status = 409; err.code = 'IP_MISMATCH';
+      proxyBlockState.set(profile.id, { at: Date.now(), reason: err.message });
+      throw err;
+    }
     if (geo.timezone) eff.timezone = geo.timezone;
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
     // Bila geo live tidak memberi koordinat, pakai GPS tersimpan dari
@@ -1776,7 +1858,7 @@ async function launch(profile, opts = {}) {
     ctx = await chromium.launchPersistentContext(profileDir, opts);
     await ctx.addInitScript(fingerprintScript(eff));
     if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
-    ctx.geo = geo && { ...geo, locale: eff.locale };
+    ctx.geo = geo && { ...geo, locale: eff.locale, direct: !profile.proxyServer };
     if (uaMeta) {
       const lang = eff.locale.split('-')[0];
       const applyUA = async (pg) => {
@@ -1955,6 +2037,37 @@ function classifySpotifyAccountValidation(sig) {
   if (g.hasUserWidget && !g.hasLoginButton) return true;
   return null; // timeout / tidak dikenal: belum pasti
 }
+// Diagnosa penyebab spesifik gagal play dari sinyal halaman + konteks
+// profil. Murni (tanpa DOM) supaya bisa dites fixture. Urutan =
+// prioritas: negara tidak cocok & iklan & dialog mengalahkan tebakan
+// umum. ctx: { expectedCountry, seenCountry, ipMismatch, directForeign,
+// progressStuck, clicked }.
+// Hasil { code, message, fatal } — fatal = jangan klik play berulang.
+function classifySpotifyPlayBlock(sig, ctx = {}) {
+  const s = sig || {};
+  const expected = String(ctx.expectedCountry || '').toUpperCase();
+  const seen = String(ctx.seenCountry || '').toUpperCase();
+  if (s.countryMismatchText || ctx.ipMismatch) {
+    return { code: 'ip-country-mismatch', fatal: true,
+      message: `IP tidak sesuai negara akun${expected ? ` — pasang proxy ${expected}` : ''}${seen && seen !== expected ? ` (IP terbaca ${seen})` : ''}. Spotify menolak play dari negara lain; klik play tidak diulang.` };
+  }
+  if (s.adPlaying) return { code: 'ad', fatal: false, message: 'iklan sedang jalan di tab Spotify — menunggu iklan selesai, lalu play lagi' };
+  if (s.hasDialog) return { code: 'dialog', fatal: false, message: `${s.dialogKind || 'dialog'} menghalangi tombol play di tab Spotify` };
+  if (s.likedEmpty) return { code: 'liked-empty', fatal: true, message: 'Liked Songs kosong — belum ada lagu yang bisa diputar (like lagu dulu / jalankan makro artis)' };
+  if (s.playbackErrorText) return { code: 'playback-error', fatal: false, message: `Spotify menampilkan error playback${s.toastText ? `: "${s.toastText}"` : ''}` };
+  if (ctx.progressStuck) return { code: 'progress-stuck', fatal: false, message: 'lagu termuat tapi progress tidak bergerak (player macet / buffering tidak jalan)' };
+  if (!s.hasPlayer && !s.hasHeaderPlay && !s.hasTrackRows) {
+    return { code: 'no-play-button', fatal: false, message: 'tombol play tidak ditemukan di halaman (player belum muncul / halaman belum termuat penuh)' };
+  }
+  if (s.playDisabled) return { code: 'play-disabled', fatal: false, message: 'tombol play ada tapi nonaktif (belum ada lagu termuat di player)' };
+  if (s.visibility === 'hidden') return { code: 'tab-hidden', fatal: false, message: 'tab Spotify tidak fokus / jendela tersembunyi (suspended)' };
+  if (ctx.directForeign && ctx.clicked) {
+    return { code: 'ip-country-mismatch', fatal: true,
+      message: `IP tidak sesuai negara akun — profil ${expected || 'luar'} jalan Direct (IP asli terbaca), pasang proxy ${expected || 'negara akun'} dulu. Klik play tidak diulang.` };
+  }
+  if (ctx.clicked) return { code: 'clicked-not-playing', fatal: false, message: 'tombol play sudah ditekan tapi musik belum jalan' };
+  return { code: 'unknown', fatal: false, message: 'musik belum jalan, penyebab belum terbaca dari halaman' };
+}
 async function spotifyPageState(page) {
   try {
     const raw = await page.evaluate(() => {
@@ -2018,7 +2131,45 @@ async function spotifyPageState(page) {
       const paused = !playing && (/^(play|putar|mainkan)\b/i.test(label) || ms === 'paused');
       const hasMain = !!document.querySelector('main, [data-testid="root"]');
       const hasContent = hasMain && document.body && document.body.innerText.trim().length > 40;
+      // ---- Sinyal diagnosa gagal play (penyebab spesifik, bukan tebakan) ----
+      const bodyText = document.body ? String(document.body.innerText || '') : '';
+      const nowBar = document.querySelector('[data-testid="now-playing-bar"], footer');
+      const nowText = nowBar ? String(nowBar.innerText || '') : '';
+      const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      const adPlaying = !!(visible(adEl)
+        || /^(advertisement|iklan|sponsored|disponsori)$/i.test(String(metaTitle || '').trim())
+        || /(^|\n)\s*(advertisement|iklan)\s*(\n|·|$)/i.test(nowText));
+      let dialogKind = '';
+      for (const el of document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-testid*="modal" i]')) {
+        if (!visible(el)) continue;
+        const t = String(el.innerText || '');
+        dialogKind = /premium/i.test(t) ? 'upsell Premium'
+          : /(cookie|consent|persetujuan)/i.test(t) ? 'persetujuan cookie'
+          : /(error|kesalahan|went wrong)/i.test(t) ? 'error'
+          : 'dialog';
+        break;
+      }
+      let toastText = '';
+      for (const el of document.querySelectorAll('[data-testid="toast"], [role="alert"], [role="status"]')) {
+        if (!visible(el)) continue;
+        const t = String(el.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t) { toastText = t.slice(0, 160); break; }
+      }
+      const countryMismatchText = /(not available in your country|isn'?t available in your country|unavailable in your country|your account.{0,40}country|country.{0,30}(does not match|doesn'?t match|mismatch)|tidak tersedia di negara|negara akun.{0,40}(tidak sama|tidak sesuai|berbeda)|in deinem land nicht verf|pas disponible dans votre pays|inte tillg.nglig i ditt land|no est. disponible en tu pa)/i.test(bodyText);
+      const playbackErrorText = /(playback error|couldn'?t play|can'?t play|error playing|something went wrong|gagal memutar|tidak bisa memutar|terjadi kesalahan|wiedergabefehler|erreur de lecture|uppspelningsfel)/i.test(bodyText)
+        || /(error|kesalahan|gagal|failed)/i.test(toastText);
+      const rowCount = document.querySelectorAll('main [data-testid="tracklist-row"]').length;
+      const likedEmpty = /\/collection\/tracks\b/i.test(location.pathname) && rowCount === 0
+        && /(songs you like will live here|find songs you like|lagu yang kamu sukai akan|temukan lagu yang kamu sukai|belum ada lagu)/i.test(bodyText);
+      const headerPlay = document.querySelector('main [data-testid="action-bar-row"] button[data-testid="play-button"], main button[data-testid="play-button"]');
+      const durEl = document.querySelector('[data-testid="playback-duration"]');
       return {
+        adPlaying, dialogKind, hasDialog: !!dialogKind, toastText,
+        countryMismatchText, playbackErrorText, likedEmpty, rowCount,
+        hasHeaderPlay: !!headerPlay,
+        durationText: durEl ? String(durEl.textContent || '').trim() : '',
+        visibility: document.visibilityState || '',
+        hasFocus: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
         url: location.href,
         playLabel: label,
         playing, paused,
@@ -2043,7 +2194,7 @@ async function spotifyPageState(page) {
     const loggedIn = classifySpotifyLogin(raw);
     return { ...raw, loggedIn, loggedOut: loggedIn === false };
   } catch (e) {
-    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasProfileLink: false, onCollectionPage: false, hasLikedSongsHeading: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false };
+    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasProfileLink: false, onCollectionPage: false, hasLikedSongsHeading: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false, adPlaying: false, dialogKind: '', hasDialog: false, toastText: '', countryMismatchText: false, playbackErrorText: false, likedEmpty: false, rowCount: 0, hasHeaderPlay: false, durationText: '', visibility: '', hasFocus: null };
   }
 }
 // Badge akun YouTube / YouTube Music: deteksi HANYA dari tab yang
@@ -2097,16 +2248,28 @@ async function checkYoutubeBadges(id, ctx, st) {
 }
 async function dismissSpotifyOverlays(page) {
   // Banner cookie / dialog upsell bisa menutupi tombol play. Tutup hanya
-  // tombol yang jelas-jelas penutup/persetujuan cookie, bukan tombol lain.
+  // tombol yang jelas-jelas penutup/persetujuan cookie, bukan tombol
+  // lain (tidak pernah klik Play/Pause/Premium/Upgrade). Kembalikan
+  // true bila ada yang ditutup.
   try {
-    await page.evaluate(() => {
-      const re = /^(accept cookies|accept all cookies|accept all|i accept|terima cookie|terima semua|setuju|close|tutup|not now|nanti saja|no thanks|tidak, terima kasih)$/i;
-      for (const el of document.querySelectorAll('button')) {
-        const t = String(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
-        if (re.test(t)) { el.click(); break; }
+    const closed = await page.evaluate(() => {
+      const re = /^(accept cookies|accept all cookies|accept all|i accept|terima cookie|terima semua|setuju|close|tutup|dismiss|not now|nanti saja|maybe later|no thanks|tidak, terima kasih|skip|lewati|got it|mengerti|ok|oke)$/i;
+      // Tombol tutup di dalam dialog/modal dulu, baru banner umum.
+      const scopes = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-testid*="modal" i]'), document];
+      for (const scope of scopes) {
+        for (const el of scope.querySelectorAll('button')) {
+          const t = String(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (re.test(t)) { el.click(); return true; }
+        }
       }
+      return false;
     });
-  } catch (e) {}
+    if (closed) return true;
+    // Dialog tanpa tombol tutup terbaca: Escape sekali.
+    const hasDialog = await page.evaluate(() => !!document.querySelector('[role="dialog"], [aria-modal="true"]')).catch(() => false);
+    if (hasDialog) { await page.keyboard.press('Escape').catch(() => {}); return true; }
+    return false;
+  } catch (e) { return false; }
 }
 // Validasi bukti nyata login: buka tab latar sementara ke Liked
 // Songs (/collection/tracks), halaman yang hanya bisa diakses akun
@@ -2769,21 +2932,39 @@ async function spotifyReadLikedSongs(page, wanted) {
 async function ensureSpotifyPlaying(page, id, opts = {}) {
   const st = macroStateOf(id);
   const prefix = opts.prefix || '';
-  const deadline = Date.now() + 80000;
+  let deadline = Date.now() + 80000;
   let attempt = 0, loggedOutHits = 0, loggedOutSince = 0, reloaded = false, wentLiked = false;
   let lastReason = 'tombol play belum ketemu / halaman masih loading';
+  let lastDiag = null, adExtended = false, likedEmptySince = 0, progressStuck = false;
+  // Konteks negara: akun profil vs IP terbaca (dari cek proxy terakhir).
+  const prof0 = load().find((x) => x.id === id) || {};
+  const expectedCountry = profileCountryCode(prof0) || expectedProxyCountry(prof0);
+  const seenCountry = (prof0.lastCheck && prof0.lastCheck.mismatch && prof0.lastCheck.mismatch.seen)
+    || (prof0.lastCheck && prof0.lastCheck.ok && !prof0.lastCheck.direct && prof0.lastCheck.country) || '';
+  const ipMismatch = !!(prof0.lastCheck && prof0.lastCheck.mismatch);
+  const directForeign = !prof0.proxyServer && expectedCountry && expectedCountry !== 'ID';
+  const diagCtx = (clicked) => ({ expectedCountry, seenCountry, ipMismatch, directForeign, progressStuck, clicked });
   const alive = () => running.has(id) && !page.isClosed()
     && (!opts.shouldContinue || opts.shouldContinue());
   const confirmPlaying = async (state) => {
-    // Sinyal playing + (progress bergerak ATAU masih playing sesudah
-    // 1,2 dtk) = terkonfirmasi, bukan kedipan UI sesaat.
-    await macroSleep(1200);
-    const again = await spotifyPageState(page);
+    // Terkonfirmasi = sinyal playing bertahan DAN (progress/posisi
+    // bergerak ATAU mediaSession playing). Label Pause saja dengan
+    // progress beku >3 detik = player macet, bukan play.
+    await macroSleep(1600);
+    let again = await spotifyPageState(page);
     if (!again.playing) return false;
-    if (state.progress != null && again.progress != null && again.progress > state.progress) return true;
-    if (state.positionText && again.positionText && again.positionText !== state.positionText) return true;
-    return true; // label Pause/mediaSession playing bertahan = cukup
+    const moved = (a, b) => (a.progress != null && b.progress != null && b.progress > a.progress)
+      || (a.positionText && b.positionText && b.positionText !== a.positionText);
+    if (moved(state, again) || again.mediaState === 'playing') { progressStuck = false; return true; }
+    if (state.progress == null && !state.positionText) return true; // tak ada sinyal progress
+    await macroSleep(2200);
+    const third = await spotifyPageState(page);
+    if (!third.playing) return false;
+    if (moved(state, third) || third.mediaState === 'playing') { progressStuck = false; return true; }
+    progressStuck = true;
+    return false;
   };
+  await page.bringToFront().catch(() => {}); // tab fokus, tidak suspended
   if (opts.liked) {
     await spotifyGoto(page, 'https://open.spotify.com/collection/tracks').catch(() => {});
     wentLiked = true;
@@ -2811,6 +2992,39 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
         return 'logged-out';
       }
     } else { loggedOutHits = 0; loggedOutSince = 0; }
+    // Diagnosa spesifik sebelum klik apa pun.
+    lastDiag = classifySpotifyPlayBlock(state, diagCtx(false));
+    if (lastDiag.code === 'ip-country-mismatch') {
+      macroPlayNote(id, 'failed', prefix, lastDiag.message);
+      console.log(`[makro] profil "${opts.profileName || id}": gagal play — ${lastDiag.message}`);
+      return 'ip-mismatch';
+    }
+    if (state.adPlaying) {
+      // Iklan jalan: jangan klik play, tunggu selesai. Batas waktu
+      // diperpanjang sekali agar iklan 30-60 dtk tidak memakan jatah.
+      if (!adExtended) { adExtended = true; deadline += 90000; }
+      lastReason = lastDiag.message;
+      macroPlayNote(id, 'retrying', `${prefix}Iklan sedang jalan, menunggu selesai lalu play…`, '');
+      await macroSleep(5000);
+      continue;
+    }
+    if (state.likedEmpty) {
+      if (!likedEmptySince) likedEmptySince = Date.now();
+      lastReason = lastDiag.message;
+      if (Date.now() - likedEmptySince >= 10000) {
+        macroPlayNote(id, 'failed', prefix, `Gagal play: ${lastDiag.message}.`);
+        return 'not-playing';
+      }
+      await macroSleep(3000);
+      continue;
+    }
+    likedEmptySince = 0;
+    if (state.visibility === 'hidden') await page.bringToFront().catch(() => {});
+    if (state.hasDialog) {
+      lastReason = lastDiag.message;
+      await dismissSpotifyOverlays(page);
+      await macroSleep(800);
+    }
     macroPlayNote(id, 'retrying',
       `${prefix}Mencoba play… (percobaan ${attempt})`, '');
     // Belum ada lagu termuat sama sekali (kasus "dibuka tidak play"):
@@ -2836,6 +3050,7 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       const before = await spotifyPageState(page);
       if (before.playing) break;
       if (before.loggedOut) break;
+      if (before.adPlaying || before.countryMismatchText) break; // ditangani diagnosa loop
       const clicked = await clicker(page).catch(() => false);
       if (!clicked) continue;
       clickedAny = true;
@@ -2847,12 +3062,27 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
         macroPlayNote(id, 'playing', prefix + 'Musik play terkonfirmasi.', '');
         return 'playing';
       }
-      lastReason = after.hasPlayer
-        ? 'tombol play sudah ditekan tapi musik belum jalan (cek login / iklan / dialog di tab Spotify)'
-        : 'player Spotify belum muncul (halaman lambat / belum login)';
+      lastDiag = classifySpotifyPlayBlock(after, diagCtx(true));
+      lastReason = lastDiag.message;
+      if (lastDiag.fatal) {
+        macroPlayNote(id, 'failed', prefix, lastDiag.message);
+        console.log(`[makro] profil "${opts.profileName || id}": gagal play — ${lastDiag.message}`);
+        return lastDiag.code === 'ip-country-mismatch' ? 'ip-mismatch' : 'not-playing';
+      }
+    }
+    if (progressStuck && !reloaded) {
+      // Player macet (lagu termuat, progress beku): reload sekali,
+      // lalu loop klik header/baris pertama lagi dari awal.
+      reloaded = true;
+      macroPlayNote(id, 'retrying', `${prefix}Progress macet, reload halaman Spotify sekali…`, '');
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      await macroSleep(2500);
+      progressStuck = false;
+      continue;
     }
     if (!clickedAny && !state.hasPlayer && !state.hasTrackRows) {
-      lastReason = 'player Spotify belum muncul (halaman lambat / belum login)';
+      lastDiag = classifySpotifyPlayBlock(state, diagCtx(false));
+      lastReason = lastDiag.message;
       if (!reloaded && Date.now() > deadline - 55000) {
         reloaded = true;
         macroPlayNote(id, 'retrying', `${prefix}Player belum muncul, reload halaman Spotify sekali…`, '');
@@ -2879,8 +3109,12 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       'Status login Spotify belum bisa dipastikan (halaman lambat / proxy). Akan dicek lagi otomatis.');
     return 'login-unknown';
   }
+  if (end) {
+    const endDiag = classifySpotifyPlayBlock(end, diagCtx(true));
+    if (endDiag.code !== 'unknown' && endDiag.code !== 'clicked-not-playing') lastReason = endDiag.message;
+  }
   macroPlayNote(id, 'failed', prefix,
-    `Gagal play sesudah mencoba ±80 detik: ${lastReason}. Cek tab Spotify profil ini / klik play manual sekali.`);
+    `Gagal play: ${lastReason}.`);
   console.log(`[makro] profil "${opts.profileName || id}": gagal play — ${lastReason}.`);
   return 'not-playing';
 }
@@ -3086,7 +3320,7 @@ async function runSpotifyMacro(id, reason) {
     } else if (played === 'login-unknown' && reason !== 'login') {
       st.loginSeen = false; st.loginStableSince = 0;
       scheduleSpotifyMacro(id, 'start', 60000);
-    } else if (reason === 'login' && played !== 'aborted') {
+    } else if (reason === 'login' && played !== 'aborted' && played !== 'ip-mismatch') {
       // Alur sesudah login gagal: watcher coba lagi sesudah cooldown
       // (maks 3x per transisi login), status gagal tetap tampil.
       st.loginSeen = false; st.loginStableSince = 0;
@@ -3705,7 +3939,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 49;
+const SERVER_VERSION = 50;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3882,7 +4116,8 @@ app.post('/api/versions/update', async (req, res) => {
 app.post('/api/proxy/check', async (req, res) => {
   const b = req.body || {};
   if (b.direct) {
-    try { return res.json(await checkProxy({}, true)); }
+    if (b.confirmDirect !== true) return res.json({ ok: false, error: 'Cek IP asli diblokir: mode Direct harus dipilih dan dikonfirmasi eksplisit dulu.' });
+    try { return res.json(await checkProxy({}, true, false, true)); }
     catch (e) { return res.json({ ok: false, error: String(e.message || e).split('\n')[0] }); }
   }
   try {
@@ -4339,6 +4574,9 @@ const withStatus = (p) => {
     ...effectiveMacroFields(p, p.macroFollowGlobal === true ? ensureMacroGlobal() : null),
     timer: timers.get(p.id) || null,
     requireProxy: requireProxyOf(p),
+    connectionMode: connectionModeOf(p),
+    directRisk: directRiskProfile(p),
+    ipMismatch: (p.lastCheck && p.lastCheck.mismatch) || null,
     proxyBlocked: proxyGuardBlocked(p),
     proxyBlock: proxyBlockState.get(p.id) ? { at: new Date(proxyBlockState.get(p.id).at).toISOString(), reason: proxyBlockState.get(p.id).reason } : null,
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
@@ -4650,7 +4888,17 @@ app.post('/api/profiles/proxy', (req, res) => {
   const applyTo = (i, p) => {
     const norm = normalizeProxyFields(p);
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
-    if (typeof req.body.requireProxy === 'boolean') list[i].requireProxy = req.body.requireProxy;
+    if (norm.proxyServer) {
+      // Pasang proxy = mode Proxy eksplisit + wajib proxy ON.
+      list[i].connectionMode = 'proxy'; list[i].hadProxy = true; list[i].requireProxy = true;
+    } else if (req.body.direct && req.body.confirmDirect === true && req.body.requireProxy === false) {
+      // Direct massal hanya sah dengan konfirmasi eksplisit user.
+      list[i].connectionMode = 'direct'; list[i].requireProxy = false;
+    } else {
+      // Proxy dikosongkan tanpa konfirmasi Direct: mode belum dipilih,
+      // Start/Cek IP menunggu pilihan user (bukan direct diam-diam).
+      list[i].connectionMode = ''; list[i].requireProxy = true;
+    }
     // Label negara + GPS + timezone profil mengikuti IP proxy yang
     // diterapkan (dinormalisasi, UK/English -> GB; koordinat kota dari
     // hasil cek, atau ibu kota sebagai perkiraan bila hanya negara yang
@@ -4666,6 +4914,9 @@ app.post('/api/profiles/proxy', (req, res) => {
   };
   try {
     if (req.body.direct) {
+      if (req.body.requireProxy === false && req.body.confirmDirect !== true) {
+        return res.status(400).json({ error: 'Mode Direct (IP asli terbaca) harus dikonfirmasi eksplisit dulu.' });
+      }
       let n = 0;
       for (const id of ids) {
         const i = list.findIndex((x) => x.id === id);
@@ -4770,7 +5021,7 @@ const normalizeCountries = (list) => {
     if (p.lastGeo && p.lastGeo.country) p.lastGeo.country = normCountry(p.lastGeo.country);
     if (p.proxyGeo && p.proxyGeo.country) p.proxyGeo.country = normCountry(p.proxyGeo.country);
   }
-  return list;
+  return scrubDirectChecks(list);
 };
 
 app.post('/api/profiles/country', (req, res) => {
@@ -4842,6 +5093,7 @@ app.post('/api/profiles', (req, res) => {
     createdAt: new Date().toISOString(),
     width: 1366, height: 768, browser: '',
     canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
+    titlePrefix: true, // [nama profil] di judul tab: dikenali di taskbar
     ...pick(req.body),
   };
   if ('country' in p) p.country = normCountry(p.country);
@@ -4864,6 +5116,10 @@ app.post('/api/profiles', (req, res) => {
   if (poolErr) return res.status(400).json({ error: poolErr });
   try { Object.assign(p, normalizeProxyFields(p)); } catch (e) { return res.status(400).json({ error: e.message }); }
   delete p.ambiguous; delete p.host; delete p.port;
+  // Profil baru bawaan mode Proxy; Direct hanya dengan konfirmasi.
+  if (!('connectionMode' in (req.body || {})) && !p.proxyServer) p.connectionMode = 'proxy';
+  const modeErr = normalizeConnectionMode(p, req.body, null);
+  if (modeErr) return res.status(400).json({ error: modeErr });
   if (!p.name) p.name = `Profile ${list.length + 1}`;
   list.push(p);
   save(list);
@@ -4911,6 +5167,14 @@ app.put('/api/profiles/:id', (req, res) => {
   // kredensial + geo diambil server-side dari pool.
   const poolErr = applyPoolChoice(patch, req.body);
   if (poolErr) return res.status(400).json({ error: poolErr });
+  {
+    const merged = { ...list[i], ...patch };
+    const modeErr = normalizeConnectionMode(merged, req.body, list[i]);
+    if (modeErr) return res.status(400).json({ error: modeErr });
+    patch.connectionMode = merged.connectionMode;
+    patch.requireProxy = merged.requireProxy;
+    if (merged.hadProxy) patch.hadProxy = true;
+  }
   list[i] = { ...list[i], ...patch };
   if ('proxyServer' in patch && !String(patch.proxyServer || '').trim()) {
     delete list[i].lastCheck; delete list[i].proxyGeo;
@@ -5250,7 +5514,7 @@ async function doStartProfile(p) {
   if (ctx.geo) {
     const list = load();
     const i = list.findIndex((x) => x.id === p.id);
-    if (i >= 0) { list[i].lastGeo = ctx.geo; applyProxyGeo(list[i], ctx.geo); save(list); }
+    if (i >= 0) { list[i].lastGeo = ctx.geo; if (list[i].proxyServer && !ctx.geo.direct) applyProxyGeo(list[i], ctx.geo); save(list); }
   }
   return ctx.geo || null;
 }
@@ -5298,7 +5562,9 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       while (ci < cand.length) {
         const prof = cand[ci++];
         try {
-          await Promise.race([checkProxy(prof, true, true), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
+          const pre = await Promise.race([checkProxy(prof, true, true), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
+          const mm = ipCountryMismatch(prof, pre);
+          if (mm) throw new Error(`IP terbaca ${mm.seen}, proxy seharusnya ${mm.expected}`);
         } catch (e) {
           deadProxy.set(prof.id, `Start diblokir: proxy profil "${prof.name}" tidak bisa konek (mungkin mati/habis masa aktif). Isi/perpanjang proxy dulu. Detail: ${String(e.message || e).split('\n')[0]}`);
         }
@@ -5318,7 +5584,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
     if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
     if (action === 'start' && deadProxy.has(id)) {
       skipped++;
-      blocked.push({ id, name: prof.name, reason: 'proxy mati/expired' });
+      blocked.push({ id, name: prof.name, reason: 'proxy mati/expired atau IP tidak cocok' });
       proxyBlockState.set(id, { at: Date.now(), reason: deadProxy.get(id) });
       continue;
     }
@@ -5371,6 +5637,47 @@ app.post('/api/profiles/:id/stop', async (req, res) => {
   pendingActions.delete(req.params.id); // Stop manual: langsung, batalkan jeda massal
   await doStopProfile(req.params.id);
   res.json({ running: false });
+});
+
+// 👁 View: bawa jendela Chrome profil yang berjalan ke depan (restore
+// bila minimize, fokus, tab Spotify aktif) supaya tidak bingung ikon
+// Chrome mana di taskbar. Judul tab diberi prefix [nama profil] agar
+// dikenali di taskbar/Alt-Tab. POST = ikut gerbang password dashboard.
+app.post('/api/profiles/:id/view', async (req, res) => {
+  const p = load().find((x) => x.id === req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  const ctx = running.get(p.id);
+  if (!ctx) return res.status(409).json({ error: `Profil "${p.name}" tidak berjalan, tidak ada jendela untuk ditampilkan.` });
+  const pages = ctx.pages().filter((pg) => !pg.isClosed());
+  if (!pages.length) return res.status(409).json({ error: `Profil "${p.name}" berjalan tapi tidak ada tab terbuka.` });
+  const page = pages.find((pg) => SPOTIFY_URL_RE.test(pg.url() || '')) || pages[0];
+  try {
+    // Restore jendela minimize lewat CDP (bringToFront saja kadang
+    // tidak meng-unminimize di Windows).
+    try {
+      const cdp = await ctx.newCDPSession(page);
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+      await cdp.detach().catch(() => {});
+    } catch (e) { /* browser non-Chromium: lanjut bringToFront */ }
+    await page.bringToFront();
+    // Prefix [nama profil] di judul semua tab profil ini (observer
+    // sekali pasang) agar jendela dikenali di taskbar/Alt-Tab.
+    for (const pg of pages) {
+      await pg.evaluate((name) => {
+        if (window.__pmTitlePrefix) return;
+        window.__pmTitlePrefix = true;
+        const pre = '[' + name + '] ';
+        const fix = () => { const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t; };
+        fix();
+        new MutationObserver(fix).observe(document.head || document.documentElement,
+          { subtree: true, childList: true, characterData: true });
+      }, p.name || '').catch(() => {});
+    }
+    res.json({ ok: true, name: p.name });
+  } catch (e) {
+    res.status(500).json({ error: 'Gagal menampilkan jendela profil: ' + String(e.message || e).split('\n')[0] });
+  }
 });
 
 // --- Cookies: export / import / hapus ---
@@ -5467,15 +5774,38 @@ app.post('/api/profiles/:id/cookies/copy', async (req, res) => {
   res.json({ copied: src.length, targets: done.length });
 });
 
-// --- Cek IP / negara per profil (lewat proxy profil, atau koneksi langsung jika tanpa proxy) ---
+// --- Cek IP / negara per profil ---
+// WAJIB lewat proxy profil. Profil proxy kosong / mode belum dipilih
+// TIDAK di-scan direct sama sekali (IP asli tidak asal masuk): hasil =
+// diblokir dengan alasan, negara/GPS tidak diubah, hasil direct lama
+// dibersihkan. Scan direct hanya untuk mode Direct eksplisit pilihan
+// user, dan hasilnya pun tidak menimpa label negara/GPS profil.
 app.post('/api/profiles/:id/check', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
+  const mode = connectionModeOf(p);
+  if (!p.proxyServer && mode !== 'direct') {
+    const list0 = load(), i0 = list0.findIndex((x) => x.id === p.id);
+    if (i0 >= 0 && list0[i0].lastCheck && list0[i0].lastCheck.direct) { delete list0[i0].lastCheck; save(list0); }
+    return res.json({
+      ok: false, blocked: true, direct: false, mode,
+      error: mode === 'proxy'
+        ? 'Cek IP diblokir: mode Proxy tapi proxy kosong. Isi proxy dulu; scan direct tidak dijalankan agar IP asli tidak terbaca.'
+        : 'Cek IP diblokir: mode koneksi belum dipilih. Pilih Proxy (aman) atau Direct (IP asli terbaca) di Edit Profil dulu.',
+      at: new Date().toISOString(),
+    });
+  }
   let result;
-  try { result = await checkProxy(p, true, true); }
+  try { result = await checkProxy(p, true, true, mode === 'direct'); }
   catch (e) { result = { ok: false, error: String(e.message || e).split('\n')[0] }; }
   result.at = new Date().toISOString();
   result.direct = !p.proxyServer;
+  result.mode = mode;
+  const mismatch = ipCountryMismatch(p, result);
+  if (mismatch) {
+    result.mismatch = mismatch;
+    result.warning = `IP terbaca ${mismatch.seen}, proxy seharusnya ${mismatch.expected}`;
+  }
   const list = load();
   const i = list.findIndex((x) => x.id === p.id);
   if (i >= 0) {
@@ -5483,7 +5813,7 @@ app.post('/api/profiles/:id/check', async (req, res) => {
     const oldUser = list[i].proxyUsername || '';
     if (result.ok && result.swapped) { const t = list[i].proxyUsername; list[i].proxyUsername = list[i].proxyPassword; list[i].proxyPassword = t; }
     if (result.ok && result.protocol) list[i].proxyProtocol = result.protocol;
-    if (result.ok && result.country) applyProxyGeo(list[i], result);
+    if (result.ok && result.country && list[i].proxyServer && !result.mismatch) applyProxyGeo(list[i], result);
     list[i].lastCheck = result; save(list);
     if (result.ok && result.swapped && oldUser && oldUser !== list[i].proxyUsername) {
       // Entri pool urutan lama diperbarui, bukan duplikat urutan baru.
@@ -5495,22 +5825,51 @@ app.post('/api/profiles/:id/check', async (req, res) => {
       }
     }
     // Hasil cek ikut sinkron ke daftar proxy tersimpan.
-    if (list[i].proxyServer) syncPoolFromProfile(list[i], result);
+    if (list[i].proxyServer && !result.mismatch) syncPoolFromProfile(list[i], result);
   }
   res.json(result);
 });
 
 // --- Backup / Restore semua profil + cookies (untuk pindah ke RDP / komputer lain) ---
+// ?country=SG: backup HANYA profil negara itu (cookies, data ekstensi,
+// dan proxy tersimpan yang dipakai profil-profil itu saja; settings
+// global tidak ikut supaya restore per negara tidak mengubah pengaturan
+// aplikasi). Format file sama, restore-nya pun tidak menimpa profil lama.
+// ?country=__none__: profil tanpa negara. Tanpa parameter: semua negara.
+const backupProfileCountry = (p) => normCountry(p.country
+  || (p.lastCheck && p.lastCheck.ok && !p.lastCheck.direct && p.lastCheck.country)
+  || (p.lastGeo && !p.lastGeo.direct && p.lastGeo.country) || '');
 app.get('/api/backup', async (req, res) => {
-  for (const id of running.keys()) await saveCookiesNow(id);
-  const profiles = load();
+  const rawCountry = String(req.query.country || '').trim();
+  const wantNone = rawCountry === '__none__';
+  const wantCountry = rawCountry && !wantNone ? normCountry(rawCountry) : '';
+  if (rawCountry && !wantNone && !/^[A-Z]{2}$/.test(wantCountry)) {
+    return res.status(400).json({ error: 'Kode negara backup tidak dikenal.' });
+  }
+  const all = load();
+  const profiles = !rawCountry ? all
+    : all.filter((p) => (wantNone ? !backupProfileCountry(p) : backupProfileCountry(p) === wantCountry));
+  if (rawCountry && !profiles.length) {
+    return res.status(404).json({ error: `Tidak ada profil ${wantNone ? 'tanpa negara' : wantCountry} untuk di-backup.` });
+  }
+  const ids = new Set(profiles.map((p) => p.id));
+  for (const id of running.keys()) if (ids.has(id)) await saveCookiesNow(id);
   const cookies = {};
   for (const p of profiles) { const c = readCookies(p.id); if (c.length) cookies[p.id] = c; }
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
-  ensureMacroGlobal(); // makro global ikut ter-backup lewat settings
-  const proxyPool = loadPool().map((x) => ({ ...x, username: decryptValue(x.username || ''), password: decryptValue(x.password || '') }));
-  const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings(), proxyPool };
+  const scopeTag = wantNone ? 'TANPA-NEGARA-' : (wantCountry ? `${wantCountry}-` : '');
+  res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${scopeTag}${stamp}.json"`);
+  ensureMacroGlobal(); // makro global ikut ter-backup lewat settings (backup semua negara)
+  let proxyPool = loadPool().map((x) => ({ ...x, username: decryptValue(x.username || ''), password: decryptValue(x.password || '') }));
+  if (rawCountry) {
+    // Hanya proxy yang benar-benar dipakai profil negara ini.
+    const used = new Set(profiles.filter((p) => p.proxyServer)
+      .map((p) => `${String(p.proxyServer).replace(/^[a-z0-9+.-]+:\/\//i, '').toLowerCase()}|${p.proxyUsername || ''}`));
+    proxyPool = proxyPool.filter((x) => used.has(`${String(x.host).toLowerCase()}:${x.port}|${x.username || ''}`));
+  }
+  const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, proxyPool };
+  if (rawCountry) { out.scope = 'country'; out.country = wantNone ? '' : wantCountry; }
+  else out.settings = loadSettings();
   // ?ext=1: sertakan folder ekstensi dashboard + storage ekstensi per
   // profil (akun/wallet/2FA). File backup jadi SANGAT sensitif.
   if (req.query.ext === '1' && extensionArgs.collectExtBackup) {
@@ -5525,10 +5884,19 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     return res.status(400).json({ error: 'Bukan file backup Profile Manager' });
   }
   const list = load();
-  let added = 0, updated = 0, skipped = 0;
+  let added = 0, updated = 0, skipped = 0, skippedExisting = 0;
+  const addedIds = new Set();
+  // Restore TIDAK PERNAH menimpa profil yang sudah ada (mis. SG yang
+  // sudah dipasangi proxy): ID atau nama sama -> dilewati + dilaporkan,
+  // proxy/cookie/setting profil lama utuh.
+  const existingIds = new Set(list.map((x) => x.id));
+  const existingNames = new Set(list.map((x) => String(x.name || '').trim().toLowerCase()).filter(Boolean));
   for (const raw of b.profiles) {
     if (!raw || typeof raw.id !== 'string' || !/^[\w-]{1,64}$/.test(raw.id)) { skipped++; continue; }
-    if (running.has(raw.id)) { skipped++; continue; } // jangan timpa profil yang sedang berjalan
+    if (existingIds.has(raw.id)
+      || (raw.name && existingNames.has(String(raw.name).trim().toLowerCase()))) {
+      skipped++; skippedExisting++; continue; // sudah ada: jangan ditimpa
+    }
     const { running: _r, cookieCount: _c, ...prof } = raw;
     prof.browser = normBrowser(prof.browser);
     prof.browserLock = normBrowser(prof.browserLock); // nilai tak dikenal -> tidak terkunci
@@ -5544,20 +5912,16 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     try { Object.assign(prof, normalizeProxyFields(prof)); } catch (e) { skipped++; continue; }
     delete prof.ambiguous; delete prof.host; delete prof.port;
     if (prof.proxyGeo) { const g = proxyGeoOf(prof.proxyGeo); if (g) { prof.proxyGeo = g; prof.country = g.country; } else delete prof.proxyGeo; }
-    const i = list.findIndex((x) => x.id === prof.id);
-    if (i >= 0) {
-      // Update profil yang sudah ada: pilihan ikut-global lama tetap
-      // bila backup lama tidak menyatakannya.
-      if (prof.macroFollowGlobal === undefined && list[i].macroFollowGlobal !== undefined) {
-        prof.macroFollowGlobal = list[i].macroFollowGlobal;
-      }
-      list[i] = prof; updated++;
-    } else {
-      // Profil hasil restore yang baru masuk mengikuti makro global,
-      // kecuali backup menyatakannya sendiri.
-      if (prof.macroFollowGlobal === undefined) prof.macroFollowGlobal = true;
-      list.push(prof); added++;
-    }
+    // Restore tidak pernah menjadikan Direct bawaan: tanpa proxy dan
+    // tanpa mode Direct eksplisit di backup -> belum dipilih.
+    normalizeConnectionMode(prof, { confirmDirect: prof.connectionMode === 'direct' }, null);
+    if (prof.lastCheck && prof.lastCheck.direct && prof.connectionMode !== 'direct') delete prof.lastCheck;
+    // Hanya profil benar-benar baru yang masuk; yang sudah ada sudah
+    // dilewati di atas, jadi tidak ada jalur menimpa di sini.
+    if (prof.macroFollowGlobal === undefined) prof.macroFollowGlobal = true;
+    list.push(prof); added++; addedIds.add(prof.id);
+    existingIds.add(prof.id);
+    if (prof.name) existingNames.add(String(prof.name).trim().toLowerCase());
     const ck = b.cookies && b.cookies[prof.id];
     if (!Array.isArray(ck) || !ck.length) {
       // Backup tidak membawa cookie profil ini: jangan pakai sisa
@@ -5575,7 +5939,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
   save(list);
   let extRestored = null;
   if (b.extData && extensionArgs.restoreExtBackup) {
-    const allowed = new Set(list.map((x) => x.id).filter((id) => !running.has(id)));
+    const allowed = new Set([...addedIds].filter((id) => !running.has(id)));
     extRestored = extensionArgs.restoreExtBackup(b.extData, allowed);
   }
   if (b.settings) {
@@ -5599,7 +5963,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
   } else {
     for (const p of list) if (p.proxyServer) syncPoolFromProfile(p, null);
   }
-  res.json({ added, updated, skipped, total: list.length, extRestored });
+  res.json({ added, updated, skipped, skippedExisting, total: list.length, extRestored });
 });
 
 // ---------- Jendela aplikasi (bukan tab Chrome biasa) + shutdown otomatis ----------
@@ -6055,7 +6419,12 @@ async function killSwitchTick() {
     (async () => {
       let err = null;
       try {
-        await Promise.race([checkProxy(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), KILL_TIMEOUT))]);
+        const kres = await Promise.race([checkProxy(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), KILL_TIMEOUT))]);
+        // IP keluar lewat proxy tapi negara beda dari proxy terpasang:
+        // ketidakcocokan tegas, dihitung seperti proxy gagal (2x = stop).
+        const mm = ipCountryMismatch(p, kres);
+        if (mm) err = `IP terbaca ${mm.seen}, proxy seharusnya ${mm.expected} — profil dihentikan agar IP tidak bocor`;
+        else if (kres && kres.direct) err = 'IP terbaca direct padahal profil berproxy — profil dihentikan';
       } catch (e) { err = String(e.message || e).split('\n')[0]; }
       st.busy = false;
       if (running.get(id) !== ctxAtCheck) { st.fails = 0; return; } // sesi berganti selama cek
@@ -6101,7 +6470,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { launch, checkProxy, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool };
+module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
