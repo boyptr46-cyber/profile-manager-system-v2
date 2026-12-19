@@ -295,6 +295,39 @@ const macroSettings = (profile) => ({
   likeSongsText: normMacroLikeSongsText(profile && profile.macroLikeSongs),
   likeSongs: parseMacroLikeSongs(profile && profile.macroLikeSongs),
 });
+// State selesai scan follow+like (persisten di data profil, ikut
+// Backup/Restore; clone TIDAK mewarisi — akun bisa beda). Signature
+// dari setting relevan: mode like (daftar spesifik vs top-N), daftar
+// artis, daftar lagu, jumlah lagu per artis. Signature sama = scan
+// sudah tuntas untuk setting itu, langsung Lagu yang Disukai + play.
+// Lagu spesifik yang tidak ketemu dicatat di notFound agar tidak scan
+// ulang terus untuk lagu yang memang tidak ada.
+const macroScanSignature = (cfg) => crypto.createHash('sha256').update(JSON.stringify({
+  mode: cfg.likeSongs.length ? 'list' : 'top',
+  artists: cfg.artists.map((a) => a.toLowerCase()),
+  songs: cfg.likeSongs.map((x) => x.label.toLowerCase()),
+  songsPerArtist: cfg.songsPerArtist,
+})).digest('hex');
+const normMacroDone = (v) => {
+  if (!v || typeof v !== 'object' || typeof v.sig !== 'string' || !/^[0-9a-f]{64}$/.test(v.sig)) return null;
+  return {
+    sig: v.sig,
+    at: Number(v.at) > 0 ? Number(v.at) : 0,
+    notFound: (Array.isArray(v.notFound) ? v.notFound : [])
+      .map((x) => String(x || '').trim().slice(0, 200)).filter(Boolean).slice(0, 50),
+  };
+};
+function markMacroDone(id, sig, notFound) {
+  const list = load();
+  const prof = list.find((x) => x.id === id);
+  if (!prof) return false;
+  // Setting berubah di tengah scan: jangan tandai, scan berikutnya
+  // memakai setting baru.
+  if (macroScanSignature(macroSettings(prof)) !== sig) return false;
+  prof.macroDone = { sig, at: Date.now(), notFound: (notFound || []).slice(0, 50) };
+  save(list);
+  return true;
+}
 function applyMacroFields(target, body) {
   if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
   if ('macroNonPause' in body) target.macroNonPause = !!body.macroNonPause;
@@ -304,6 +337,10 @@ function applyMacroFields(target, body) {
   if ('macroSongTitle' in body) target.macroSongTitle = normMacroTitle(body.macroSongTitle);
   if ('macroSongsPerArtist' in body) target.macroSongsPerArtist = normMacroSongsPerArtist(body.macroSongsPerArtist);
   if ('macroLikeSongs' in body) target.macroLikeSongs = normMacroLikeSongsText(body.macroLikeSongs);
+  if ('macroDone' in target) {
+    const done = normMacroDone(target.macroDone);
+    if (done) target.macroDone = done; else delete target.macroDone;
+  }
   return target;
 }
 // ---------- Timer acak buka/tutup (menit, manual per profil) ----------
@@ -2196,19 +2233,16 @@ async function runSpotifyMacro(id, reason) {
   const cfg = macroSettings(profile);
   if (!cfg.autoOn) return;
   const fromRam = reason === 'ram-refresh' || reason === 'ram-restart';
-  const artistsKey = cfg.artists.map((a) => a.toLowerCase()).join('|')
-    + '#' + cfg.songsPerArtist
-    + '#' + cfg.likeSongs.map((x) => x.label.toLowerCase()).join('|');
-  // Alur penuh artis (kunjungi -> follow -> like) jalan saat Start dan
-  // bila daftar artis/jumlah lagu berubah sejak terakhir selesai.
-  // Habis clean RAM dengan daftar yang sama & sudah selesai: langsung
-  // Lagu yang Disukai + Play, tidak muter halaman artis lagi. State
-  // "sudah selesai" runtime saja; server restart = alur penuh lagi
-  // saat Start berikutnya (follow/like aman diulang, tidak unfollow/
-  // unlike).
+  const scanSig = macroScanSignature(cfg);
+  const scanDone = !!(normMacroDone(profile.macroDone) && profile.macroDone.sig === scanSig);
+  // Alur penuh artis (kunjungi -> follow -> like) hanya jalan bila
+  // belum pernah tuntas untuk signature setting ini (persisten per
+  // profil, tahan restart server / buka-tutup profil). Sudah selesai
+  // + setting sama: langsung Lagu yang Disukai + Play, tanpa scan.
+  // Setting berubah = signature beda = scan sekali lagi.
   const wantArtistFlow = cfg.searchTitle && (cfg.artists.length > 0 || cfg.likeSongs.length > 0)
     && (!fromRam || cfg.autoPlayRam)
-    && (reason === 'start' || st.artistsDoneKey !== artistsKey);
+    && !scanDone;
   const wantLikedPlay = cfg.searchTitle && (cfg.artists.length > 0 || cfg.likeSongs.length > 0)
     && (!fromRam || cfg.autoPlayRam);
   const shouldEnsurePlay = cfg.nonPause || cfg.searchTitle || cfg.shuffleLoop
@@ -2254,6 +2288,7 @@ async function runSpotifyMacro(id, reason) {
     if (wantArtistFlow) {
       let followed = 0, alreadyFollow = 0, liked = 0, alreadyLiked = 0;
       const problems = [];
+      let scanFatal = false; // gagal selain lagu spesifik tidak ketemu
       for (const artist of cfg.artists) {
         if (!running.has(id) || page.isClosed()) return;
         if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
@@ -2262,17 +2297,17 @@ async function runSpotifyMacro(id, reason) {
           macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
           return;
         }
-        if (opened !== 'ok') { problems.push(`artis "${artist}" tidak ditemukan`); continue; }
+        if (opened !== 'ok') { scanFatal = true; problems.push(`artis "${artist}" tidak ditemukan`); continue; }
         const follow = await spotifyFollowArtist(page);
         if (follow === 'followed' || follow === 'followed-unverified') followed++;
         else if (follow === 'already') alreadyFollow++;
-        else problems.push(`tombol Follow "${artist}" tidak ditemukan`);
+        else { scanFatal = true; problems.push(`tombol Follow "${artist}" tidak ditemukan`); }
         if (cfg.likeSongs.length) {
           console.log(`[makro] profil "${profile.name}": artis "${artist}" follow=${follow} (like lagu dari daftar spesifik).`);
         } else {
           const like = await spotifyLikeTopTracks(page, cfg.songsPerArtist);
           liked += like.liked; alreadyLiked += like.already;
-          if (like.failed) problems.push(`${like.failed} lagu "${artist}" gagal di-like`);
+          if (like.failed) { scanFatal = true; problems.push(`${like.failed} lagu "${artist}" gagal di-like`); }
           console.log(`[makro] profil "${profile.name}": artis "${artist}" follow=${follow} like=+${like.liked} sudah=${like.already} gagal=${like.failed}.`);
         }
       }
@@ -2296,7 +2331,12 @@ async function runSpotifyMacro(id, reason) {
       if (songNotFound.length) {
         problems.push(`lagu tidak ketemu: ${songNotFound.slice(0, 5).join('; ')}${songNotFound.length > 5 ? ` (+${songNotFound.length - 5} lagi)` : ''}`);
       }
-      if (!problems.length) st.artistsDoneKey = artistsKey;
+      // Tuntas tanpa gagal fatal = tandai selesai persisten. Lagu
+      // spesifik tidak ketemu bukan fatal: dicatat di state agar
+      // tidak scan ulang terus-menerus.
+      if (!scanFatal && markMacroDone(id, scanSig, songNotFound)) {
+        console.log(`[makro] profil "${profile.name}": scan follow+like selesai, ditandai persisten${songNotFound.length ? ` (${songNotFound.length} lagu tidak ketemu dicatat)` : ''}; buka berikutnya langsung play.`);
+      }
       summary = (cfg.artists.length
           ? `Artis ${cfg.artists.length}: follow baru ${followed}, sudah follow ${alreadyFollow}. ` : '')
         + (cfg.likeSongs.length
@@ -2866,7 +2906,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 34;
+const SERVER_VERSION = 35;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3430,7 +3470,7 @@ app.post('/api/profiles/clone', (req, res) => {
     const src = list.find((x) => x.id === id);
     if (!src) continue;
     const nid = crypto.randomUUID();
-    const { lastCheck, lastGeo, running: _r, cookieCount: _c, ...rest } = src;
+    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, ...rest } = src; // clone tidak mewarisi state selesai makro
     made.push({ ...rest, requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
     if (!running.has(id) && fs.existsSync(from)) {
@@ -3510,6 +3550,27 @@ app.post('/api/profiles/macro', (req, res) => {
     }
   }
   res.json({ updated, live });
+});
+
+// Scan ulang makro manual: hapus state selesai persisten profil
+// terpilih; profil berjalan langsung scan lagi, yang berhenti scan
+// saat Start berikutnya. Mutasi /api = kena gerbang password lock.
+app.post('/api/profiles/macro-rescan', (req, res) => {
+  const ids = new Set(idsOf(req)), list = load();
+  if (!ids.size) return res.status(400).json({ error: 'Pilih minimal satu profil' });
+  let reset = 0, live = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    if (p.macroDone) { delete p.macroDone; reset++; }
+    if (running.has(p.id) && macroSettings(p).autoOn) live++;
+  }
+  save(list);
+  for (const p of list) {
+    if (ids.has(p.id) && running.has(p.id) && macroSettings(p).autoOn) {
+      scheduleSpotifyMacro(p.id, 'settings', 800);
+    }
+  }
+  res.json({ reset, live, total: ids.size });
 });
 
 app.post('/api/profiles/resolution', (req, res) => {

@@ -549,7 +549,8 @@
           <label class="full">Artis profil ini — satu atau banyak, pisah koma / baris baru<textarea name="macroSongTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu"></textarea></label>
           <label>Jumlah lagu per artis yang di-like (1–10)<input name="macroSongsPerArtist" type="number" min="1" max="10" step="1" placeholder="5"></label>
           <label class="full">Daftar lagu untuk di-like (opsional) — satu lagu per baris, format Judul atau Judul - Artis. Bila diisi, yang di-like lagu ini (bukan top lagu artis)<textarea name="macroLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua"></textarea></label>
-          <div class="note full">Makro artis mengunjungi tiap artis, Follow, me-like lagu teratasnya (jumlah di atas, bawaan 5), lalu play dari Lagu yang Disukai. Alur penuh jalan saat Start / setting artis berubah; sesudah clean RAM langsung play dari Lagu yang Disukai bila daftar artis tidak berubah. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
+          <div class="full" style="display:flex;align-items:center;gap:8px"><button type="button" class="sec" id="macroRescanBtn" style="font-size:12px;padding:4px 10px" title="Hapus tanda scan follow+like selesai profil ini; makro scan ulang sekali (langsung bila profil berjalan, atau saat Start berikutnya)">🔄 Scan ulang makro</button><span class="mut" id="macroRescanNote" style="font-size:11px"></span></div>
+          <div class="note full">Makro artis mengunjungi tiap artis, Follow, me-like lagu teratasnya (jumlah di atas, bawaan 5), lalu play dari Lagu yang Disukai. Scan follow+like hanya jalan sekali per setting: bila sudah selesai dan artis/daftar lagu/jumlah tidak berubah, profil dibuka langsung play dari Lagu yang Disukai tanpa scan lagi. Setting berubah = scan sekali lagi. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
           <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik di kolom Status (angka saja, tanpa grafik), tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
       </div>
@@ -1630,7 +1631,7 @@ function macroDlg(ids, bulk) {
       <input id="mcSongs" type="number" min="1" max="10" step="1" value="${init.songsPerArtist}">
     </label>
     <div class="note" style="margin-top:8px">Profil yang sedang berjalan langsung menjalankan makro setelah disimpan, tanpa restart. Artis juga bisa diedit per profil di Edit Profil → Timer &amp; Lainnya. Habis clean RAM, makro langsung play dari Lagu yang Disukai bila daftar artis tidak berubah.</div>
-    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></div>`;
+    <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px"><button class="sec" data-v="2" style="font-size:12px" title="Hapus tanda scan follow+like selesai; makro scan ulang sekali untuk profil cakupan ini">🔄 Scan ulang makro</button><span style="display:flex;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>`;
   const scopeSel = d.querySelector('#mcScope');
   if (scopeSel) scopeSel.value = ids.length ? 'selected' : 'all';
   const autoOn = d.querySelector('#mcAutoOn'), choices = d.querySelector('#mcChoices');
@@ -1640,8 +1641,17 @@ function macroDlg(ids, bulk) {
   d.onclick = async (e) => {
     const v = e.target.dataset && e.target.dataset.v;
     if (v == null) return;
-    if (v !== '1') { close(); refresh(); return; }
     const scopeIds = bulk && scopeSel.value === 'all' ? profiles.map((p) => p.id) : ids;
+    if (v === '2') {
+      try {
+        const r = await api('/api/profiles/macro-rescan', 'POST', { ids: scopeIds });
+        close();
+        toast(`🔄 Scan ulang makro untuk ${r.total} profil${r.live ? ` (${r.live} berjalan langsung scan)` : ' (scan saat Start berikutnya)'}.`);
+        refresh();
+      } catch (err) { alert(err.message); }
+      return;
+    }
+    if (v !== '1') { close(); refresh(); return; }
     const title = d.querySelector('#mcTitle').value.trim();
     const body = {
       ids: scopeIds,
@@ -2803,6 +2813,25 @@ $('#browserLockBtn').onclick = async () => {
   if (r) { editingLock = BR[r.browserLock] ? r.browserLock : ''; syncBrowserLockUI(); }
 };
 
+function syncMacroRescan(p) {
+  const btn = $('#macroRescanBtn'), note = $('#macroRescanNote');
+  if (!btn) return;
+  btn.disabled = !p;
+  btn.style.opacity = p ? '1' : '.45';
+  note.textContent = !p ? '' : (p.macroDone
+    ? 'Scan follow+like sudah selesai untuk setting ini — buka profil langsung play.'
+    : 'Scan follow+like belum ditandai selesai.');
+}
+$('#macroRescanBtn').onclick = async () => {
+  if (!editing) return;
+  try {
+    const r = await api('/api/profiles/macro-rescan', 'POST', { ids: [editing] });
+    const p = profiles.find((x) => x.id === editing);
+    if (p) delete p.macroDone;
+    syncMacroRescan(p || null);
+    toast(r.live ? '🔄 Scan ulang makro jalan sekarang.' : '🔄 Tanda selesai dihapus; scan ulang saat Start berikutnya.');
+  } catch (err) { alert(err.message); }
+};
 async function edit(id) {
   editing = id;
   $('#form').reset();
@@ -2824,7 +2853,7 @@ async function edit(id) {
     $('#proxyMode').value = p.proxyServer ? 'proxy' : 'direct';
     $('#proxyLine').value = formatProxy(p);
     setProto('proxyProtoUi', p.proxyProtocol || (String(p.proxyServer || '').startsWith('socks5') ? 'socks5' : 'http'));
-    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI();
+    syncMode(); showUA(); updateOsNote(); syncBrowserLockUI(); syncMacroRescan(p);
   } else {
     editingLock = '';
     const preset = pendingCountry !== null ? pendingCountry : (activeCountry !== 'ALL' ? activeCountry : '');
@@ -2834,7 +2863,7 @@ async function edit(id) {
     fillCountrySelect(preset);
     $('#proxyMode').value = 'direct'; $('#proxyLine').value = ''; setProto('proxyProtoUi', 'auto'); syncMode();
     fill({ ...DEFAULTS, width: 1366, height: 768 });
-    syncBrowserLockUI();
+    syncBrowserLockUI(); syncMacroRescan(null);
     $('#dlg').showModal(); updateCookiePanel();
     await randomize();
     return;

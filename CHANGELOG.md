@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro tidak scan like berulang
+- Scan follow+like makro Spotify kini ditandai selesai secara
+  **persisten per profil** (signature setting: mode like, daftar
+  artis, daftar lagu, jumlah lagu per artis). Setting sama = buka
+  profil langsung ke Lagu yang Disukai + play, tanpa scan lagi
+  (tahan restart server). Setting berubah = scan sekali lagi.
+- Lagu spesifik yang tidak ketemu dicatat di state agar tidak scan
+  ulang terus; gagal login/artis tidak ketemu/follow-like gagal
+  tidak ditandai selesai. State ikut Backup/Restore, clone profil
+  tidak mewarisinya.
+- Tombol kecil **🔄 Scan ulang makro** di Edit Profil → makro dan
+  popup 🎵 Makro untuk reset manual (kena password lock).
+- SERVER_VERSION 35.
+
 ### Shuffle biasa, bukan Smart Shuffle
 - Makro Shuffle+Looping kini menargetkan **Shuffle biasa ON**, bukan
   Smart Shuffle. Penyebab sebelumnya: label "Enable Smart Shuffle"
