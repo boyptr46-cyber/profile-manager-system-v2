@@ -263,43 +263,28 @@ dipakai: pada **Otomatis** yang berhasil & tercepat; bila HTTP/SOCKS5
 dipilih manual, protokol itu yang menentukan berhasil/gagal dan yang lain
 hanya pembanding (gagal di satu protokol tampil ❌ di protokol itu saja).
 
-**Set proxy massal** (Aksi Massal): tempel banyak baris proxy (mis. 30),
-tiap baris langsung tampil sebagai baris yang bisa **diceklis untuk memilih
-proxy mana yang dipakai** — sebelum atau sesudah **Cek ms**, dengan tombol
-**Semua / Kosongkan / Hanya yang berhasil** dan penghitung "Dipilih X dari Y
-proxy untuk N profil". Bawaan semua terpilih; setelah cek, yang gagal
-otomatis tidak terpilih (ceklis manualmu tetap dipertahankan saat cek ulang).
-**Terapkan** mengecek ms proxy pilihan saja lalu membaginya ke profil
-terpilih (diblokir bila tidak ada yang dipilih); proxy yang gagal cek tidak
-disimpan tanpa persetujuan. Pembagiannya mengikuti dua pengaturan di dialog:
-**🌍 Sesuaikan negara profil** (bawaan ON) — profil hanya dapat proxy yang
-negaranya sama persis (profil DE ← proxy DE, SG ← SG, tidak tercampur;
-negara proxy diketahui dari hasil cek), negara tanpa proxy dilewati dan
-dilaporkan namanya, tidak pernah dikasih proxy negara lain; dan **1 proxy
-untuk X profil** (isi 1–50, mis. 5 atau 10) — satu IP dipakai bareng X
-profil di negara yang sama sebelum pindah proxy berikutnya, proxy habis =
-sisa profil dilaporkan belum kebagian (naikkan X bila mau dipakai lebih
-banyak, X tidak dilampaui diam-diam). Pratinjau pembagian per negara tampil
-di bawah daftar setelah **Cek ms**, mis. `DE 7 profil ← 2 proxy ISP
-(proxy #3 → DE-01..DE-05 · proxy #7 → DE-06..DE-07) | GB 2 profil ← 0
-proxy, dilewati`, dan ringkasan yang sama muncul setelah Terapkan. Tombol
-**🏠 Hanya ISP** / **🖥 Hanya DC** memilih satu tipe saja (kadang butuh
-ISP, kadang DC). Proxy tempelan juga bisa **disimpan ke daftar proxy
-tersimpan** (panel 📦 di dialog, terpisah grup ISP / DC / Belum dicek,
-tersimpan lokal di `data/proxy-pool.json` dengan password terenkripsi,
-tidak ikut backup/git) dan dimuat lagi kapan saja tanpa tempel ulang;
-yang belum dicek pindah grup otomatis setelah Cek ms. Daftar yang sama juga
-bisa dibuka dari tombol **📦 Daftar Proxy** di header dashboard tanpa
-memilih profil dulu (tempel → Cek ms → ceklis → 💾 Simpan terpilih/semua,
-lihat hitungan per negara, cari/filter host/negara/tipe, muat/hapus per
-proxy/grup). Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
-(sebelah judul) dan di bawah, selalu kelihatan tanpa scroll. Hasil cek tampil
-rapi satu baris per proxy: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG
-DC  host:port` (ms kedua protokol berwarna: hijau <500, kuning 500–1000,
-oranye >1000; ⚡ = protokol terpakai, garis hijau = proxy tercepat),
-dengan ringkasan berhasil/gagal/rata-rata ms protokol terpakai di atasnya; urutan hasil tetap
-sesuai urutan input dan username/password proxy tidak ditampilkan. Password proxy tetap terenkripsi at-rest dan tidak pernah
-ditampilkan plaintext. Proxy lama tanpa pilihan protokol dianggap HTTP.
+**Set proxy massal** (Aksi Massal) dibuat sederhana: proxy yang sudah
+tersimpan tampil langsung di dialog sebagai **daftar ceklis terpisah grup
+🏠 ISP / 🖥 DC / ❔ Belum dicek** (tiap baris: ceklis, negara, ms,
+host:port — username/password tidak ditampilkan). Tinggal **ceklis proxy
+yang mau dipakai lalu klik Terapkan**; ada tombol cepat **Pilih semua ISP /
+Pilih semua DC / Kosongkan** dan pencarian host/negara. Proxy baru ditempel
+di bagian **➕ Tempel proxy baru** di bawahnya: tiap baris bisa diceklis,
+**Cek ms** mengecek HTTP+SOCKS5 sekaligus, dan dengan ceklis **Simpan
+otomatis ke daftar setelah Cek ms** (bawaan ON) proxy baru yang berhasil
+langsung tersimpan ke grup ISP/DC-nya. Tersimpan lokal di
+`data/proxy-pool.json` dengan password terenkripsi, tidak ikut backup/git.
+Daftar yang sama dibuka dari tombol **📦 Daftar Proxy** di header tanpa
+memilih profil (lihat grup, tempel + cek + simpan proxy baru, hapus
+per proxy/grup/terpilih). Pembagian ke profil mengikuti **🌍 Sesuaikan
+negara profil** (bawaan ON: profil hanya dapat proxy negara yang sama,
+tidak tercampur; negara tanpa proxy dilewati dan dilaporkan) dan **1 proxy
+untuk X profil** (1–50; satu IP dipakai bareng X profil sebelum pindah
+proxy berikutnya, X tidak dilampaui diam-diam). Pratinjau pembagian tampil
+di dialog, dan Terapkan mengecek ulang ms proxy pilihan; yang gagal tidak
+disimpan tanpa persetujuan. Tombol **Batal / Cek ms / Terapkan** ada di
+atas dan bawah dialog. Password proxy terenkripsi at-rest dan tidak
+pernah ditampilkan plaintext.
 
 **Pengaman wajib proxy (anti bocor IP):** ceklis **🛡 Wajib proxy** di Edit
 Profil → Proxy & Jaringan, **bawaan ON** — termasuk profil lama, hasil

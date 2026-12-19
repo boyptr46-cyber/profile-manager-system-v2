@@ -2828,7 +2828,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 27;
+const SERVER_VERSION = 28;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3022,7 +3022,7 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
 // .gitignore (data/), TIDAK ikut backup export, username/password
 // dienkripsi at-rest seperti password proxy profil. Password tidak
 // pernah ditampilkan di UI; baris lengkap hanya dikembalikan ke UI lokal
-// saat user menekan "Muat" agar bisa dipakai di dialog Set proxy.
+// saat dialog proxy dibuka agar ceklis tersimpan langsung bisa dipakai.
 const POOL_FILE = path.join(DATA_DIR, 'proxy-pool.json');
 function loadPool() {
   try {
@@ -3105,8 +3105,9 @@ app.post('/api/proxy/pool', (req, res) => {
   savePool(pool);
   res.json({ added, updated, skipped, total: pool.length });
 });
-// Muat dari daftar ke dialog: kembalikan baris lengkap grup terpilih
+// Daftar untuk dialog proxy: kembalikan baris lengkap grup terpilih
 // (ISP / DC / Belum dicek / semua) + metadata hasil cek terakhir.
+// Endpoint POST agar kena gerbang password dashboard.
 app.post('/api/proxy/pool/load', (req, res) => {
   const group = String((req.body && req.body.group) || 'semua');
   const items = loadPool()

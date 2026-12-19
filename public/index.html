@@ -197,7 +197,7 @@
   .pool-grp-hdr { display:flex; gap:6px; align-items:center; font-weight:600; color:var(--mut); font-size:11.5px; padding:2px 0; }
   .pool-grp-hdr .px-tool { margin-left:auto; }
   .pool-list { max-height:132px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
-  .pool-row { display:grid; grid-template-columns:52px minmax(0,1fr) 74px 58px 62px 26px; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(0,1fr) 58px 26px; cursor:pointer; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pool-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
   .pool-row .px-host { font-family:Consolas,monospace; font-size:11.5px; color:var(--mut); overflow:hidden; text-overflow:ellipsis; }
   .pool-del { padding:1px 6px; font-size:11px; }
@@ -205,6 +205,12 @@
   .pool-filter input[type=search] { flex:1 1 150px; min-width:120px; padding:5px 9px; font-size:12px; }
   .pool-filter select { padding:5px 7px; font-size:12px; }
   .pool-cc-counts { color:var(--mut); font-size:11px; margin:2px 0 4px; }
+  .pool-row input[type=checkbox] { margin:0; cursor:pointer; }
+  .pool-row.px-off { opacity:.55; }
+  .pool-row:hover { background:var(--hover); }
+  #pxPasteWrap { grid-column:1/-1; border:1px solid var(--line); border-radius:9px; padding:9px 11px; background:var(--bg); }
+  #pxPasteWrap summary { cursor:pointer; font-weight:600; font-size:12.5px; }
+  #pxPasteWrap .px-paste-body { display:grid; gap:10px; margin-top:10px; }
   #dlgProxy .px-ftr { flex:none; margin:0; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); }
   /* ---- 5 Opsi Tata Letak Dashboard ---- */
   /* 2. Ringkas (Compact) */
@@ -575,22 +581,28 @@
     <div class="px-body">
     <label class="full" id="pxDirectRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
     <label class="full" id="pxRequireRow" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = Start diblokir selama proxy kosong (anti bocor IP). Kalau memilih Direct di atas, hilangkan ceklis ini bila profilnya memang boleh jalan tanpa proxy.</div></span></label>
-    <label class="full" id="pxBox">Daftar proxy (satu per baris)
-      <textarea id="pxText" rows="8" placeholder="Tempel proxy di sini, satu per baris"></textarea>
-    </label>
-    <div class="full" id="pxProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-      <span class="mut">Protokol:</span>
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="http"> HTTP</label>
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="socks5"> SOCKS5</label>
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
-    </div>
+    <div id="pxPool"></div>
     <div class="full" id="pxAssignRow" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxMatchCountry" checked> 🌍 Sesuaikan negara profil</label>
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)">1 proxy untuk <input type="number" id="pxPerProxy" min="1" max="50" step="1" value="1" style="width:56px"> profil</label>
     </div>
-    <div class="note" id="pxNote">Tempel daftar proxy (mis. 30 baris) — tiap baris langsung bisa diceklis untuk memilih mana yang dipakai. <b>Sesuaikan negara profil</b> (bawaan ON): profil hanya dapat proxy yang negaranya sama (DE dapat proxy DE, SG dapat proxy SG, tidak tercampur); negara yang tidak ada proxy-nya dilewati dan dilaporkan. <b>1 proxy untuk X profil</b>: satu IP dipakai bareng X profil (mis. 5 atau 10) sebelum pindah proxy berikutnya; kalau proxy negaranya habis, sisa profil dilaporkan belum kebagian — naikkan X-nya kalau mau dipakai lebih banyak. Terapkan mengecek ms proxy pilihan dulu (negara proxy diketahui dari hasil cek); yang gagal tidak disimpan tanpa persetujuanmu. Setelah Cek ms, pakai tombol <b>Hanya ISP</b> / <b>Hanya DC</b> untuk memilih satu tipe saja — kadang butuh ISP, kadang DC, dua-duanya bisa disimpan di daftar proxy tersimpan di bawah.</div>
+    <div class="note" id="pxNote">Ceklis proxy tersimpan yang mau dipakai, lalu klik <b>Terapkan</b>. <b>Sesuaikan negara profil</b> (bawaan ON): profil hanya dapat proxy negara yang sama, tidak tercampur; negara tanpa proxy dilewati dan dilaporkan. <b>1 proxy untuk X profil</b>: satu IP dipakai bareng X profil sebelum pindah proxy berikutnya.</div>
+    <details id="pxPasteWrap">
+      <summary>➕ Tempel proxy baru</summary>
+      <div class="px-paste-body">
+        <label class="full" id="pxBox">Daftar proxy baru (satu per baris)
+          <textarea id="pxText" rows="6" placeholder="Tempel proxy di sini, satu per baris"></textarea>
+        </label>
+        <div class="full" id="pxProtoRow" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+          <span class="mut">Protokol:</span>
+          <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="http"> HTTP</label>
+          <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="socks5"> SOCKS5</label>
+          <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
+          <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxAutoSave" checked> 💾 Simpan otomatis ke daftar setelah Cek ms</label>
+        </div>
+      </div>
+    </details>
     <div id="pxResults"></div>
-    <div id="pxPool"></div>
     </div>
     <div class="row px-ftr"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></div>
   </form>
@@ -2019,7 +2031,7 @@ $('#checkProxyBtn').onclick = async () => {
 // yang gagal cek tidak disimpan tanpa persetujuan user.
 let pxMode = 'assign';      // 'assign' = Set proxy ke profil terpilih; 'pool' = Daftar Proxy mandiri
 let pxRows = [];            // {key, line, parsed, parseError, result, selected}
-let pxPoolRows = [];        // baris dimuat dari daftar tersimpan (diisi di bawah)
+let pxPoolRows = [];        // proxy tersimpan, tampil langsung sebagai ceklis per grup
 const pxSelManual = new Set(); // key yang pernah diceklis manual user
 function pxLines() { return $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
 const pxKeyOf = (px, occ) => `${px.host}:${px.port}:${px.proxyUsername || ''}#${occ}`;
@@ -2040,16 +2052,10 @@ function pxSyncRows() {
       selected: old ? old.selected : true,
     };
   });
-  // Baris dari daftar tersimpan ikut tampil (tidak ada di kotak tempelan,
-  // jadi password-nya tidak tampil); lewati yang sudah ditempel manual.
-  const pasted = new Set(pxRows.filter((r) => r.parsed).map((r) => `${r.parsed.host}:${r.parsed.port}:${r.parsed.proxyUsername || ''}`));
-  for (const row of pxPoolRows) {
-    const k = `${row.parsed.host}:${row.parsed.port}:${row.parsed.proxyUsername || ''}`;
-    if (!pasted.has(k)) pxRows.push(prev.get(row.key) || row);
-  }
   renderPxRows();
 }
-const pxSelectedRows = () => pxRows.filter((r) => r.parsed && r.selected);
+const pxSelectedRows = () => [...pxPoolRows, ...pxRows].filter((r) => r.parsed && r.selected);
+const pxRowLabel = (r) => r.fromPool ? (r.parsed.host + ':' + r.parsed.port) : ('#' + (pxRows.indexOf(r) + 1));
 const pxMatchCountry = () => { const el = $('#pxMatchCountry'); return !el || el.checked; };
 const pxPerProxy = () => {
   const el = $('#pxPerProxy');
@@ -2072,7 +2078,7 @@ function pxAssignPreview() {
     let pi = 0;
     for (let i = 0; i < profs.length && pi < sel.length; i += per, pi++) {
       const grp = profs.slice(i, i + per).map((p) => p.name);
-      parts.push(`proxy #${pxRows.indexOf(sel[pi]) + 1} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
+      parts.push(`proxy ${pxRowLabel(sel[pi])} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
     }
     const left = profs.length - Math.min(profs.length, sel.length * per);
     return 'Pembagian (tanpa sesuaikan negara): ' + parts.join(' · ')
@@ -2100,7 +2106,7 @@ function pxAssignPreview() {
     let assigned = 0;
     for (let pi = 0; pi < pxs.length && assigned < ps.length; pi++) {
       const grp = ps.slice(assigned, assigned + per).map((p) => p.name);
-      ranges.push(`proxy #${pxRows.indexOf(pxs[pi]) + 1} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
+      ranges.push(`proxy ${pxRowLabel(pxs[pi])} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
       assigned += grp.length;
     }
     const left = ps.length - assigned;
@@ -2114,12 +2120,12 @@ function pxAssignPreview() {
 // Username/password proxy tidak pernah ditampilkan.
 function renderPxRows() {
   const box = $('#pxResults');
-  if (!pxRows.length) { box.innerHTML = ''; return; }
+  if (!pxRows.length) { const pv = pxAssignPreview(); box.innerHTML = pv ? `<div class="px-assign">${esc(pv)}</div>` : ''; return; }
   const checked = pxRows.filter((r) => r.result);
   const ok = checked.filter((r) => r.result.ok);
   const avg = ok.length ? Math.round(ok.reduce((a, r) => a + (r.result.ms || 0), 0) / ok.length) : 0;
   const fastest = ok.length ? Math.min(...ok.map((r) => r.result.ms || Infinity)) : null;
-  const selCount = pxSelectedRows().length;
+  const selCount = pxRows.filter((r) => r.parsed && r.selected).length;
   const typeOf = (r) => (r.result && r.result.ipType) || '';
   const ispCount = pxRows.filter((r) => typeOf(r) === 'ISP' || typeOf(r) === 'MOBILE').length;
   const dcCount = pxRows.filter((r) => typeOf(r) === 'DC').length;
@@ -2157,9 +2163,9 @@ function renderPxRows() {
       ? `<span class="ok">✅ ${ok.length} berhasil</span><span class="${checked.length - ok.length ? 'bad' : 'avg'}">❌ ${checked.length - ok.length} gagal</span>`
         + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '')
         + ((ispCount || dcCount) ? `<span class="avg">ISP ${ispCount} • DC ${dcCount}</span>` : '')
-      : `<span class="avg">${pxRows.length} proxy ditempel — ceklis yang mau dipakai, lalu Cek ms / ${pxMode === 'pool' ? 'Simpan' : 'Terapkan'}</span>`)
+      : `<span class="avg">${pxRows.length} proxy baru ditempel — ceklis yang mau dipakai, lalu Cek ms / ${pxMode === 'pool' ? 'Simpan' : 'Terapkan'}</span>`)
     + `</div>`
-    + `<div class="px-tools"><span class="px-count">Dipilih ${selCount} dari ${pxRows.length} proxy${pxMode === 'pool' ? '' : ` untuk ${selected.size} profil`}</span>`
+    + `<div class="px-tools"><span class="px-count">Proxy baru dipilih ${selCount} dari ${pxRows.length}</span>`
     + `<button type="button" class="sec px-tool" data-pxtool="all">Semua</button>`
     + `<button type="button" class="sec px-tool" data-pxtool="none">Kosongkan</button>`
     + `<button type="button" class="sec px-tool" data-pxtool="ok"${checked.length ? '' : ' disabled'}>Hanya yang berhasil</button>`
@@ -2191,16 +2197,23 @@ function pxMsg(html) { $('#pxResults').innerHTML = `<div class="px-msg">${html}<
 // otomatis: berhasil = terpilih, gagal = tidak terpilih.
 async function pxCheckRows(onlySelected) {
   pxSyncRows();
-  const targets = pxRows.filter((r) => r.parsed && (!onlySelected || r.selected));
-  if (!targets.length) throw new Error(onlySelected ? 'Pilih minimal 1 proxy dulu (ceklis barisnya)' : 'Isi minimal satu proxy');
+  const targets = onlySelected
+    ? pxSelectedRows()
+    : [...pxPoolRows.filter((r) => r.parsed && r.selected), ...pxRows.filter((r) => r.parsed)];
+  if (!targets.length) throw new Error(onlySelected ? 'Pilih minimal 1 proxy dulu (ceklis barisnya)' : 'Ceklis proxy tersimpan atau tempel proxy baru dulu');
   const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: protoOf('pxProtoUi') });
   r.results.forEach((res, i) => {
     const row = targets[i]; if (!row) return;
     row.result = res;
     if (!pxSelManual.has(row.key)) row.selected = !!res.ok;
   });
-  renderPxRows();
-  pxPoolRefresh(); // grup ISP/DC di daftar ikut ter-update dari hasil cek
+  renderPxRows(); renderPxPool();
+  const pastedChecked = targets.filter((r) => !r.fromPool && r.result && r.result.ok);
+  if (pastedChecked.length && $('#pxAutoSave') && $('#pxAutoSave').checked) {
+    try { await pxPoolSaveRows(pastedChecked, true); } catch (e) {}
+  } else {
+    pxPoolRefresh(); // grup ISP/DC ikut ter-update dari hasil cek
+  }
   return targets;
 }
 let pxSyncTimer = null;
@@ -2216,21 +2229,22 @@ function openProxyDlg(mode = 'assign') {
   $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${selected.size} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
   $('#pxMatchCountry').checked = true; $('#pxPerProxy').value = '1';
-  pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = ''; pxPoolRefresh();
+  pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = '';
+  $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
   $('#pxDirectRow').style.display = pool ? 'none' : '';
   $('#pxRequireRow').style.display = pool ? 'none' : '';
   $('#pxNote').style.display = pool ? 'none' : '';
-  $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex';
+  $('#pxPasteWrap').style.display = ''; $('#pxPasteWrap').open = pool;
   $('#pxAssignRow').style.display = pool ? 'none' : 'flex'; $('#pxPool').style.display = '';
   pxCheckBtns().forEach((b) => b.style.display = '');
-  pxBtns('ok').forEach((b) => b.textContent = pool ? '💾 Simpan terpilih' : 'Terapkan');
+  pxBtns('ok').forEach((b) => b.textContent = pool ? '💾 Simpan proxy baru' : 'Terapkan');
   pxBtns('cancel').forEach((b) => b.textContent = pool ? 'Tutup' : 'Batal');
   $('#dlgProxy').showModal();
+  pxPoolRefresh();
 }
 $('#proxyPoolBtn').onclick = () => openProxyDlg('pool');
 $('#pxDirect').onchange = (e) => {
-  $('#pxBox').style.display = e.target.checked ? 'none' : '';
-  $('#pxProtoRow').style.display = e.target.checked ? 'none' : 'flex';
+  $('#pxPasteWrap').style.display = e.target.checked ? 'none' : '';
   $('#pxAssignRow').style.display = e.target.checked ? 'none' : 'flex';
   pxCheckBtns().forEach((b) => b.style.display = e.target.checked ? 'none' : '');
   $('#pxPool').style.display = e.target.checked ? 'none' : '';
@@ -2256,7 +2270,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
       $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? '\n⚠ Wajib proxy tetap ON: profil ini tidak bisa Start sampai proxy diisi lagi.' : '')); refresh(); return;
     }
     pxSyncRows();
-    if (!pxSelectedRows().length) { alert('Belum ada proxy yang dipilih. Ceklis minimal 1 baris proxy dulu.'); renderPxRows(); return; }
+    if (!pxSelectedRows().length) { alert('Belum ada proxy yang dipilih. Ceklis minimal 1 proxy dulu.'); renderPxRows(); renderPxPool(); return; }
     pxMsg('⏳ Memeriksa ms proxy yang dipilih…');
     const targets = await pxCheckRows(true);
     const okRows = targets.filter((r) => r.result && r.result.ok);
@@ -2291,98 +2305,118 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
   finally { pxSetBusy('ok', false); }
 });
 
-// ---- Daftar proxy tersimpan (pool lokal, grup ISP / DC / Belum dicek) ----
-// Baris yang dimuat dari daftar disimpan di memori (pxPoolRows), tidak
-// ditulis ke kotak tempelan, jadi password tidak tampil di layar.
+// ---- Daftar proxy tersimpan (grup ISP / DC / Belum dicek) ----
+// Tampil langsung sebagai ceklis di dialog — tidak ada langkah perantara:
+// ceklis proxy yang mau dipakai, lalu Terapkan. Baris lengkap (termasuk
+// password) hanya ada di memori, tidak pernah ditampilkan di layar.
 let pxPoolItems = [];  // metadata daftar dari server (tanpa password)
-let pxPoolFilter = { q: '', type: '', country: '' };
+let pxPoolFilter = { q: '' };
+let pxPoolError = '';
 async function pxPoolRefresh() {
-  try { const r = await api('/api/proxy/pool'); pxPoolItems = r.items || []; }
-  catch (e) { pxPoolItems = []; }
-  renderPxPool();
+  const prevSel = new Map(pxPoolRows.map((r) => [r.poolId, r.selected]));
+  try {
+    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua' });
+    pxPoolError = '';
+    pxPoolItems = r.items || [];
+    pxPoolRows = pxPoolItems.map((x) => {
+      let parsed = null;
+      try { parsed = parseProxy(x.line, x.protocol === 'auto' ? 'auto' : x.protocol); } catch (e) {}
+      if (!parsed) return null;
+      return {
+        key: 'pool:' + x.id, poolId: x.id, group: x.group, line: x.line, parsed,
+        parseError: '', result: x.result, selected: !!prevSel.get(x.id), fromPool: true,
+      };
+    }).filter(Boolean);
+    if (!pxPoolRows.length && pxMode === 'assign') $('#pxPasteWrap').open = true;
+  } catch (e) {
+    pxPoolError = e.message; pxPoolItems = []; pxPoolRows = [];
+  }
+  renderPxPool(); renderPxRows();
 }
 function renderPxPool() {
   const box = $('#pxPool');
   if (!box) return;
   const groups = ['ISP', 'DC', 'Belum dicek'];
-  const f = pxPoolFilter;
-  const matchPool = (x) => (!f.type || x.group === f.type)
-    && (!f.country || (x.country || '') === f.country)
-    && (!f.q || (x.host + ':' + x.port + ' ' + (x.country || '') + ' ' + (x.type || '')).toLowerCase().includes(f.q));
-  const byGroupAll = (g) => pxPoolItems.filter((x) => x.group === g);
+  const q = pxPoolFilter.q;
+  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + r.group).toLowerCase().includes(q));
+  const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
-  const counts = groups.map((g) => `${g} ${byGroupAll(g).length}`).join(' • ');
-  const ccCounts = {};
-  pxPoolItems.forEach((x) => { const c = x.country || '?'; ccCounts[c] = (ccCounts[c] || 0) + 1; });
-  const ccList = Object.entries(ccCounts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const shownCount = pxPoolItems.filter(matchPool).length;
+  const selCount = pxPoolRows.filter((r) => r.selected).length;
   const grpHtml = groups.filter((g) => byGroup(g).length).map((g) => {
-    const rows = byGroup(g).map((x) =>
-      `<div class="pool-row"><span class="px-type">${esc(x.type || '—')}</span>`
-      + `<span class="px-host" title="${esc(x.host + ':' + x.port)}">${esc(x.host + ':' + x.port)}${x.usernameMasked ? ' · ' + esc(x.usernameMasked) : ''}</span>`
-      + `<span class="px-cc">${x.country ? flag(x.country) + ' ' + esc(x.country) : '—'}</span>`
-      + `<span>${x.ms ? x.ms + ' ms' : '—'}</span>`
-      + `<span class="mut" title="Terakhir dicek">${x.lastChecked ? esc(ago(x.lastChecked)) : 'belum'}</span>`
-      + `<button type="button" class="sec pool-del" data-pooldel="${esc(x.id)}" title="Hapus dari daftar">✕</button></div>`).join('');
+    const rows = byGroup(g).map((r) => {
+      const x = r.result;
+      const cc = x && x.country ? String(x.country).toUpperCase() : '';
+      const ms = x && x.ms ? x.ms + ' ms' : '—';
+      return `<label class="pool-row${r.selected ? '' : ' px-off'}">`
+        + `<input type="checkbox" data-poolsel="${esc(r.poolId)}"${r.selected ? ' checked' : ''}>`
+        + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
+        + `<span>${esc(ms)}</span>`
+        + `<span class="px-host" title="${esc(r.parsed.host + ':' + r.parsed.port)}">${esc(r.parsed.host + ':' + r.parsed.port)}</span>`
+        + `<span class="px-type">${esc((x && x.ipType) || g)}</span>`
+        + `<button type="button" class="sec pool-del" data-pooldel="${esc(r.poolId)}" title="Hapus dari daftar">✕</button></label>`;
+    }).join('');
     return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''})</span>`
-      + `<button type="button" class="sec px-tool" data-poolload="${g}">Muat ${g}</button>`
+      + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button>`
       + `<button type="button" class="sec px-tool" data-poolclear="${g}">Hapus grup</button></div>`
       + `<div class="pool-list">${rows}</div></div>`;
   }).join('');
   box.innerHTML =
-    `<div class="pool-hdr"><b>📦 Daftar proxy tersimpan</b>`
-    + `<button type="button" class="sec px-tool" data-poolsave="selected">💾 Simpan terpilih</button>`
-    + `<button type="button" class="sec px-tool" data-poolsave="all">💾 Simpan semua</button>`
-    + `<button type="button" class="sec px-tool" data-poolload="semua"${pxPoolItems.length ? '' : ' disabled'}>Muat semua</button></div>`
-    + `<div class="pool-note">${pxPoolItems.length ? counts + ' — ' : 'Belum ada proxy tersimpan. '}Tersimpan lokal di komputer ini saja (data/proxy-pool.json, password terenkripsi, tidak ikut backup/git), terpisah grup ISP dan DC biar tidak tempel ulang. Yang belum dicek masuk grup Belum dicek, pindah grup otomatis setelah Cek ms.</div>`
-    + (ccList.length ? `<div class="pool-cc-counts">Per negara: ${ccList.map(([c, n]) => esc(c) + ' ' + n).join(' • ')}</div>` : '')
-    + (pxPoolItems.length ? `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara / tipe…" value="${esc(f.q)}">`
-      + `<select id="pxPoolType"><option value="">Semua tipe</option>${groups.map((g) => `<option value="${g}"${f.type === g ? ' selected' : ''}>${g}</option>`).join('')}</select>`
-      + `<select id="pxPoolCountry"><option value="">Semua negara</option>${ccList.filter(([c]) => c !== '?').map(([c, n]) => `<option value="${esc(c)}"${f.country === c ? ' selected' : ''}>${esc(c)} (${n})</option>`).join('')}</select>`
-      + `<span class="mut">tampil ${shownCount}/${pxPoolItems.length}</span></div>` : '')
-    + (pxPoolItems.length && !shownCount ? '<div class="pool-note">Tidak ada proxy yang cocok dengan filter.</div>' : grpHtml);
+    `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
+    + `<button type="button" class="sec px-tool" data-poolpick="ISP"${byGroupAll('ISP').length ? '' : ' disabled'}>🏠 Pilih semua ISP</button>`
+    + `<button type="button" class="sec px-tool" data-poolpick="DC"${byGroupAll('DC').length ? '' : ' disabled'}>🖥 Pilih semua DC</button>`
+    + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
+    + (pxMode === 'pool' && selCount ? `<button type="button" class="sec px-tool" data-pooldelsel="1">🗑 Hapus terpilih (${selCount})</button>` : '')
+    + `</div>`
+    + (pxPoolError
+      ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
+      : pxPoolRows.length
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}.</div>`
+          + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
+          + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
+        : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
   const qEl = box.querySelector('#pxPoolQ');
   if (qEl) qEl.oninput = () => { pxPoolFilter.q = qEl.value.trim().toLowerCase(); const pos = qEl.selectionStart; renderPxPool(); const nq = box.querySelector('#pxPoolQ'); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } };
-  const tEl = box.querySelector('#pxPoolType');
-  if (tEl) tEl.onchange = () => { pxPoolFilter.type = tEl.value; renderPxPool(); };
-  const cEl = box.querySelector('#pxPoolCountry');
-  if (cEl) cEl.onchange = () => { pxPoolFilter.country = cEl.value; renderPxPool(); };
-  box.querySelectorAll('[data-poolsave]').forEach((b) => b.onclick = () => pxPoolSave(b.dataset.poolsave));
-  box.querySelectorAll('[data-poolload]').forEach((b) => b.onclick = () => pxPoolLoad(b.dataset.poolload));
-  box.querySelectorAll('[data-pooldel]').forEach((b) => b.onclick = async () => {
+  box.querySelectorAll('[data-poolsel]').forEach((cb) => cb.onchange = () => {
+    const r = pxPoolRows.find((x) => x.poolId === cb.dataset.poolsel);
+    if (r) { r.selected = cb.checked; pxSelManual.add(r.key); }
+    renderPxPool(); renderPxRows();
+  });
+  box.querySelectorAll('[data-poolpick]').forEach((b) => b.onclick = () => {
+    const g = b.dataset.poolpick;
+    pxPoolRows.forEach((r) => { r.selected = g !== 'none' && r.group === g; pxSelManual.add(r.key); });
+    renderPxPool(); renderPxRows();
+  });
+  box.querySelectorAll('[data-pooldel]').forEach((b) => b.onclick = async (ev) => {
+    ev.preventDefault();
     await api('/api/proxy/pool/delete', 'POST', { ids: [b.dataset.pooldel] }); pxPoolRefresh();
   });
+  const delSel = box.querySelector('[data-pooldelsel]');
+  if (delSel) delSel.onclick = async () => {
+    const ids = pxPoolRows.filter((r) => r.selected).map((r) => r.poolId);
+    if (!await askConfirm(`Hapus ${ids.length} proxy terpilih dari daftar tersimpan?\nProfil yang sudah memakai proxy itu tidak berubah.`)) return;
+    await api('/api/proxy/pool/delete', 'POST', { ids }); pxPoolRefresh();
+  };
   box.querySelectorAll('[data-poolclear]').forEach((b) => b.onclick = async () => {
     const g = b.dataset.poolclear;
     if (!await askConfirm(`Hapus semua proxy grup ${g} dari daftar tersimpan?\nProfil yang sudah memakai proxy itu tidak berubah.`)) return;
     await api('/api/proxy/pool/delete', 'POST', { group: g }); pxPoolRefresh();
   });
 }
+async function pxPoolSaveRows(rows, silent) {
+  const r = await api('/api/proxy/pool', 'POST', {
+    items: rows.map((row) => ({ line: row.line, protocol: protoOf('pxProtoUi'), result: row.result || null })),
+  });
+  if (!silent) alert(`Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`);
+  await pxPoolRefresh();
+  return r;
+}
 async function pxPoolSave(mode) {
   pxSyncRows();
   const rows = pxRows.filter((r) => r.parsed && (mode === 'all' || r.selected));
-  if (!rows.length) { alert(mode === 'all' ? 'Tempel proxy dulu, baru simpan ke daftar.' : 'Belum ada proxy terpilih untuk disimpan.'); return; }
+  if (!rows.length) { alert('Tempel proxy baru di bagian "Tempel proxy baru", ceklis, baru simpan.'); $('#pxPasteWrap').open = true; return; }
   try {
-    const r = await api('/api/proxy/pool', 'POST', {
-      items: rows.map((row) => ({ line: row.line, protocol: protoOf('pxProtoUi'), result: row.result || null })),
-    });
-    alert(`Daftar proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`);
-    pxPoolRefresh();
-  } catch (e) { alert(e.message); }
-}
-async function pxPoolLoad(group) {
-  try {
-    const r = await api('/api/proxy/pool/load', 'POST', { group });
-    if (!r.items.length) { alert('Grup itu kosong di daftar tersimpan.'); return; }
-    const seen = new Map();
-    pxPoolRows = r.items.map((x) => {
-      let parsed = null;
-      try { parsed = parseProxy(x.line, x.protocol === 'auto' ? 'auto' : x.protocol); } catch (e) {}
-      if (!parsed) return null;
-      const base = pxKeyOf(parsed, 0), occ = seen.get(base) || 0; seen.set(base, occ + 1);
-      return { key: 'pool:' + pxKeyOf(parsed, occ), line: x.line, parsed, parseError: '', result: x.result, selected: true, fromPool: true };
-    }).filter(Boolean);
-    pxSyncRows();
+    await pxPoolSaveRows(rows, false);
+    $('#pxText').value = ''; pxRows = []; renderPxRows();
   } catch (e) { alert(e.message); }
 }
 

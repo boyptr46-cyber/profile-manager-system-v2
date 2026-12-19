@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Proxy disederhanakan: ceklis langsung, tanpa langkah perantara
+- Dialog **Set proxy**: proxy tersimpan tampil langsung sebagai daftar
+  ceklis terpisah grup **🏠 ISP / 🖥 DC / ❔ Belum dicek** (ceklis, negara,
+  ms, host:port). Ceklis yang mau dipakai → **Terapkan** (tetap sesuaikan
+  negara profil + 1 proxy untuk X profil). Tombol cepat **Pilih semua ISP /
+  Pilih semua DC / Kosongkan**, pencarian host/negara.
+- Proxy baru kini di bagian **➕ Tempel proxy baru** di bawah daftar:
+  tempel → Cek ms, dengan opsi **Simpan otomatis ke daftar setelah Cek ms**
+  (bawaan ON, hanya yang berhasil).
+- Dialog **📦 Daftar Proxy**: daftar grup ceklis yang sama + tempel/cek/
+  simpan proxy baru + hapus per proxy/grup/terpilih.
+- Kunci password dashboard tetap berlaku untuk aksi proxy.
+- SERVER_VERSION 28.
+
 ### Tombol Daftar Proxy mandiri + header compact
 - Tombol **📦 Daftar Proxy** sendiri di header dashboard: buka daftar proxy
   tersimpan **tanpa memilih profil dulu** — tempel proxy, **Cek ms**
