@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Baris profil lebih bersih: catatan cookie bundle disembunyikan
+- Catatan otomatis "Cookie bundle … | negara dari geolocation
+  cookie: …" tidak lagi ditampilkan di bawah nama profil, jadi
+  baris profil lebih pendek/bersih. Jumlah cookie 🍪 tetap tampil
+  ringkas, catatan manual tetap tampil, dan catatan asli tetap ada
+  di Edit Profil (data tidak dihapus).
+- SERVER_VERSION 40.
+
 ### Format badge akun: Spotify ✓ · YouTube ✓ · YT Music -
 - Badge akun di sebelah nama profil kini memakai format ringkas
   per layanan: **✓** bila akun login, **-** bila belum login,

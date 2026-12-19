@@ -1212,11 +1212,20 @@ function accountLoginBadges(p) {
     + loginBadge(p, 'ytLogin', 'YouTube', 'YouTube', 'buka tab YouTube di profil ini sekali agar terdeteksi')
     + loginBadge(p, 'ytmLogin', 'YT Music', 'YouTube Music', 'buka tab YouTube Music di profil ini sekali agar terdeteksi');
 }
+// Catatan otomatis cookie bundle/geolocation tidak ditampilkan di baris profil
+// (biar bersih); catatan manual user tetap tampil. Data asli tidak diubah.
+function displayNotes(notes) {
+  return String(notes || '')
+    .replace(/cookie bundle\s*\d{4}-\d{2}-\d{2}\s*(\|\s*negara dari geolocation cookie:\s*[A-Za-z]{2,})?/gi, '')
+    .replace(/\|\s*negara dari geolocation cookie:\s*[A-Za-z]{2,}/gi, '')
+    .replace(/^\s*[|·-]\s*/, '').replace(/\s*[|·-]\s*$/, '')
+    .replace(/\s{2,}/g, ' ').trim();
+}
 function profileRow(p) {
   return `<tr>
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
