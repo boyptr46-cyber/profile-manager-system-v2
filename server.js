@@ -6,6 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync, execFile } = require('child_process');
 const ProxyChain = require('proxy-chain');
+const { assignProxies } = require('./proxy-assign');
 
 const PORT = process.env.PORT || 3000;
 const HEADLESS = process.env.HEADLESS === '1';
@@ -2727,8 +2728,89 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 18;
+const SERVER_VERSION = 20;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
+
+// ---------- Update aplikasi dari dashboard ----------
+// Tombol "⬆ Update aplikasi": cek commit terbaru GitHub main, lalu (hanya
+// setelah konfirmasi eksplisit user di UI) terapkan lewat update.js yang
+// sama seperti run.bat (backup versi lama ke data/update-backup/, folder
+// data/ tidak disentuh), restart server otomatis, dashboard terbuka lagi.
+// PENTING: restart server MENUTUP profil yang sedang berjalan (konteks
+// Playwright milik proses server). Karena itu sebelum restart: cookies
+// semua profil berjalan disimpan, daftar profil berjalan dicatat ke
+// data/.restart-profiles.json, dan server baru membukanya lagi otomatis
+// satu per satu. Streaming tetap terputus sesaat selama update+restart.
+const UPDATE_REPO = 'boyptr46-cyber/profile-manager-system-v2';
+const RESTART_PROFILES_FILE = path.join(DATA_DIR, '.restart-profiles.json');
+let updateApplying = false;
+app.get('/api/app/update/check', async (req, res) => {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/commits/main`, {
+      headers: { 'User-Agent': 'profile-manager-updater', Accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw new Error(`GitHub API HTTP ${r.status}`);
+    const latestSha = String((await r.json()).sha || '').trim();
+    let localSha = '';
+    try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
+    let remoteVersion = null;
+    try {
+      const rr = await fetch(`https://raw.githubusercontent.com/${UPDATE_REPO}/main/server.js`, {
+        headers: { 'User-Agent': 'profile-manager-updater' }, signal: AbortSignal.timeout(8000),
+      });
+      if (rr.ok) {
+        const m = (await rr.text()).match(/SERVER_VERSION\s*=\s*(\d+)/);
+        if (m) remoteVersion = Number(m[1]);
+      }
+    } catch (e) {}
+    const updateAvailable = remoteVersion != null
+      ? remoteVersion > SERVER_VERSION
+      : !!(latestSha && localSha && latestSha !== localSha);
+    res.json({
+      currentVersion: SERVER_VERSION, remoteVersion,
+      localSha: localSha.slice(0, 7), latestSha: latestSha.slice(0, 7),
+      updateAvailable, runningProfiles: running.size,
+    });
+  } catch (e) {
+    res.status(502).json({ error: 'Gagal cek update (cek internet): ' + String(e.message || e).split('\n')[0] });
+  }
+});
+app.post('/api/app/update/apply', async (req, res) => {
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({ error: 'Update butuh konfirmasi eksplisit' });
+  }
+  if (updateApplying) return res.status(409).json({ error: 'Update sedang berjalan' });
+  updateApplying = true;
+  const runningIds = [...running.keys()];
+  try {
+    for (const id of runningIds) await saveCookiesNow(id).catch(() => {});
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(RESTART_PROFILES_FILE, JSON.stringify(runningIds));
+  } catch (e) { /* tetap lanjut: cookies juga tersimpan berkala */ }
+  res.json({ ok: true, restarting: true, runningProfiles: runningIds.length });
+  // Beri waktu respons terkirim, lalu: jalankan helper update (detached,
+  // selamat dari proses ini), tutup profil + jendela aplikasi, keluar.
+  // Helper menunggu port bebas, menerapkan update, menyalakan server baru;
+  // server baru membuka dashboard + profil yang tadi berjalan.
+  setTimeout(async () => {
+    try {
+      const logFd = fs.openSync(path.join(DATA_DIR, 'update.log'), 'a');
+      const helper = spawn(process.execPath, [path.join(__dirname, 'update.js'), '--dashboard-restart'], {
+        cwd: __dirname, detached: true, stdio: ['ignore', logFd, logFd],
+        env: { ...process.env, PM_UPDATE: '1' },
+      });
+      helper.unref();
+    } catch (e) { console.error('[update] gagal menjalankan helper:', e.message); }
+    closing = true; // cegah handler uiCtx.on('close') memanggil shutdown dobel
+    for (const id of [...running.keys()]) {
+      await saveCookiesNow(id).catch(() => {});
+      await running.get(id).close().catch(() => {});
+    }
+    if (uiCtx) await uiCtx.close().catch(() => {});
+    process.exit(0);
+  }, 600);
+});
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
   res.json({ browsers: detectBrowsers(), defaultBrowser: st.defaultBrowser, autoRefresh: st.autoRefresh, ramGuard: st.ramGuard });
@@ -2807,8 +2889,124 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, lines.length || 1) }, worker));
+  try { updatePoolFromCheck(lines, protocol, results); } catch (e) { console.error('[proxy-pool]', e.message); }
   res.json({ results });
 });
+
+// ---------- Daftar proxy tersimpan (pool lokal) ----------
+// Proxy tempelan bisa disimpan agar tidak tempel ulang: terpisah grup
+// ISP / DC / Belum dicek. File data/proxy-pool.json LOKAL saja: masuk
+// .gitignore (data/), TIDAK ikut backup export, username/password
+// dienkripsi at-rest seperti password proxy profil. Password tidak
+// pernah ditampilkan di UI; baris lengkap hanya dikembalikan ke UI lokal
+// saat user menekan "Muat" agar bisa dipakai di dialog Set proxy.
+const POOL_FILE = path.join(DATA_DIR, 'proxy-pool.json');
+function loadPool() {
+  try {
+    const list = JSON.parse(fs.readFileSync(POOL_FILE, 'utf8'));
+    return (Array.isArray(list) ? list : []).filter((x) => x && x.host && x.port);
+  } catch (e) { return []; }
+}
+function savePool(list) { writeFileAtomic(POOL_FILE, JSON.stringify(list, null, 2)); }
+const poolGroupOf = (x) => (x.type === 'DC' ? 'DC' : (x.type === 'ISP' || x.type === 'MOBILE') ? 'ISP' : 'Belum dicek');
+const maskUser = (u) => (!u ? '' : u.length <= 2 ? '••' : u.slice(0, 2) + '•••');
+function poolPublic(x) {
+  return {
+    id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
+    protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
+    country: x.country || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
+  };
+}
+const poolKey = (host, port, user) => `${String(host).toLowerCase()}:${port}:${user || ''}`;
+// Simpan/perbarui entri pool dari hasil cek (bila proxy-nya sudah ada di
+// daftar): tipe DC/ISP, negara, ms, protokol, waktu cek ikut ter-update,
+// jadi proxy "Belum dicek" pindah grup otomatis setelah dicek.
+function updatePoolFromCheck(lines, protocol, results) {
+  const pool = loadPool();
+  if (!pool.length) return;
+  let changed = false;
+  lines.forEach((line, i) => {
+    const res = results[i];
+    if (!res || !res.ipType) return;
+    let parsed; try { parsed = parseProxyInput(line, protocol); } catch (e) { return; }
+    const user = res.username || parsed.proxyUsername || '';
+    const entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, user)
+      || poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, parsed.proxyUsername || ''));
+    if (!entry) return;
+    entry.type = res.ipType;
+    if (res.country) entry.country = String(res.country).toUpperCase();
+    if (res.ok && res.ms) entry.ms = res.ms;
+    if (res.ok && res.protocol) entry.protocol = res.protocol;
+    if (res.swapped && res.username) entry.username = encryptValue(res.username);
+    entry.lastChecked = new Date().toISOString();
+    entry.updatedAt = entry.lastChecked;
+    changed = true;
+  });
+  if (changed) savePool(pool);
+}
+app.get('/api/proxy/pool', (req, res) => {
+  const items = loadPool().map(poolPublic);
+  const counts = { ISP: 0, DC: 0, 'Belum dicek': 0 };
+  items.forEach((x) => { counts[x.group]++; });
+  res.json({ items, counts });
+});
+// Simpan proxy tempelan ke daftar: {items:[{line, protocol, result}]}.
+// Dedupe host:port+user; yang sudah ada diperbarui (tipe/ms dari hasil
+// cek bila ada, tipe lama dipertahankan bila belum dicek).
+app.post('/api/proxy/pool', (req, res) => {
+  const items = (Array.isArray(req.body && req.body.items) ? req.body.items : []).slice(0, 200);
+  const pool = loadPool();
+  let added = 0, updated = 0, skipped = 0;
+  for (const it of items) {
+    let parsed;
+    try { parsed = parseProxyInput(String((it && it.line) || ''), (it && it.protocol) || 'auto'); }
+    catch (e) { skipped++; continue; }
+    const r = (it && it.result) || null;
+    const user = (r && r.username) || parsed.proxyUsername || '';
+    const pass = (r && r.swapped) ? parsed.proxyUsername : parsed.proxyPassword;
+    const key = poolKey(parsed.host, parsed.port, user);
+    let entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === key);
+    if (!entry) {
+      entry = { id: crypto.randomBytes(8).toString('hex'), host: parsed.host, port: parsed.port, createdAt: new Date().toISOString() };
+      pool.push(entry); added++;
+    } else updated++;
+    entry.username = encryptValue(user || '');
+    entry.password = encryptValue(pass || '');
+    entry.protocol = (r && r.ok && r.protocol) || parsed.proxyProtocol || 'auto';
+    if (r && r.ipType) entry.type = r.ipType;
+    if (r && r.country) entry.country = String(r.country).toUpperCase();
+    if (r && r.ok && r.ms) entry.ms = r.ms;
+    if (r) entry.lastChecked = new Date().toISOString();
+    entry.updatedAt = new Date().toISOString();
+  }
+  savePool(pool);
+  res.json({ added, updated, skipped, total: pool.length });
+});
+// Muat dari daftar ke dialog: kembalikan baris lengkap grup terpilih
+// (ISP / DC / Belum dicek / semua) + metadata hasil cek terakhir.
+app.post('/api/proxy/pool/load', (req, res) => {
+  const group = String((req.body && req.body.group) || 'semua');
+  const items = loadPool()
+    .filter((x) => group === 'semua' || poolGroupOf(x) === group)
+    .map((x) => {
+      const user = decryptValue(x.username || ''), pass = decryptValue(x.password || '');
+      const line = `${x.host}:${x.port}` + (user ? `:${user}:${pass}` : '');
+      return {
+        ...poolPublic(x), line,
+        result: x.type ? { ok: true, ipType: x.type, country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
+      };
+    });
+  res.json({ items });
+});
+app.post('/api/proxy/pool/delete', (req, res) => {
+  const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
+  const group = String((req.body && req.body.group) || '');
+  const before = loadPool();
+  const pool = before.filter((x) => !ids.has(x.id) && !(group && poolGroupOf(x) === group));
+  savePool(pool);
+  res.json({ deleted: before.length - pool.length, total: pool.length });
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Timer profil: jalan N menit, jeda M menit, ulangi sebanyak loopCount (0 = tak terbatas) lalu OFF ----------
@@ -3102,19 +3300,46 @@ app.post('/api/profiles/proxy', (req, res) => {
   const list = load(), ids = idsOf(req);
   const px = Array.isArray(req.body.proxies) ? req.body.proxies : [];
   if (!req.body.direct && !px.length) return res.status(400).json({ error: 'Isi minimal satu proxy' });
-  let n = 0;
-  for (const id of ids) {
-    const i = list.findIndex((x) => x.id === id);
-    if (i < 0) continue;
-    const p = req.body.direct ? { proxyServer: '', proxyUsername: '', proxyPassword: '', proxyProtocol: 'http' } : px[n % px.length];
-    let norm;
-    try { norm = normalizeProxyFields(p); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const applyTo = (i, p) => {
+    const norm = normalizeProxyFields(p);
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
     if (typeof req.body.requireProxy === 'boolean') list[i].requireProxy = req.body.requireProxy;
-    delete list[i].lastCheck; n++;
-  }
-  save(list);
-  res.json({ updated: n });
+    delete list[i].lastCheck;
+  };
+  try {
+    if (req.body.direct) {
+      let n = 0;
+      for (const id of ids) {
+        const i = list.findIndex((x) => x.id === id);
+        if (i < 0) continue;
+        applyTo(i, { proxyServer: '', proxyUsername: '', proxyPassword: '', proxyProtocol: 'http' }); n++;
+      }
+      save(list);
+      return res.json({ updated: n, skipped: [], summary: [] });
+    }
+    // Pembagian sesuai negara + 1 proxy untuk X profil (proxy-assign.js).
+    // matchCountry bawaan ON: profil hanya dapat proxy negara yang sama;
+    // negara tanpa proxy / proxy habis -> dilewati + dilaporkan, tidak
+    // pernah dikasih proxy negara lain dan X tidak dilampaui diam-diam.
+    const profs = [];
+    for (const id of ids) {
+      const p = list.find((x) => x.id === id);
+      if (!p) continue;
+      profs.push({
+        id: p.id, name: p.name,
+        country: normCountry(p.country || (p.lastCheck && p.lastCheck.ok && p.lastCheck.country) || (p.lastGeo && p.lastGeo.country) || ''),
+      });
+    }
+    const result = assignProxies(profs, px.map((p) => ({
+      country: normCountry(p && p.country), type: (p && (p.type || p.ipType)) || '',
+    })), { matchCountry: req.body.matchCountry !== false, perProxy: req.body.perProxy });
+    for (const a of result.assignments) {
+      const i = list.findIndex((x) => x.id === a.profileId);
+      if (i >= 0) applyTo(i, px[a.proxyIndex]);
+    }
+    if (result.assignments.length) save(list);
+    res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary });
+  } catch (e) { return res.status(400).json({ error: e.message }); }
 });
 
 // Normalisasi negara menyeluruh: varian nama/typo -> kode ISO 2 huruf,
@@ -4352,6 +4577,22 @@ if (require.main === module) {
     console.log(`Profile Manager: http://127.0.0.1:${PORT} (headless=${HEADLESS})`);
     updateVersions().catch(() => {}); // versi browser otomatis diperbarui saat start (diam-diam jika offline)
     openUi(true);
+    // Habis update dari dashboard: buka lagi profil yang tadi berjalan,
+    // satu per satu berjeda supaya tidak berat bersamaan.
+    try {
+      const ids = JSON.parse(fs.readFileSync(RESTART_PROFILES_FILE, 'utf8'));
+      fs.rmSync(RESTART_PROFILES_FILE, { force: true });
+      if (Array.isArray(ids) && ids.length) {
+        (async () => {
+          for (const id of ids) {
+            const p = load().find((x) => x.id === id);
+            if (!p || running.has(id)) continue;
+            try { await launch(p); } catch (e) { console.error('[update] gagal membuka lagi profil', p.name, e.message); }
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        })();
+      }
+    } catch (e) {}
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }

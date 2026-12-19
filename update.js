@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const readline = require('readline');
-const { execSync, spawnSync } = require('child_process');
+const { execSync, spawnSync, spawn } = require('child_process');
 
 const REPO = 'boyptr46-cyber/profile-manager-system-v2';
 const BRANCH = 'main';
@@ -228,4 +228,34 @@ async function main() {
   }
 }
 
-main().then((code) => process.exit(code || 0));
+// Mode dashboard (--dashboard-restart): dipanggil server lama (detached)
+// setelah user konfirmasi update di UI. Tunggu server lama keluar, terapkan
+// update (PM_UPDATE=1 dari server = konfirmasi user di UI), npm install bila
+// package.json berubah (kode 10), lalu nyalakan server baru tersembunyi —
+// server baru membuka dashboard + profil yang tadi berjalan lagi.
+async function dashboardRestart() {
+  await new Promise((r) => setTimeout(r, 2500));
+  let code = 0;
+  try { code = await main(); } catch (e) { console.log('[Update] ' + e.message); }
+  if (code === 10) {
+    try {
+      const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      console.log('[Update] package.json berubah, npm install...');
+      spawnSync(npmCmd, ['install', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', timeout: 300000, shell: process.platform === 'win32' });
+    } catch (e) { console.log('[Update] npm install gagal: ' + e.message); }
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const logFd = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
+  const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT, detached: true, stdio: ['ignore', logFd, logFd], env: process.env,
+  });
+  child.unref();
+  console.log('[Update] Server baru dinyalakan.');
+  return 0;
+}
+
+if (process.argv.includes('--dashboard-restart')) {
+  dashboardRestart().then((code) => process.exit(code || 0));
+} else {
+  main().then((code) => process.exit(code || 0));
+}

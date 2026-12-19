@@ -5,6 +5,39 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Pool ISP/DC, proxy sesuai negara, 1 proxy untuk X profil, tombol update
+- **Daftar proxy tersimpan (pool)**: panel 📦 di dialog Set proxy massal,
+  terpisah grup **ISP / DC / Belum dicek**, simpan terpilih/semua, muat per
+  grup/semua, hapus per proxy/grup. Tersimpan lokal saja di
+  `data/proxy-pool.json` (password terenkripsi, tidak ikut backup/git);
+  hasil Cek ms otomatis memperbarui tipe/negara/ms entri pool, jadi yang
+  belum dicek pindah ke grup ISP/DC setelah dicek. Tombol **🏠 Hanya ISP**
+  / **🖥 Hanya DC** memilih satu tipe saja.
+- **🌍 Sesuaikan negara profil** (bawaan ON): profil hanya dapat proxy
+  negara yang sama persis (DE←DE, SG←SG, tidak tercampur; negara proxy
+  dari hasil cek). Negara tanpa proxy dilewati + dilaporkan namanya,
+  tidak pernah dikasih proxy negara lain. Bisa dimatikan untuk perilaku
+  lama tanpa peduli negara.
+- **1 proxy untuk X profil** (1–50, mis. 5/10): satu IP dipakai bareng X
+  profil di negara yang sama sebelum pindah proxy berikutnya; proxy habis
+  = sisa profil dilaporkan belum kebagian, X tidak dilampaui diam-diam.
+  Pratinjau + ringkasan per negara, mis. `DE 7 profil ← 2 proxy ISP
+  (5+2)`, `GB 2 profil ← 0 proxy ⚠ dilewati`. Aturan ditegakkan server
+  (`proxy-assign.js`), bukan cuma pratinjau UI.
+- **⬆ Update aplikasi** (tombol header + banner): cek update diam-diam
+  saat dashboard dibuka + tiap 45 menit — **tidak ada update = tidak ada
+  notifikasi**; ada update = banner `⬆ Update tersedia ke versi X`
+  dengan **[Update sekarang] [Nanti]** (Nanti menyembunyikan banner untuk
+  versi itu). Klik manual tombolnya memberi tahu bila sudah terbaru.
+  Terapkan selalu konfirmasi eksplisit dulu (tidak pernah diam-diam),
+  memakai backup `update.js` yang sama (data/ tidak disentuh), lalu
+  server **restart otomatis** dan dashboard terbuka lagi sendiri —
+  tidak perlu tutup-buka manual. Restart menutup profil berjalan:
+  cookies disimpan dulu, jumlah profil berjalan disebut di konfirmasi,
+  dan profil itu **dibuka lagi otomatis satu per satu** oleh server
+  baru (streaming terputus sesaat selama update+restart).
+- SERVER_VERSION 20.
+
 ### Pilih proxy dari daftar tempelan (Set proxy massal)
 - Tempel daftar proxy (mis. 30 baris) di dialog **Set proxy massal**:
   tiap baris langsung jadi baris yang bisa **diceklis/dipilih**,

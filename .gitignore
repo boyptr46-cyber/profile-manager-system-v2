@@ -15,3 +15,6 @@ profile-manager-backup-*.json
 *cookies*.txt
 .node/
 run.log
+
+# Daftar proxy tersimpan lokal (berisi kredensial terenkripsi)
+proxy-pool.json

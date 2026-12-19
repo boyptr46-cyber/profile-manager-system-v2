@@ -36,6 +36,19 @@ log server ada di `data\server.log`.
      (3 terakhir). Folder `data/` dan `node_modules/` tidak disentuh update.
    - **Rollback:** jalankan `node update.js --rollback` di folder aplikasi untuk kembali
      ke versi sebelum update terakhir (data profil/cookies tidak berubah).
+   - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
+     GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
+     dibuka + tiap 45 menit): **tidak ada update = tidak ada notifikasi**;
+     ada update = banner `⬆ Update tersedia ke versi X` dengan tombol
+     **[Update sekarang] [Nanti]** (Nanti menyembunyikan banner untuk versi
+     itu, muncul lagi bila ada versi lebih baru). Klik manual tombolnya
+     memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
+     dulu (tidak pernah update diam-diam),
+     lalu update diterapkan dengan backup yang sama, server **restart
+     otomatis**, dan dashboard terbuka lagi sendiri. Restart menutup profil
+     yang sedang berjalan — cookies-nya disimpan dulu dan profil itu
+     **dibuka lagi otomatis satu per satu** oleh server baru, tapi streaming
+     terputus sesaat; jumlah profil berjalan disebut di dialog konfirmasi.
 3. **Keamanan lokal**
    - Token sesi digenerate acak setiap server start (tanpa PIN harian). Halaman UI lokal
      menerima cookie `HttpOnly; SameSite=Strict`; endpoint `/api/*` dan `/extfiles/*`
@@ -242,10 +255,26 @@ proxy mana yang dipakai** — sebelum atau sesudah **Cek ms**, dengan tombol
 **Semua / Kosongkan / Hanya yang berhasil** dan penghitung "Dipilih X dari Y
 proxy untuk N profil". Bawaan semua terpilih; setelah cek, yang gagal
 otomatis tidak terpilih (ceklis manualmu tetap dipertahankan saat cek ulang).
-**Terapkan** mengecek ms proxy pilihan saja lalu membaginya berurutan ke
-profil terpilih (berulang bila proxy pilihan lebih sedikit dari profil, dan
-diblokir bila tidak ada yang dipilih); proxy yang gagal cek tidak disimpan
-tanpa persetujuan. Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
+**Terapkan** mengecek ms proxy pilihan saja lalu membaginya ke profil
+terpilih (diblokir bila tidak ada yang dipilih); proxy yang gagal cek tidak
+disimpan tanpa persetujuan. Pembagiannya mengikuti dua pengaturan di dialog:
+**🌍 Sesuaikan negara profil** (bawaan ON) — profil hanya dapat proxy yang
+negaranya sama persis (profil DE ← proxy DE, SG ← SG, tidak tercampur;
+negara proxy diketahui dari hasil cek), negara tanpa proxy dilewati dan
+dilaporkan namanya, tidak pernah dikasih proxy negara lain; dan **1 proxy
+untuk X profil** (isi 1–50, mis. 5 atau 10) — satu IP dipakai bareng X
+profil di negara yang sama sebelum pindah proxy berikutnya, proxy habis =
+sisa profil dilaporkan belum kebagian (naikkan X bila mau dipakai lebih
+banyak, X tidak dilampaui diam-diam). Pratinjau pembagian per negara tampil
+di bawah daftar setelah **Cek ms**, mis. `DE 7 profil ← 2 proxy ISP
+(proxy #3 → DE-01..DE-05 · proxy #7 → DE-06..DE-07) | GB 2 profil ← 0
+proxy, dilewati`, dan ringkasan yang sama muncul setelah Terapkan. Tombol
+**🏠 Hanya ISP** / **🖥 Hanya DC** memilih satu tipe saja (kadang butuh
+ISP, kadang DC). Proxy tempelan juga bisa **disimpan ke daftar proxy
+tersimpan** (panel 📦 di dialog, terpisah grup ISP / DC / Belum dicek,
+tersimpan lokal di `data/proxy-pool.json` dengan password terenkripsi,
+tidak ikut backup/git) dan dimuat lagi kapan saja tanpa tempel ulang;
+yang belum dicek pindah grup otomatis setelah Cek ms. Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
 (sebelah judul) dan di bawah, selalu kelihatan tanpa scroll. Hasil cek tampil
 rapi satu baris per proxy: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG
 DC  host:port` (ms kedua protokol berwarna: hijau <500, kuning 500–1000,
