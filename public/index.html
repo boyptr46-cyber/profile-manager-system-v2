@@ -45,7 +45,21 @@
   .chip { display:inline-block; padding:2px 8px; border-radius:20px; background:var(--hover); border:1px solid var(--line); font-size:12px; text-transform:capitalize; }
   .ipc { cursor:pointer; white-space:nowrap; font-size:12px; } .ipc:hover { text-decoration:underline; }
   .empty { text-align:center; padding:50px; color:var(--mut); }
-  dialog { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:14px; width:680px; max-width:95vw; max-height:92vh; padding:22px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  dialog { background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:14px; width:680px; max-width:95vw; max-height:94vh; padding:14px; overflow-y:auto; font-size:12.5px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  /* Dialog pengaturan: tombol aksi selalu terlihat di atas (sticky),
+     isi padat supaya muat satu layar tanpa scroll sebisa mungkin. */
+  dialog[open]:not(#dlg):not(#dlgProxy) { display:flex; flex-direction:column; }
+  .dlg-hdr { position:sticky; top:-14px; z-index:3; display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:-14px -14px 10px; padding:9px 14px; background:var(--card); border-bottom:1px solid var(--line); border-radius:14px 14px 0 0; }
+  .dlg-title { font-weight:600; font-size:14px; }
+  .dlg-acts { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-left:auto; }
+  .dlg-acts button { padding:5px 11px; font-size:12px; }
+  /* Dialog lama yang baris tombolnya masih di bawah: naikkan ke atas + sticky */
+  dialog[open]:not(#dlg):not(#dlgProxy) > div:last-child:has(> button[data-v], > span > button[data-v]) { order:-1; position:sticky; top:-14px; z-index:3; background:var(--card); margin:-14px -14px 10px !important; padding:9px 14px; border-bottom:1px solid var(--line); border-radius:14px 14px 0 0; }
+  dialog select, dialog input, dialog textarea { padding:5px 8px; }
+  dialog .note { padding:6px 9px; font-size:11.5px; }
+  dialog label { gap:3px; }
+  .dlg-choices { display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; margin-bottom:8px; }
+  @media (max-width:560px) { .dlg-choices { grid-template-columns:1fr; } }
   dialog::backdrop { background:rgba(0,0,0,.6); backdrop-filter:blur(3px); }
   form { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mut); }
@@ -135,8 +149,8 @@
   .edlg-nav button:hover { background:var(--hover); color:var(--txt); filter:none; transform:none; }
   .edlg-nav button.active { background:var(--card); color:var(--txt); border-color:var(--line); box-shadow:inset 0 3px 0 var(--acc); font-weight:700; }
   .edlg-nav button:focus-visible { outline:2px solid color-mix(in srgb,var(--acc) 55%,transparent); outline-offset:-2px; }
-  .edlg-main { padding:16px 18px; overflow-y:auto; }
-  .edlg-pane { display:none; grid-template-columns:1fr 1fr; gap:11px; align-content:start; }
+  .edlg-main { padding:11px 14px; overflow-y:auto; }
+  .edlg-pane { display:none; grid-template-columns:1fr 1fr; gap:8px 11px; align-content:start; }
   .edlg-pane.active { display:grid; }
   .edlg-pane h3 { margin:0 0 2px; font-size:13px; }
   .edlg-adv { border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:var(--bg); }
@@ -155,7 +169,7 @@
   #pxTitle { font-weight:600; font-size:15px; }
   .px-acts { display:flex; gap:6px; align-items:center; }
   .px-acts button { padding:6px 12px; }
-  .px-body { overflow-y:auto; padding:16px 18px; display:grid; grid-template-columns:1fr 1fr; gap:12px; align-content:start; scrollbar-width:thin; }
+  .px-body { overflow-y:auto; padding:11px 14px; display:grid; grid-template-columns:1fr 1fr; gap:8px 11px; align-content:start; scrollbar-width:thin; }
   #pxResults { grid-column:1/-1; font-size:12px; }
   #pxResults:empty { display:none; }
   .px-sum { display:flex; gap:6px 14px; flex-wrap:wrap; align-items:center; font-weight:600; color:var(--txt); padding:2px 2px 7px; font-variant-numeric:tabular-nums; }
@@ -400,7 +414,7 @@
   <form id="form">
     <div class="edlg-hdr">
       <div class="edlg-title"><span id="dlgTitle">Edit Profil</span><span id="dlgSub" class="mut" style="font-weight:400"></span></div>
-      <span style="display:flex;gap:6px;align-items:center;flex:none"><button type="submit" style="padding:6px 14px">Simpan</button><button type="button" class="sec" id="dlgClose" style="padding:4px 9px">✕</button></span>
+      <span style="display:flex;gap:6px;align-items:center;flex:none"><button type="button" class="sec" id="cancel" style="padding:6px 12px">Batal</button><button type="submit" style="padding:6px 14px">Simpan</button><button type="button" class="sec" id="dlgClose" style="padding:4px 9px">✕</button></span>
     </div>
 
     <div class="edlg-body">
@@ -585,12 +599,6 @@
       </div>
     </div>
 
-    <div class="edlg-ftr">
-      <span class="mut">5 tab di atas · Simpan membaca semua tab</span>
-      <div style="display:flex;gap:8px">
-        <button type="button" class="sec" id="cancel">Batal</button>
-      </div>
-    </div>
   </form>
 </dialog>
 
@@ -709,7 +717,7 @@ function timerDlg(ids) {
   const p = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
   const d = document.createElement('dialog');
   d.style.width = '420px';
-  d.innerHTML = `<div style="margin-bottom:12px">⏱ Timer — ${p ? esc(p.name) : ids.length + ' profil'}</div>
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">⏱ Timer — ${p ? esc(p.name) : ids.length + ' profil'}</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></span></div>
     <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${!p || p.timerOn ? 'checked' : ''}> Aktifkan timer</label>
     <div style="display:flex;gap:8px;margin-top:10px">
       <label style="width:50%">Nyala (menit)<input type="number" min="1" value="${esc((p && p.onMinutes) || 600)}"></label>
@@ -724,8 +732,7 @@ function timerDlg(ids) {
       <label style="width:50%">🎲 Random tutup dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMin) || 0)}"></label>
       <label style="width:50%">🎲 Random tutup sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMax) || 0)}"></label>
     </div>
-    <div class="note" style="margin-top:8px">Jeda acak (menit, 0–0 = mati) ditambahkan ke Jeda/Nyala timer dan dipakai Start/Stop massal, biar profil tidak buka/tutup serentak. Tiap profil dapat angka acak sendiri.</div>
-    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></div>`;
+    <div class="note" style="margin-top:8px"><b>Nyala</b> = play berapa menit, <b>Jeda</b> = mati berapa menit, lalu berulang. Contoh play 12 jam mati 3 jam: Nyala 720, Jeda 180. Random = tambahan acak per profil biar tidak buka/tutup serentak (0–0 = mati).</div>`;
   const [on, onM, offM, loops, rOpenMin, rOpenMax, rCloseMin, rCloseMax] = d.querySelectorAll('input');
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
@@ -1687,16 +1694,16 @@ function macroDlg(ids, bulk) {
       ? macroOf(targets[0]).songsPerArtist : 5,
   };
   const d = document.createElement('dialog');
-  d.style.width = '500px';
-  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🎵 Makro Spotify Web${single ? ' — ' + esc(single.name) : ''}</div>
-    <div class="mut" style="margin-bottom:12px;font-size:12px">Ceklis makro mana saja yang aktif. Profil harus sudah login Spotify Web; makro bekerja di tab Spotify profil itu.</div>
+  d.style.width = '560px';
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Spotify Web${single ? ' — ' + esc(single.name) : ''}</span><span class="dlg-acts"><button class="sec" data-v="2" style="font-size:12px" title="Hapus tanda scan follow+like selesai; makro scan ulang sekali untuk profil cakupan ini">🔄 Scan ulang</button><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>
+    <div class="mut" style="margin-bottom:8px;font-size:12px">Ceklis makro yang aktif. Profil harus sudah login Spotify Web.</div>
     ${bulk ? `<label style="margin-bottom:10px">Terapkan ke
       <select id="mcScope">
         <option value="selected" ${ids.length ? '' : 'disabled'}>Profil terpilih (${ids.length})${ids.length ? '' : ' — belum ada yang dipilih'}</option>
         <option value="all">Semua profil (${profiles.length})</option>
       </select></label>` : ''}
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="mcAutoOn" ${init.autoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
-    <div id="mcChoices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+    <div id="mcChoices" class="dlg-choices">
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcNonPause" ${init.nonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcSearch" ${init.searchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcAutoPlayRam" ${init.autoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi biar musik tidak diam.</div></span></label>
@@ -1709,11 +1716,10 @@ function macroDlg(ids, bulk) {
       <textarea id="mcLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(init.likeSongs)}</textarea>
       <span class="mut" style="font-size:11px">Bila diisi, makro mencari &amp; me-like lagu-lagu ini (bukan top lagu per artis). Kosong = like lagu teratas per artis seperti biasa.</span>
     </label>
-    <label style="margin-bottom:6px">Jumlah lagu per artis yang di-like (1–10)
-      <input id="mcSongs" type="number" min="1" max="10" step="1" value="${init.songsPerArtist}">
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
+      <input id="mcSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${init.songsPerArtist}">
     </label>
-    <div class="note" style="margin-top:8px">Profil yang sedang berjalan langsung menjalankan makro setelah disimpan, tanpa restart. Artis juga bisa diedit per profil di Edit Profil → Timer &amp; Lainnya. Habis clean RAM, makro langsung play dari Lagu yang Disukai bila daftar artis tidak berubah. Menyimpan di popup ini membuat profil cakupan memakai <b>pengaturan sendiri</b> (lepas dari makro global); untuk satu pengaturan bersama pakai tombol <b>🎵 Makro Global</b>.</div>
-    <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px"><button class="sec" data-v="2" style="font-size:12px" title="Hapus tanda scan follow+like selesai; makro scan ulang sekali untuk profil cakupan ini">🔄 Scan ulang makro</button><span style="display:flex;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>`;
+    <div class="note" style="margin-top:6px">Profil berjalan langsung menjalankan makro sesudah disimpan. Simpan di sini = <b>pengaturan sendiri</b> (lepas dari makro global).</div>`;
   const scopeSel = d.querySelector('#mcScope');
   if (scopeSel) scopeSel.value = ids.length ? 'selected' : 'all';
   const autoOn = d.querySelector('#mcAutoOn'), choices = d.querySelector('#mcChoices');
@@ -1787,11 +1793,11 @@ async function macroGlobalDlg() {
   try { data = await loadMacroGlobal(); } catch (e) { alert(e.message); return; }
   const g = data.global, counts = data.counts;
   const d = document.createElement('dialog');
-  d.style.width = '500px';
-  d.innerHTML = `<div style="margin-bottom:8px;font-weight:600;font-size:15px">🎵 Makro Global</div>
-    <div class="mut" style="margin-bottom:12px;font-size:12px">Satu pengaturan makro Spotify untuk semua profil <b>pengikut global</b>. Saat ini <b>${counts.follow} profil mengikuti global</b>, ${counts.own} profil pengaturan sendiri (total ${counts.total}). Profil baru/restore otomatis mengikuti global. Profil lama tidak berubah sampai kamu menekan <b>Terapkan ke semua profil</b>.</div>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
-    <div id="mgChoices" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+  d.style.width = '560px';
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Global</span><span class="dlg-acts"><button class="sec" data-v="2" title="Jadikan semua profil pengikut makro global ini">🌐 Terapkan ke semua (${counts.total})</button><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>
+    <div class="mut" style="margin-bottom:8px;font-size:12px"><b>${counts.follow} profil mengikuti global</b> · ${counts.own} pengaturan sendiri · total ${counts.total}. Profil baru/restore otomatis mengikuti.</div>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:6px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
+    <div id="mgChoices" class="dlg-choices">
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgSearch" ${g.macroSearchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgAutoPlayRam" ${g.macroAutoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi.</div></span></label>
@@ -1804,11 +1810,10 @@ async function macroGlobalDlg() {
       <textarea id="mgLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(g.macroLikeSongs || '')}</textarea>
       <span class="mut" style="font-size:11px">Bila diisi, yang di-like lagu-lagu ini (bukan top lagu per artis).</span>
     </label>
-    <label style="margin-bottom:6px">Jumlah lagu per artis yang di-like (1–10)
-      <input id="mgSongs" type="number" min="1" max="10" step="1" value="${Math.min(10, Math.max(1, Math.round(Number(g.macroSongsPerArtist) || 5)))}">
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
+      <input id="mgSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${Math.min(10, Math.max(1, Math.round(Number(g.macroSongsPerArtist) || 5)))}">
     </label>
-    <div class="note" style="margin-top:8px"><b>Simpan</b> hanya mengubah profil pengikut global (${counts.follow} profil; yang berjalan langsung menjalankan makro baru). <b>Terapkan ke semua profil</b> menjadikan semua ${counts.total} profil pengikut global dengan pengaturan ini.</div>
-    <div style="margin-top:14px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><button class="sec" data-v="2" title="Jadikan semua profil pengikut makro global ini">🌐 Terapkan ke semua profil (${counts.total})</button><span style="display:flex;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>`;
+    <div class="note" style="margin-top:6px"><b>Simpan</b> = pengikut global saja (${counts.follow}). <b>Terapkan ke semua</b> = semua ${counts.total} profil jadi pengikut global.</div>`;
   const autoOn = d.querySelector('#mgAutoOn'), choices = d.querySelector('#mgChoices');
   const syncEnabled = () => { choices.style.opacity = autoOn.checked ? '1' : '.45'; };
   autoOn.onchange = syncEnabled; syncEnabled();
@@ -2969,12 +2974,9 @@ function openBackupDlg() {
     + (byCountry.get('') ? `<option value="__none__">🌐 Tanpa Negara — ${byCountry.get('')} profil</option>` : '');
   const d = document.createElement('dialog');
   d.style.width = '540px';
-  d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-      <div style="font-weight:600;font-size:15px">💾 Backup &amp; Restore</div>
-      <button type="button" class="sec" data-v="0" style="padding:4px 9px">✕</button>
-    </div>
-    <div class="mut" style="margin-bottom:12px">Saat ini ada <b>${profiles.length} profil</b> (${withCk} profil punya cookies tersimpan).</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">💾 Backup &amp; Restore</span><span class="dlg-acts"><button type="button" class="sec" data-v="0" style="padding:4px 9px">✕</button></span></div>
+    <div class="mut" style="margin-bottom:8px">Saat ini ada <b>${profiles.length} profil</b> (${withCk} punya cookies).</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px">
       <div style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px">
         <div style="font-weight:600;font-size:13px">⬇ Backup Data</div>
         <div class="mut">Unduh pengaturan profil &amp; cookies ke 1 file <code>.json</code> di folder Downloads. Pilih negara untuk backup profil negara itu saja.</div>
@@ -2990,7 +2992,7 @@ function openBackupDlg() {
         <button type="button" class="sec" data-act="restore">⬆ Pilih File Backup</button>
       </div>
     </div>
-    <div class="note">ℹ Cookies bersifat universal (bisa dipakai di Chrome maupun Edge). Backup per negara hanya berisi profil negara itu dan bisa di-restore lagi seperti biasa. Restore tidak pernah menimpa profil yang sudah ada: ID/nama yang sama dilewati dan dilaporkan, proxy &amp; cookie profil lama utuh.</div>`;
+    <div class="note">ℹ Restore mode lengkapi: yang sudah ter-setting tidak ditimpa, yang kosong/tanda tanya dilengkapi (fingerprint unik per profil).</div>`;
   const close = () => { d.close(); d.remove(); };
   d.onclick = (e) => {
     const act = e.target.dataset && e.target.dataset.act;
@@ -3031,10 +3033,10 @@ $('#restoreFile').onchange = async (e) => {
   const scopeTxt = data.scope === 'country'
     ? (data.country ? `Backup negara ${countryName(data.country)} (${data.country}): ` : 'Backup profil tanpa negara: ')
     : '';
-  if (!await askConfirm(`${scopeTxt}Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil yang sudah ada (ID/nama sama) TIDAK ditimpa — dilewati, proxy & cookie lama utuh.`)) return;
+  if (!await askConfirm(`${scopeTxt}Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil yang sudah ada TIDAK ditimpa: yang sudah ter-setting dipertahankan, yang kosong/tanda tanya dilengkapi.`)) return;
   try {
     const r = await api('/api/backup', 'POST', data);
-    alert(`Restore selesai: ditambah ${r.added} profil baru${r.skippedExisting ? `, dilewati ${r.skippedExisting} karena sudah ada (tidak ditimpa)` : ''}${(r.skipped - (r.skippedExisting || 0)) > 0 ? `, ${r.skipped - (r.skippedExisting || 0)} dilewati lain` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
+    alert(`Restore selesai: ditambah ${r.added} profil baru${r.completed ? `, dilengkapi ${r.completed} profil (field kosong/tanda tanya terisi)` : ''}${r.skippedExisting ? `, dilewati ${r.skippedExisting} karena sudah ter-setting (tidak ditimpa)` : ''}${(r.skipped - (r.skippedExisting || 0)) > 0 ? `, ${r.skipped - (r.skippedExisting || 0)} dilewati lain` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
     await refresh();
   } catch (err) { alert('Restore gagal: ' + err.message); }
 };

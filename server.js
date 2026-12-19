@@ -4087,7 +4087,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 51;
+const SERVER_VERSION = 52;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5978,6 +5978,123 @@ app.post('/api/profiles/:id/check', async (req, res) => {
   res.json(result);
 });
 
+
+// ---------- Restore mode lengkapi (gabung, tidak menimpa) ----------
+// Profil restore lama/format lain bisa tidak membawa fingerprint
+// (tampil "? core · ? GB") atau memakai nama field lain. Alias
+// dinormalisasi, field yang kosong/belum ter-setting dilengkapi dari
+// generator fingerprint wajar; field yang sudah ter-setting TIDAK
+// pernah ditimpa restore.
+function normalizeFingerprintAliases(prof) {
+  const alias = (dst, srcs) => {
+    if (prof[dst] !== undefined && prof[dst] !== null && prof[dst] !== '') return;
+    for (const k of srcs) if (prof[k] !== undefined && prof[k] !== null && prof[k] !== '') { prof[dst] = prof[k]; return; }
+  };
+  alias('hardwareConcurrency', ['cores', 'cpuCores', 'cpu', 'hardware_concurrency']);
+  alias('deviceMemory', ['memory', 'ramGB', 'deviceMemoryGB', 'ram', 'memoryGB']);
+  alias('width', ['screenWidth', 'screenW', 'resWidth']);
+  alias('height', ['screenHeight', 'screenH', 'resHeight']);
+  alias('webglVendor', ['gpuVendor', 'glVendor']);
+  alias('webglRenderer', ['gpuRenderer', 'gpu', 'glRenderer']);
+  alias('userAgent', ['ua', 'user_agent']);
+  alias('seed', ['fingerprintSeed', 'fpSeed']);
+  if (typeof prof.hardwareConcurrency === 'string') prof.hardwareConcurrency = parseInt(prof.hardwareConcurrency, 10) || undefined;
+  if (typeof prof.deviceMemory === 'string') prof.deviceMemory = parseFloat(prof.deviceMemory) || undefined;
+  if (typeof prof.width === 'string') prof.width = parseInt(prof.width, 10) || undefined;
+  if (typeof prof.height === 'string') prof.height = parseInt(prof.height, 10) || undefined;
+  return prof;
+}
+const fpNumOk = (v, min, max) => Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max;
+// Lengkapi fingerprint yang belum ter-setting. Mengembalikan true bila
+// ada field yang dilengkapi. Nilai yang sudah ada tidak disentuh.
+function ensureFingerprint(prof) {
+  normalizeFingerprintAliases(prof);
+  let filled = false;
+  const osKey = OS_PRESETS[prof.os] ? prof.os : HOST_OS;
+  const needGen = !fpNumOk(prof.hardwareConcurrency, 1, 64)
+    || !(Number(prof.deviceMemory) > 0)
+    || !fpNumOk(prof.width, 200, 10000) || !fpNumOk(prof.height, 200, 10000)
+    || !String(prof.webglRenderer || '').trim()
+    || !String(prof.userAgent || '').trim()
+    || !(Number(prof.seed) > 0);
+  if (!needGen) {
+    const mem = normDeviceMemory(prof.deviceMemory, osKey);
+    if (mem && mem !== prof.deviceMemory) { prof.deviceMemory = mem; filled = true; }
+    return filled;
+  }
+  const gen = randomFingerprint(osKey, prof.browser);
+  const fill = (k, ok) => { if (!ok && gen[k] !== undefined && gen[k] !== null) { prof[k] = gen[k]; filled = true; } };
+  if (!prof.os) { prof.os = gen.os; filled = true; }
+  fill('hardwareConcurrency', fpNumOk(prof.hardwareConcurrency, 1, 64));
+  // iOS memang tanpa deviceMemory; tampilkan angka wajar agar tidak "?"
+  if (!(Number(prof.deviceMemory) > 0)) { prof.deviceMemory = gen.deviceMemory || 4; filled = true; }
+  else { const mem = normDeviceMemory(prof.deviceMemory, osKey); if (mem) prof.deviceMemory = mem; }
+  fill('width', fpNumOk(prof.width, 200, 10000));
+  fill('height', fpNumOk(prof.height, 200, 10000));
+  fill('webglVendor', !!String(prof.webglVendor || '').trim());
+  fill('webglRenderer', !!String(prof.webglRenderer || '').trim());
+  fill('userAgent', !!String(prof.userAgent || '').trim());
+  fill('platform', !!String(prof.platform || '').trim());
+  fill('seed', Number(prof.seed) > 0);
+  fill('deviceScaleFactor', Number(prof.deviceScaleFactor) > 0);
+  if (!Array.isArray(prof.fonts) || !prof.fonts.length) { prof.fonts = gen.fonts; filled = true; }
+  if (prof.canvasNoise === undefined) { prof.canvasNoise = true; filled = true; }
+  return filled;
+}
+const isUnsetVal = (v) => v === undefined || v === null || v === '' || v === 0
+  || (Array.isArray(v) && !v.length);
+// Gabung profil restore ke profil lama: hanya field lama yang
+// kosong/belum ter-setting yang dilengkapi. Mengembalikan daftar
+// field yang dilengkapi.
+function mergeRestoreProfile(existing, incoming) {
+  const filledFields = [];
+  const fill = (k) => {
+    if (isUnsetVal(existing[k]) && !isUnsetVal(incoming[k])) { existing[k] = incoming[k]; filledFields.push(k); }
+  };
+  // Proxy satu grup: hanya bila profil lama belum berproxy.
+  if (!String(existing.proxyServer || '').trim() && String(incoming.proxyServer || '').trim()) {
+    for (const k of ['proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'proxyGeo']) fill(k);
+    existing.connectionMode = 'proxy'; existing.hadProxy = true; existing.requireProxy = true;
+    if (!filledFields.includes('proxyServer')) filledFields.push('proxyServer');
+  } else if (!existing.connectionMode && incoming.connectionMode) {
+    existing.connectionMode = incoming.connectionMode; filledFields.push('connectionMode');
+  }
+  for (const k of ['country', 'notes', 'startUrl', 'browser', 'os', 'locale', 'timezone',
+    'userAgent', 'platform', 'webglVendor', 'webglRenderer', 'deviceModel', 'zoom',
+    'winWidth', 'winHeight', 'ramLimitMB', 'ramMode', 'proxyGeo']) fill(k);
+  for (const k of ['hardwareConcurrency', 'deviceMemory', 'width', 'height', 'seed', 'deviceScaleFactor']) {
+    if (!(Number(existing[k]) > 0) && Number(incoming[k]) > 0) { existing[k] = incoming[k]; filledFields.push(k); }
+  }
+  if ((!Array.isArray(existing.fonts) || !existing.fonts.length) && Array.isArray(incoming.fonts) && incoming.fonts.length) {
+    existing.fonts = incoming.fonts; filledFields.push('fonts');
+  }
+  // Timer satu grup: hanya bila timer lama belum ter-setting.
+  const timerSet = (p) => !!(p.timerOn || Number(p.onMinutes) > 0 || Number(p.offMinutes) > 0);
+  if (!timerSet(existing) && timerSet(incoming)) {
+    for (const k of ['timerOn', 'onMinutes', 'offMinutes', 'loopCount',
+      'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax']) {
+      if (incoming[k] !== undefined) { existing[k] = incoming[k]; }
+    }
+    filledFields.push('timer');
+  }
+  // Makro satu grup: hanya bila makro lama masih bawaan/kosong.
+  const macroSet = (p) => !!(p.macroAutoOn || p.macroNonPause || p.macroSearchTitle
+    || p.macroAutoPlayRam || String(p.macroSongTitle || '').trim() || String(p.macroLikeSongs || '').trim());
+  if (!macroSet(existing) && macroSet(incoming)) {
+    for (const k of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam',
+      'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs']) {
+      if (incoming[k] !== undefined) existing[k] = incoming[k];
+    }
+    if (existing.macroFollowGlobal === undefined && incoming.macroFollowGlobal !== undefined) {
+      existing.macroFollowGlobal = incoming.macroFollowGlobal;
+    }
+    filledFields.push('makro');
+  }
+  // Fingerprint yang masih "?" dilengkapi generator wajar.
+  if (ensureFingerprint(existing) && !filledFields.includes('fingerprint')) filledFields.push('fingerprint');
+  return filledFields;
+}
+
 // --- Backup / Restore semua profil + cookies (untuk pindah ke RDP / komputer lain) ---
 // ?country=SG: backup HANYA profil negara itu (cookies, data ekstensi,
 // dan proxy tersimpan yang dipakai profil-profil itu saja; settings
@@ -6032,26 +6149,39 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     return res.status(400).json({ error: 'Bukan file backup Profile Manager' });
   }
   const list = load();
-  let added = 0, updated = 0, skipped = 0, skippedExisting = 0;
+  let added = 0, updated = 0, completed = 0, skipped = 0, skippedExisting = 0;
   const addedIds = new Set();
-  // Restore TIDAK PERNAH menimpa profil yang sudah ada (mis. SG yang
-  // sudah dipasangi proxy): ID atau nama sama -> dilewati + dilaporkan,
-  // proxy/cookie/setting profil lama utuh.
-  const existingIds = new Set(list.map((x) => x.id));
-  const existingNames = new Set(list.map((x) => String(x.name || '').trim().toLowerCase()).filter(Boolean));
+  // Restore mode LENGKAPI (gabung): profil yang cocok dengan profil
+  // lama (ID sama, atau nama+negara sama) tidak ditimpa — field yang
+  // sudah ter-setting (proxy, fingerprint/seed, timer, makro, negara,
+  // GPS, cookie) dipertahankan persis; hanya field kosong/"?" yang
+  // dilengkapi dari file restore / generator fingerprint unik.
+  const usedSeeds = new Set(list.map((x) => Number(x.seed)).filter((n) => n > 0));
+  const uniqueSeed = () => {
+    let seed;
+    do { seed = 1000001 + Math.floor(Math.random() * 2000000000); } while (usedSeeds.has(seed));
+    usedSeeds.add(seed);
+    return seed;
+  };
+  // Seed hasil lengkapan/generator wajib unik antar profil; seed lama
+  // yang sudah ter-setting tidak pernah diganti.
+  const ensureUniqueSeed = (prof, seedWasSet) => {
+    const seed = Number(prof.seed);
+    if (seedWasSet && seed > 0) { usedSeeds.add(seed); return; }
+    if (!(seed > 0) || usedSeeds.has(seed)) prof.seed = uniqueSeed();
+    else usedSeeds.add(seed);
+  };
+  const nameKey = (x) => String((x && x.name) || '').trim().toLowerCase();
   for (const raw of b.profiles) {
     if (!raw || typeof raw.id !== 'string' || !/^[\w-]{1,64}$/.test(raw.id)) { skipped++; continue; }
-    if (existingIds.has(raw.id)
-      || (raw.name && existingNames.has(String(raw.name).trim().toLowerCase()))) {
-      skipped++; skippedExisting++; continue; // sudah ada: jangan ditimpa
-    }
     const { running: _r, cookieCount: _c, ...prof } = raw;
+    normalizeFingerprintAliases(prof);
     prof.browser = normBrowser(prof.browser);
-    prof.browserLock = normBrowser(prof.browserLock); // nilai tak dikenal -> tidak terkunci
-    applyTimerRandomFields(prof, prof); // backup lama tanpa field acak -> 0-0
-    applyMacroFields(prof, prof); // normalisasi makro; backup lama tetap terbaca
-    prof.requireProxy = prof.requireProxy !== false; // backup lama tanpa field ini -> wajib proxy ON (aman dari bocor IP)
-    prof.country = normCountry(prof.country); // restore: varian nama negara -> kode ISO, langsung menyatu
+    prof.browserLock = normBrowser(prof.browserLock);
+    applyTimerRandomFields(prof, prof);
+    applyMacroFields(prof, prof);
+    prof.requireProxy = prof.requireProxy !== false;
+    prof.country = normCountry(prof.country);
     if ('zoom' in prof) prof.zoom = normZoom(prof.zoom);
     if ('startUrl' in prof) prof.startUrl = normStartUrls(prof.startUrl);
     prof.ramGuard = normRamGuardField(prof.ramGuard);
@@ -6060,26 +6190,38 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     try { Object.assign(prof, normalizeProxyFields(prof)); } catch (e) { skipped++; continue; }
     delete prof.ambiguous; delete prof.host; delete prof.port;
     if (prof.proxyGeo) { const g = proxyGeoOf(prof.proxyGeo); if (g) { prof.proxyGeo = g; prof.country = g.country; } else delete prof.proxyGeo; }
-    // Restore tidak pernah menjadikan Direct bawaan: tanpa proxy dan
-    // tanpa mode Direct eksplisit di backup -> belum dipilih.
     normalizeConnectionMode(prof, { confirmDirect: prof.connectionMode === 'direct' }, null);
     if (prof.lastCheck && prof.lastCheck.direct && prof.connectionMode !== 'direct') delete prof.lastCheck;
-    // Hanya profil benar-benar baru yang masuk; yang sudah ada sudah
-    // dilewati di atas, jadi tidak ada jalur menimpa di sini.
+    const ck = b.cookies && b.cookies[prof.id];
+    const existing = list.find((x) => x.id === prof.id)
+      || list.find((x) => nameKey(x) && nameKey(x) === nameKey(prof)
+        && normCountry(x.country) === normCountry(prof.country));
+    if (existing) {
+      const seedWasSet = Number(existing.seed) > 0;
+      const filledFields = mergeRestoreProfile(existing, prof);
+      ensureUniqueSeed(existing, seedWasSet);
+      // Cookie lama tidak ditimpa; hanya dilengkapi bila kosong.
+      let cookieFilled = false;
+      if (Array.isArray(ck) && ck.length && !running.has(existing.id)
+        && !readCookies(existing.id).length) {
+        try { writeCookies(existing.id, normalizeCookies(ck)); }
+        catch (e) { writeCookies(existing.id, ck); }
+        cookieFilled = true;
+      }
+      if (filledFields.length || cookieFilled) { completed++; updated++; }
+      else { skipped++; skippedExisting++; }
+      continue;
+    }
+    // Profil baru: fingerprint "?" dilengkapi unik per profil.
+    ensureFingerprint(prof);
+    // Profil baru dengan seed sama persis dengan profil lain diganti
+    // seed unik, agar identitas antar profil tidak kembar.
+    ensureUniqueSeed(prof, false);
     if (prof.macroFollowGlobal === undefined) prof.macroFollowGlobal = true;
     list.push(prof); added++; addedIds.add(prof.id);
-    existingIds.add(prof.id);
-    if (prof.name) existingNames.add(String(prof.name).trim().toLowerCase());
-    const ck = b.cookies && b.cookies[prof.id];
     if (!Array.isArray(ck) || !ck.length) {
-      // Backup tidak membawa cookie profil ini: jangan pakai sisa
-      // cookie lama di mesin tujuan (sesi profil lain/lama).
       fs.rmSync(cookieFile(prof.id), { force: true });
-    }
-    if (Array.isArray(ck) && ck.length) {
-      // Normalisasi format cookie restore (domain/path/secure/
-      // sameSite/expires) agar siap inject saat Start; format tak
-      // dikenal disimpan apa adanya, bukan dibuang.
+    } else {
       try { writeCookies(prof.id, normalizeCookies(ck)); }
       catch (e) { writeCookies(prof.id, ck); }
     }
@@ -6111,7 +6253,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
   } else {
     for (const p of list) if (p.proxyServer) syncPoolFromProfile(p, null);
   }
-  res.json({ added, updated, skipped, skippedExisting, total: list.length, extRestored });
+  res.json({ added, updated, completed, skipped, skippedExisting, total: list.length, extRestored });
 });
 
 // ---------- Jendela aplikasi (bukan tab Chrome biasa) + shutdown otomatis ----------

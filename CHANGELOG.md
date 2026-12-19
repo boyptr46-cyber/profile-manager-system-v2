@@ -5,6 +5,27 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Restore mode lengkapi: tanda tanya dilengkapi, yang ter-setting tidak ditimpa
+- Restore kini menggabung, bukan melewati/menimpa: profil yang cocok
+  (ID sama, atau nama+negara sama) mempertahankan persis field yang
+  sudah ter-setting (proxy, fingerprint/seed, timer, makro, negara,
+  GPS, cookie); hanya field kosong/belum ter-setting yang dilengkapi
+  dari file restore.
+- Profil hasil restore yang fingerprint-nya belum ter-setting
+  ("? core · ? GB") otomatis dilengkapi fingerprint wajar yang unik
+  per profil (seed berbeda tiap profil, kombinasi core/RAM/resolusi
+  acak), termasuk alias field backup lama (cores/memory/screenWidth
+  dll). Restore ulang tidak mengubah identitas yang sudah ter-setting.
+- Laporan restore: ditambah X profil baru, dilengkapi Y profil,
+  dilewati Z karena sudah ter-setting.
+- Dialog pengaturan tanpa scroll: tombol Simpan/Terapkan/Batal selalu
+  terlihat di header atas sticky (Makro Global, Makro, Timer,
+  Backup/Restore, Edit Profil, Set/Daftar Proxy, dan dialog lain),
+  isi dipadatkan (font/jarak kecil, penjelasan dipersingkat, pilihan
+  makro dua kolom) supaya muat satu layar sebisa mungkin. Tidak ada
+  tombol duplikat di bawah.
+
+
 ### Makro tidak lagi oprek on-off saat lagu sudah jalan
 - Satu bukti lagu jalan saja cukup untuk makro berhenti mengklik:
   label Pause (semua bahasa locale profil, mis. Pausa/Pausar),
