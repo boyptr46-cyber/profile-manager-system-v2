@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Format badge akun: Spotify ✓ · YouTube ✓ · YT Music -
+- Badge akun di sebelah nama profil kini memakai format ringkas
+  per layanan: **✓** bila akun login, **-** bila belum login,
+  **?** bila belum diketahui, mis. `Spotify ✓ · YouTube ✓ ·
+  YT Music -`. Warna lembutnya tetap: hijau login, oranye belum,
+  abu-abu belum diketahui.
+- SERVER_VERSION 39.
+
 ### Badge akun YouTube & YouTube Music per profil
 - Di sebelah nama profil kini ada tiga badge kecil sebaris badge
   negara: **🎧** Spotify, **▶ YT** YouTube, **♪ YTM** YouTube

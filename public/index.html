@@ -1198,28 +1198,25 @@ function visibleProfiles() {
   if (activeCountry !== 'ALL' && map.has(activeCountry)) return map.get(activeCountry);
   return keys.flatMap((k) => map.get(k));
 }
-function loginBadge(p, field, icon, label, service, unknownHint) {
+// Format badge akun: "Spotify ✓ · YouTube ✓ · YT Music -"
+// ✓ = akun login, - = belum login, ? = belum diketahui.
+function loginBadge(p, field, label, service, unknownHint) {
   const sl = p[field];
   const checked = sl && sl.checkedAt ? ` · terakhir dicek ${ago(sl.checkedAt)}` : '';
-  if (sl && sl.loggedIn) return `<span class="spbadge in" title="Akun ${service} terdeteksi sudah login di profil ini${checked}">${icon} ${label}</span>`;
-  if (sl && !sl.loggedIn) return `<span class="spbadge out" title="Akun ${service} terdeteksi belum login di profil ini${checked}">${icon} ${label}</span>`;
-  return `<span class="spbadge" title="Status login ${service} profil ini belum diketahui — ${unknownHint}">${icon} ${label}</span>`;
+  if (sl && sl.loggedIn) return `<span class="spbadge in" title="Akun ${service} terdeteksi sudah login di profil ini${checked}">${label} ✓</span>`;
+  if (sl && !sl.loggedIn) return `<span class="spbadge out" title="Akun ${service} terdeteksi belum login di profil ini${checked}">${label} -</span>`;
+  return `<span class="spbadge" title="Status login ${service} profil ini belum diketahui — ${unknownHint}">${label} ?</span>`;
 }
-function spotifyLoginBadge(p) {
-  const sl = p.spotifyLogin;
-  if (sl && sl.loggedIn) return loginBadge(p, 'spotifyLogin', '🎧', 'Login', 'Spotify', '');
-  if (sl && !sl.loggedIn) return loginBadge(p, 'spotifyLogin', '🎧', 'Belum login', 'Spotify', '');
-  return loginBadge(p, 'spotifyLogin', '🎧', '?', 'Spotify', 'Start profilnya sekali agar terdeteksi');
-}
-function youtubeLoginBadges(p) {
-  return loginBadge(p, 'ytLogin', '▶', 'YT', 'YouTube', 'buka tab YouTube di profil ini sekali agar terdeteksi')
-    + loginBadge(p, 'ytmLogin', '♪', 'YTM', 'YouTube Music', 'buka tab YouTube Music di profil ini sekali agar terdeteksi');
+function accountLoginBadges(p) {
+  return loginBadge(p, 'spotifyLogin', 'Spotify', 'Spotify', 'Start profilnya sekali agar terdeteksi')
+    + loginBadge(p, 'ytLogin', 'YouTube', 'YouTube', 'buka tab YouTube di profil ini sekali agar terdeteksi')
+    + loginBadge(p, 'ytmLogin', 'YT Music', 'YouTube Music', 'buka tab YouTube Music di profil ini sekali agar terdeteksi');
 }
 function profileRow(p) {
   return `<tr>
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${spotifyLoginBadge(p)}${youtubeLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(p.notes || '')}${p.cookieCount ? ` 🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
