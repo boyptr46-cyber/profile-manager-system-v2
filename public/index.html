@@ -86,6 +86,9 @@
   #statsBar .srow { display:flex; gap:4px 14px; align-items:center; flex-wrap:wrap; }
   #statsBar b { color:var(--txt); font-weight:600; }
   #statsBar .hot { color:var(--warn); font-weight:700; }
+  #statsBar .play-alert { padding:1px 9px; border-radius:999px; border:1px solid color-mix(in srgb,var(--bad) 55%,transparent); background:color-mix(in srgb,var(--bad) 14%,transparent); color:var(--bad); font-size:11px; font-weight:700; cursor:pointer; }
+  #statsBar .play-alert.on { background:color-mix(in srgb,var(--bad) 28%,transparent); }
+  tr.play-problem td { background:color-mix(in srgb,var(--bad) 8%,transparent); }
   #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:flex-start; }
   #statsBar[data-align="center"] { align-items:center; text-align:center; }
   #statsBar[data-align="center"] .srow, #statsBar[data-align="center"] .ccounts { justify-content:center; }
@@ -1083,6 +1086,13 @@ function countryColor(code) {
 }
 const isActiveProfile = (p) => !!(p.running || p.manualLogin);
 let lastStats = null;
+let problemOnly = false;
+// Profil bermasalah play: berjalan + Auto ON + Auto Play ON, tapi status
+// tegas gagal play / belum login. Berhenti, makro OFF, iklan/retrying
+// (mencoba play) tidak ditandai.
+const playProblem = (p) => !!(p.running && p.macroAutoOn && (p.macroNonPause || p.macroAutoPlayRam)
+  && p.macro && (p.macro.playStatus === 'failed' || p.macro.playStatus === 'logged-out'));
+function toggleProblemOnly() { problemOnly = !problemOnly; renderDashboard(); }
 function renderStats() {
   const el = $('#statsBar'); if (!el) return;
   const active = profiles.filter(isActiveProfile).length;
@@ -1105,7 +1115,10 @@ function renderStats() {
     return { inn, out, unknown: profiles.length - inn - out };
   };
   const sp = loginCounts('spotifyLogin'), yt = loginCounts('ytLogin'), ytm = loginCounts('ytmLogin');
+  const problems = profiles.filter(playProblem).length;
+  if (!problems) problemOnly = false;
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
+    (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil yang tidak play saja'}">🔴 ${problems} profil tidak play${problemOnly ? ' ✕' : ''}</button>` : '') +
     `<span title="Akun terdeteksi login/belum — Spotify: ${sp.inn}/${sp.out}${sp.unknown ? ` (${sp.unknown} belum diketahui)` : ''} · YouTube: ${yt.inn}/${yt.out}${yt.unknown ? ` (${yt.unknown} belum diketahui)` : ''} · YouTube Music: ${ytm.inn}/${ytm.out}${ytm.unknown ? ` (${ytm.unknown} belum diketahui)` : ''}">🎧 <b>${sp.inn}</b>/<b>${sp.out}</b> ▶ <b>${yt.inn}</b>/<b>${yt.out}</b> ♪ <b>${ytm.inn}</b>/<b>${ytm.out}</b></span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
     `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
@@ -1256,8 +1269,8 @@ function getGroupedProfiles() {
 }
 function visibleProfiles() {
   const { map, keys } = getGroupedProfiles();
-  if (activeCountry !== 'ALL' && map.has(activeCountry)) return map.get(activeCountry);
-  return keys.flatMap((k) => map.get(k));
+  const base = activeCountry !== 'ALL' && map.has(activeCountry) ? map.get(activeCountry) : keys.flatMap((k) => map.get(k));
+  return problemOnly ? base.filter(playProblem) : base;
 }
 // Format badge akun: "Spotify ✓ · YouTube ✓ · YT Music -"
 // ✓ = akun login, - = belum login, ? = belum diketahui.
@@ -1283,7 +1296,7 @@ function displayNotes(notes) {
     .replace(/\s{2,}/g, ' ').trim();
 }
 function profileRow(p) {
-  return `<tr>
+  return `<tr class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
       <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
@@ -1294,6 +1307,7 @@ function profileRow(p) {
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
+      ${playProblem(p) ? `<button class="sec" onclick="macroRescanCall(['${p.id}'],'auto-play')" title="Scan ulang Auto Play profil ini sekarang">🔄 Scan ulang</button>` : ''}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup 3 ceklis makro: Auto Play, Follow + Like list lagu, Shuffle + Looping"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
       <button class="sec" onclick="edit('${p.id}')" title="Edit profil — termasuk Timer, Makro, History, dan kunci browser">Edit</button>
@@ -1309,13 +1323,14 @@ function renderDashboard() {
       return `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''} ${act ? 'has-active' : ''}" style="--cc:${countryColor(k)}" title="${esc(countryName(k))}: ${act} aktif dari ${items.length} profil" onclick="setCountryFilter(${esc(JSON.stringify(k))})"><span class="cdot"></span>${esc(countryName(k))} <span class="cnum">${act ? act + '/' : ''}${items.length}</span>${!items.length ? `<span class="cdel" title="Hapus negara ${esc(countryName(k))} (kosong, 0 profil)" onclick="event.stopPropagation();removePinnedCountry(${esc(JSON.stringify(k))})">✕</span>` : ''}</button>`; }).join('') +
     `<button type="button" class="cpill" onclick="addCountryDlg()">+ Negara</button>`;
 
+  if (problemOnly && !profiles.some(playProblem)) problemOnly = false;
   const box = $('#groups');
-  const shown = activeCountry === 'ALL' ? keys : [activeCountry];
+  const shown = (activeCountry === 'ALL' ? keys : [activeCountry]).filter((k) => !problemOnly || (map.get(k) || []).some(playProblem));
   if (!shown.length) {
     box.innerHTML = `<div class="cg"><div class="empty">Belum ada profil.<div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button onclick="newProfileIn('SG')">+ Buat Profil Singapura</button><button class="sec" onclick="addCountryDlg()">+ Tambah Negara</button></div></div></div>`;
   } else {
     box.innerHTML = shown.map((k) => {
-      const items = map.get(k) || [];
+      const items = (map.get(k) || []).filter((p) => !problemOnly || playProblem(p));
       const runCnt = items.filter(isActiveProfile).length;
       const allInGroup = items.length > 0 && items.every((p) => selected.has(p.id));
       const isCollapsed = activeCountry === 'ALL' && collapsedGroups.has(k);

@@ -5,6 +5,16 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Notif profil tidak play di dashboard
+- Header dashboard menampilkan indikator ringkas "🔴 X profil tidak
+  play" hanya bila ada profil berjalan (Auto ON + Auto Play ON) yang
+  tegas gagal play / Spotify belum login. Klik indikator untuk
+  melihat profil bermasalah saja, klik lagi untuk semua.
+- Baris profil bermasalah ditandai merah muda + tombol 🔄 Scan ulang
+  Auto Play di samping 👁 View, jadi tidak perlu cari jendela Chrome
+  di taskbar. Profil berhenti, makro OFF, dan yang sedang mencoba
+  play/iklan tidak ditandai.
+
 ### Ukuran jendela + Zoom: dialog nilai tersimpan, pasangan valid
 - Dialog Ukuran jendela, Resolusi, dan Set Zoom membuka nilai
   tersimpan profil terpilih (dulu selalu default 400x200 / ikut
