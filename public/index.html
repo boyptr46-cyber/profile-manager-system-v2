@@ -335,6 +335,7 @@
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
     <span class="hdr-group plain">
+      <button class="sec" id="lockBtn" title="Kunci password dashboard untuk semua aksi penting">🔓 Password</button>
       <button class="sec" id="lookBtn" title="Pilih tema warna &amp; 5 opsi tata letak dashboard">🎨 Tampilan</button>
       <button id="newBtn">+ Profil baru</button>
     </span>
@@ -577,10 +578,67 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
-const api = (url, method = 'GET', body, timeoutMs) =>
-  fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined })
-    .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status + ' ' + r.statusText)); return r.status === 204 ? null : r.json(); })
-    .catch((e) => { throw new Error(e && e.name === 'TimeoutError' ? 'Permintaan timeout (server/internet lambat), coba lagi' : (e.message || e)); });
+async function api(url, method = 'GET', body, timeoutMs, _retried) {
+  let r;
+  try {
+    r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined });
+  } catch (e) {
+    throw new Error(e && e.name === 'TimeoutError' ? 'Permintaan timeout (server/internet lambat), coba lagi' : (e.message || e));
+  }
+  if (r.ok) return r.status === 204 ? null : r.json();
+  const j = await r.json().catch(() => ({}));
+  if (j.code === 'LOCKED' && !_retried && !url.startsWith('/api/lock/')) {
+    if (await promptUnlock()) return api(url, method, body, timeoutMs, true);
+    throw new Error('Dashboard terkunci — aksi dibatalkan.');
+  }
+  const err = new Error(j.error || ('HTTP ' + r.status + ' ' + r.statusText));
+  err.code = j.code; err.status = r.status;
+  throw err;
+}
+// ---- Kunci password dashboard ----
+let lockState = { enabled: false, unlocked: true, expiresInSec: 0 };
+let lockPromptPromise = null;
+function renderLockBtn() {
+  const b = $('#lockBtn'); if (!b) return;
+  if (!lockState.enabled) { b.textContent = '🔓 Password: belum ada'; b.title = 'Buat password dashboard supaya aksi penting tidak diacak-acak orang (klik untuk buat)'; }
+  else if (lockState.unlocked) { const m = Math.max(1, Math.ceil((lockState.expiresInSec || 0) / 60)); b.textContent = `🔓 Terbuka (${m} mnt)`; b.title = 'Dashboard terbuka. Klik untuk kunci sekarang.'; }
+  else { b.textContent = '🔒 Terkunci'; b.title = 'Dashboard terkunci. Klik untuk masukkan password.'; }
+}
+async function refreshLockState() {
+  try { lockState = await api('/api/lock/status'); } catch (e) {}
+  renderLockBtn();
+  return lockState;
+}
+function promptUnlock() {
+  if (lockPromptPromise) return lockPromptPromise;
+  lockPromptPromise = new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.style.width = '380px';
+    d.innerHTML = `<div style="font-weight:600;font-size:15px;margin-bottom:8px">🔒 Dashboard Terkunci</div>
+      <div class="mut" style="margin-bottom:12px">Masukkan password dashboard untuk melanjutkan aksi penting. Terbuka selama 15 menit.</div>
+      <label>Password<input type="password" autocomplete="current-password" style="width:100%"></label>
+      <div class="mut" data-err style="color:var(--bad,#e5484d);min-height:18px;margin-top:6px"></div>
+      <div class="row" style="margin-top:10px"><button type="button" class="sec" data-v="0">Batal</button><button type="button" data-v="1">🔓 Buka Kunci</button></div>`;
+    const inp = d.querySelector('input'), errEl = d.querySelector('[data-err]');
+    const done = (v) => { d.close(); d.remove(); lockPromptPromise = null; resolve(v); };
+    const submit = async () => {
+      try {
+        lockState = await api('/api/lock/unlock', 'POST', { password: inp.value });
+        renderLockBtn(); toast('🔓 Dashboard terbuka selama 15 menit.'); done(true);
+      } catch (e) { errEl.textContent = e.message; inp.select(); }
+    };
+    d.onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v === '0') done(false); else if (v === '1') submit(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+    d.oncancel = () => done(false);
+    document.body.appendChild(d); d.showModal(); inp.focus();
+  });
+  return lockPromptPromise;
+}
+async function ensureUnlocked() {
+  await refreshLockState();
+  if (!lockState.enabled || lockState.unlocked) return true;
+  return promptUnlock();
+}
 // Dialog bawaan (confirm/alert) otomatis dibatalkan oleh Playwright di jendela aplikasi, jadi pakai dialog sendiri.
 function askConfirm(msg) {
   return new Promise((resolve) => {
@@ -771,6 +829,20 @@ function openLookDlg() {
         <label>Tampilkan chip negara <input type="checkbox" data-hl="showChips"${headerLayout.showChips?' checked':''}></label>
         <label>Tampilkan tombol Update <input type="checkbox" data-hl="showUpdateBtn"${headerLayout.showUpdateBtn?' checked':''}></label>
       </div>
+      <div class="mut" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-top:14px">🔐 Password Dashboard</div>
+      <div class="note" style="margin-top:6px">${lockState.enabled
+        ? 'Password <b>aktif</b>: semua aksi penting (update, hapus, massal, Start/Stop/Login, set proxy, backup/restore, edit profil, pengaturan, tata letak) butuh password. Sekali dibuka berlaku 15 menit, atau kunci manual lewat tombol 🔓 di header.'
+        : 'Belum ada password. Buat password supaya dashboard tidak diacak-acak orang: semua aksi penting akan butuh password, melihat dashboard tetap bebas.'}<br>
+      Lupa password? Tutup aplikasi, hapus file <code>data/dashboard-lock.json</code>, lalu buka lagi.</div>
+      <div class="lay-edit" style="margin-top:8px">
+        ${lockState.enabled ? '<label>Password lama<input type="password" data-lk="cur" autocomplete="current-password"></label>' : ''}
+        <label>${lockState.enabled ? 'Password baru' : 'Buat password'}<input type="password" data-lk="new" autocomplete="new-password"></label>
+        <label>Ulangi password baru<input type="password" data-lk="confirm" autocomplete="new-password"></label>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <button type="button" data-lk-save="1">${lockState.enabled ? 'Ubah Password' : '🔐 Buat Password'}</button>
+        ${lockState.enabled ? '<button type="button" class="sec" data-lk-remove="1">Hapus Password</button>' : ''}
+      </div>
       <div style="display:flex;justify-content:space-between;margin-top:14px"><button type="button" class="sec" data-hl-reset="1">↺ Reset tata letak</button><button type="button" data-v="0">Selesai</button></div>`;
   };
   renderLook();
@@ -787,12 +859,35 @@ function openLookDlg() {
     const ly = e.target.closest('[data-ly]');
     if (ly) { applyLook(null, ly.dataset.ly); renderLook(); return; }
     if (e.target.closest('[data-hl-reset]')) { headerLayout = { ...HEADER_LAYOUT_DEFAULTS }; applyHeaderLayout(); renderLook(); return; }
+    if (e.target.closest('[data-lk-save]') || e.target.closest('[data-lk-remove]')) {
+      const remove = !!e.target.closest('[data-lk-remove]');
+      const val = (k) => { const el = d.querySelector(`[data-lk="${k}"]`); return el ? el.value : ''; };
+      (async () => {
+        try {
+          lockState = await api('/api/lock/set', 'POST', remove
+            ? { remove: true, currentPassword: val('cur') }
+            : { currentPassword: val('cur'), newPassword: val('new'), confirmPassword: val('confirm') });
+          renderLockBtn(); renderLook();
+          toast(remove ? '🔓 Password dashboard dihapus.' : '🔐 Password dashboard tersimpan. Aksi penting sekarang terkunci.');
+        } catch (err) { alert(err.message); }
+      })();
+      return;
+    }
     if (e.target.dataset && e.target.dataset.v === '0') close();
   };
   d.oncancel = () => d.remove();
   document.body.appendChild(d); d.showModal();
 }
-$('#lookBtn').onclick = openLookDlg;
+$('#lookBtn').onclick = async () => { if (await ensureUnlocked()) openLookDlg(); };
+$('#lockBtn').onclick = async () => {
+  await refreshLockState();
+  if (!lockState.enabled) { openLookDlg(); toast('🔐 Buat password dashboard di bagian Password Dashboard di bawah.'); return; }
+  if (lockState.unlocked) {
+    try { lockState = await api('/api/lock/lock', 'POST', {}); renderLockBtn(); toast('🔒 Dashboard terkunci. Aksi penting butuh password.'); } catch (e) { alert(e.message); }
+  } else await promptUnlock();
+};
+refreshLockState();
+setInterval(() => { if (lockState.enabled) refreshLockState(); }, 30000);
 
 // ---- Daftar profil & pengelompokan negara ----
 const hue = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
@@ -2386,8 +2481,7 @@ function openBackupDlg() {
     if (act === 'backup') {
       const withExt = !!(d.querySelector('#bkExt') && d.querySelector('#bkExt').checked);
       close();
-      toast('⬇ Menyimpan file backup ke folder Downloads…');
-      location.href = '/api/backup' + (withExt ? '?ext=1' : '');
+      ensureUnlocked().then((ok) => { if (!ok) return; toast('⬇ Menyimpan file backup ke folder Downloads…'); location.href = '/api/backup' + (withExt ? '?ext=1' : ''); });
       return;
     }
     if (act === 'restore') {
@@ -2434,14 +2528,20 @@ function updateCookiePanel() {
   if (on) fillCopyTargets();
   $('#ckInfo').textContent = on ? `🍪 ${p.cookieCount || 0} cookie tersimpan${p.running ? ' (profil sedang berjalan)' : ''}` : 'Simpan profil dulu untuk mengelola cookies.';
 }
-$('#ckExport').onclick = () => { location.href = `/api/profiles/${editing}/cookies`; };
+$('#ckExport').onclick = async () => { if (await ensureUnlocked()) location.href = `/api/profiles/${editing}/cookies`; };
 $('#ckImport').onclick = () => $('#ckFile').click();
 $('#ckFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   try {
-    const r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: await f.text() });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    const ckText = await f.text();
+    let r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
+    let j = await r.json();
+    if (!r.ok && j.code === 'LOCKED' && await promptUnlock()) {
+      r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
+      j = await r.json();
+    }
+    if (!r.ok) throw new Error(j.error);
     await refresh(); updateCookiePanel();
     let msg = `${j.imported} cookie aktif diimpor (total ${j.total}).`;
     if (j.expired) msg += `\n⚠ ${j.expired} cookie sudah kedaluwarsa (expired) dan dilewati.`;

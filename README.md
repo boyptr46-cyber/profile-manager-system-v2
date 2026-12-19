@@ -58,6 +58,15 @@ log server ada di `data\server.log`.
      menerima cookie `HttpOnly; SameSite=Strict`; endpoint `/api/*` dan `/extfiles/*`
      menolak request tanpa cookie itu atau dengan Origin asing (anti-CSRF/DNS-rebinding,
      melengkapi cek Host yang sudah ada). Setelah server restart, muat ulang halaman UI.
+   - **🔐 Kunci password dashboard** (opsional): buat di dialog 🎨 Tampilan
+     (bagian Password Dashboard) atau klik tombol 🔓 di header. Bila
+     terpasang, semua aksi penting (update, hapus, aksi massal,
+     Start/Stop/Login, set proxy, backup/restore, edit profil, pengaturan,
+     tata letak, ekstensi, rotasi) butuh password — ditegakkan di server,
+     bukan cuma UI; melihat dashboard/statistik tetap bebas. Sekali dibuka
+     berlaku 15 menit, tombol header 🔒/🔓 untuk kunci sekarang. Hash
+     scrypt+salt di `data/dashboard-lock.json` (tidak ikut git/backup).
+     Lupa password: tutup aplikasi, hapus file itu, buka lagi.
    - Password proxy (termasuk yang tertanam di URL proxy) dan nilai cookies dienkripsi
      at-rest AES-256-GCM. Kunci digenerate sekali di mesin ini dan disimpan **di luar**
      folder aplikasi: `~/.profile-manager/secret.key` (bisa diubah lewat env

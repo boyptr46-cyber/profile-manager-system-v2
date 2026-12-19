@@ -2725,10 +2725,110 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '200mb' }));
 app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
+
+// ---------- Kunci password dashboard ----------
+// Password opsional untuk SEMUA aksi penting (update, hapus, massal,
+// Start/Stop/Login, set proxy, backup/restore, edit profil, pengaturan,
+// tata letak, pool, negara, ekstensi, rotasi). Melihat dashboard/statistik
+// tetap terbuka. Hash scrypt+salt di data/dashboard-lock.json (folder data/
+// ter-gitignore, tidak ikut backup export). Lupa password: tutup aplikasi,
+// hapus file itu, buka lagi — tidak ada password backdoor.
+const LOCK_FILE = path.join(DATA_DIR, 'dashboard-lock.json');
+const UNLOCK_MS = 15 * 60 * 1000;
+const unlockSessions = new Map(); // token -> kedaluwarsa (ms)
+let lockFails = 0, lockBlockedUntil = 0;
+function loadLock() {
+  try { const j = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); if (j && j.salt && j.hash) return j; } catch (e) {}
+  return null;
+}
+const lockEnabled = () => !!loadLock();
+function hashPassword(pw, salt) {
+  return crypto.scryptSync(String(pw), salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+}
+function verifyPassword(pw) {
+  const l = loadLock(); if (!l) return false;
+  const given = Buffer.from(hashPassword(pw, l.salt), 'hex');
+  const expected = Buffer.from(l.hash, 'hex');
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+function isUnlocked(req) {
+  if (!lockEnabled()) return true;
+  const t = cookieValue(req, 'pm_unlock');
+  const exp = t && unlockSessions.get(t);
+  if (!exp || exp < Date.now()) { if (t) unlockSessions.delete(t); return false; }
+  unlockSessions.set(t, Date.now() + UNLOCK_MS); // geser: 15 mnt dari aksi terakhir
+  return true;
+}
+const lockStatus = (req) => {
+  const enabled = lockEnabled();
+  const t = cookieValue(req, 'pm_unlock');
+  const exp = enabled && t ? unlockSessions.get(t) : 0;
+  const unlocked = !enabled || (!!exp && exp > Date.now());
+  return { enabled, unlocked, expiresInSec: unlocked && enabled ? Math.max(0, Math.round((exp - Date.now()) / 1000)) : 0, unlockMinutes: UNLOCK_MS / 60000 };
+};
+app.get('/api/lock/status', (req, res) => res.json(lockStatus(req)));
+app.post('/api/lock/unlock', async (req, res) => {
+  if (!lockEnabled()) return res.json({ ok: true, ...lockStatus(req) });
+  if (Date.now() < lockBlockedUntil) {
+    return res.status(429).json({ error: `Terlalu banyak password salah. Coba lagi ${Math.ceil((lockBlockedUntil - Date.now()) / 1000)} detik lagi.` });
+  }
+  const pw = String((req.body || {}).password || '');
+  if (!verifyPassword(pw)) {
+    lockFails++;
+    if (lockFails >= 5) { lockBlockedUntil = Date.now() + 60000; lockFails = 0; }
+    await new Promise((r) => setTimeout(r, Math.min(2000, 300 * lockFails))); // perlambat tebak password
+    return res.status(401).json({ error: 'Password dashboard salah', code: 'LOCKED' });
+  }
+  lockFails = 0;
+  const token = crypto.randomBytes(32).toString('hex');
+  unlockSessions.set(token, Date.now() + UNLOCK_MS);
+  res.setHeader('Set-Cookie', `pm_unlock=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${UNLOCK_MS / 1000}`);
+  res.json({ ok: true, enabled: true, unlocked: true, expiresInSec: UNLOCK_MS / 1000 });
+});
+app.post('/api/lock/lock', (req, res) => {
+  const t = cookieValue(req, 'pm_unlock'); if (t) unlockSessions.delete(t);
+  res.setHeader('Set-Cookie', 'pm_unlock=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  res.json({ ok: true, ...lockStatus(req) });
+});
+// Buat/ubah/hapus password. Sudah ada password -> wajib password lama.
+app.post('/api/lock/set', async (req, res) => {
+  const b = req.body || {};
+  const existing = loadLock();
+  if (existing && !verifyPassword(String(b.currentPassword || ''))) {
+    await new Promise((r) => setTimeout(r, 500));
+    return res.status(401).json({ error: 'Password lama salah', code: 'LOCKED' });
+  }
+  if (b.remove) {
+    try { fs.rmSync(LOCK_FILE, { force: true }); } catch (e) {}
+    unlockSessions.clear();
+    return res.json({ ok: true, enabled: false, unlocked: true });
+  }
+  const pw = String(b.newPassword || '');
+  if (pw.length < 4) return res.status(400).json({ error: 'Password minimal 4 karakter' });
+  if (pw !== String(b.confirmPassword || '')) return res.status(400).json({ error: 'Konfirmasi password tidak sama' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  writeFileAtomic(LOCK_FILE, JSON.stringify({ algo: 'scrypt', salt, hash: hashPassword(pw, salt), createdAt: new Date().toISOString() }, null, 2));
+  unlockSessions.clear();
+  const token = crypto.randomBytes(32).toString('hex');
+  unlockSessions.set(token, Date.now() + UNLOCK_MS);
+  res.setHeader('Set-Cookie', `pm_unlock=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${UNLOCK_MS / 1000}`);
+  res.json({ ok: true, enabled: true, unlocked: true, expiresInSec: UNLOCK_MS / 1000 });
+});
+// Gerbang aksi penting: semua mutasi /api + unduhan sensitif (backup/cookies)
+// wajib terbuka bila password terpasang. Baca dashboard/statistik bebas.
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next();
+  if (req.path.startsWith('/api/lock/')) return next();
+  const sensitiveGet = req.method === 'GET' && (req.path === '/api/backup' || /^\/api\/profiles\/[^/]+\/cookies$/.test(req.path));
+  if (req.method === 'GET' && !sensitiveGet) return next();
+  if (isUnlocked(req)) return next();
+  return res.status(401).json({ error: 'Dashboard terkunci. Masukkan password dashboard dulu.', code: 'LOCKED' });
+});
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 25;
+const SERVER_VERSION = 26;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

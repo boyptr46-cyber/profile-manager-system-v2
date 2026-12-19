@@ -5,6 +5,27 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Kunci password dashboard (semua aksi penting)
+- **🔐 Password Dashboard** (buat/ubah/hapus di dialog 🎨 Tampilan, atau klik
+  tombol **🔓 Password: belum ada** di header): bila terpasang, **semua aksi
+  penting** butuh password — update aplikasi, hapus profil, aksi massal,
+  Start/Stop/Login Manual, set proxy & pool, pindah negara, clone, timer,
+  makro massal, backup/restore (termasuk unduh backup/cookies), edit/buat
+  profil, pengaturan (browser default, RAM guard), Edit tata letak,
+  ekstensi, dan rotasi. Melihat dashboard & statistik tetap bebas.
+  Penegakan di server (bukan cuma UI): aksi saat terkunci ditolak dan
+  dashboard meminta password, lalu aksi diulang otomatis.
+- Sekali password benar, dashboard **terbuka 15 menit** (dari aksi terakhir);
+  tombol header menunjukkan 🔒 Terkunci / 🔓 Terbuka (sisa menit) dan bisa
+  diklik untuk **kunci sekarang**. Password salah diperlambat dan 5× salah
+  = tunggu 1 menit.
+- Password tersimpan sebagai hash scrypt+salt di `data/dashboard-lock.json`
+  (tidak ikut git/backup, tidak pernah ditampilkan lagi). Belum buat
+  password = perilaku seperti sebelumnya.
+- **Lupa password:** tutup aplikasi, hapus `data/dashboard-lock.json`,
+  buka lagi. Tidak ada password backdoor.
+- SERVER_VERSION 26.
+
 ### Banner update hijau + Edit tata letak header
 - Perbaikan banner "Update tersedia ke versi 24 (sekarang versi 24)":
   update hanya dianggap ada bila versi remote **lebih tinggi** dari versi
