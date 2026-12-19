@@ -5,6 +5,39 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro Spotify: play lebih bandel + Shuffle/Looping + daftar lagu spesifik
+- Perbaikan "dibuka tapi tidak play" di sebagian profil: browser
+  kini dibuka dengan `--autoplay-policy=no-user-gesture-required`
+  (Start & Login Manual), deteksi playing memakai label tombol
+  EN/ID + `navigator.mediaSession` + progress, dan makro mencoba
+  play sampai ±80 detik (header Lagu yang Disukai → baris lagu
+  pertama → tombol play bar bawah) dengan cek ulang sesudah tiap
+  klik agar tidak toggle jadi pause, tutup banner cookie, dan
+  reload sekali bila player tidak muncul. Belum ada lagu termuat
+  saat dibuka = makro pindah ke Lagu yang Disukai dan play dari
+  sana (non-pause lama diam saja di kasus ini). Belum login =
+  status jelas, tidak retry abadi. Status menampilkan ▶ play
+  terkonfirmasi / ⏳ mencoba play / ⚠ gagal play + alasan.
+- Ceklis baru **Shuffle + Looping ON** (popup makro + Edit
+  Profil, bawaan ON untuk profil makro lama): memastikan Shuffle
+  aktif dan Repeat = repeat all (bukan repeat one; repeat 3-state
+  dibaca dari label tombol EN/ID + aria-checked, klik hanya bila
+  belum sesuai dan berhenti di repeat all), dicek ulang berkala
+  oleh watcher. Tombol tidak ketemu = dicatat, play tetap jalan.
+- Isian baru **Daftar lagu untuk di-like (opsional)** (popup +
+  Edit Profil + massal; kosong di popup massal = daftar tiap
+  profil tetap): satu lagu per baris, `Judul` atau
+  `Judul - Artis`. Bila diisi, tiap lagu dicari dan di-like
+  (tidak unlike) menggantikan like top-5/top-N per artis; kosong
+  = perilaku lama. Log per lagu: ketemu+like / sudah like /
+  tidak ketemu. Ikut tersimpan, clone, dan Backup/Restore.
+- Perlu dites di RDP: Start beberapa profil makro (termasuk yang
+  kemarin tidak play), pastikan Status ▶ play terkonfirmasi,
+  Shuffle & Repeat menyala (repeat all, bukan angka 1), pause
+  manual di-play lagi oleh non-pause, dan daftar lagu spesifik
+  ter-like. Profil yang sedang jalan perlu Stop → Start agar flag
+  autoplay baru terpakai.
+
 ### Timer acak buka/tutup (menit)
 - Isian manual baru per profil di Edit Profil → Timer & Lainnya dan
   popup ⏱ Timer massal: **Random buka dari–sampai (menit)** dan

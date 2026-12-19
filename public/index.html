@@ -421,8 +421,10 @@
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> Non-pause (ke-pause → play lagi)</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> Masukin artis &amp; lagu (follow + like)</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoPlayRam" type="checkbox"> Auto play habis clean RAM</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroShuffleLoop" type="checkbox"> Shuffle + Looping ON (repeat all)</label>
           <label class="full">Artis profil ini — satu atau banyak, pisah koma / baris baru<textarea name="macroSongTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu"></textarea></label>
           <label>Jumlah lagu per artis yang di-like (1–10)<input name="macroSongsPerArtist" type="number" min="1" max="10" step="1" placeholder="5"></label>
+          <label class="full">Daftar lagu untuk di-like (opsional) — satu lagu per baris, format Judul atau Judul - Artis. Bila diisi, yang di-like lagu ini (bukan top lagu artis)<textarea name="macroLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua"></textarea></label>
           <div class="note full">Makro artis mengunjungi tiap artis, Follow, me-like lagu teratasnya (jumlah di atas, bawaan 5), lalu play dari Lagu yang Disukai. Alur penuh jalan saat Start / setting artis berubah; sesudah clean RAM langsung play dari Lagu yang Disukai bila daftar artis tidak berubah. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
           <div class="note full">RAM profil berjalan + <b>RAM puncak</b> sesi ini tampil di kolom Status — pakai angka puncak itu untuk menganalisa dan mengisi batas MB sendiri (tidak terpaku 2 GB). Angka RAM Windows memakai Private Working Set (mendekati kolom Memory Task Manager) dan bergerak tiap ±2,5 detik di kolom Status (angka saja, tanpa grafik), tetap jalan walau Auto refresh OFF. Bila RAM melewati batas terus-menerus ±30 detik, mode menentukan aksi: <b>Ringan</b> = refresh tab streaming/aktif saja, profil tidak ditutup, timer tidak disentuh, beban prosesor kecil (tab dengan form terisi/dialog dilewati); <b>Bertahap</b> (bawaan) = refresh tab dulu, bila RAM masih bengkak baru restart bersih; <b>Penuh</b> = langsung restart bersih (tab &amp; cookies disimpan, <b>cache saja</b> dibersihkan, history/login tetap, tab dibuka kembali) — paling bersih tapi prosesor berat sesaat dan streaming terputus/reload. Pekerjaan belum tersimpan di tab yang di-refresh/restart bisa hilang. Bawaan global nonaktif; cooldown refresh 3 menit, restart 10 menit, maks aksi dibatasi per jam. Restart penuh/bertahap berkoordinasi dengan timer looping: hanya di dalam periode nyala yang sama, tidak menghidupkan profil saat fase jeda, tidak mereset sisa waktu/looping timer.</div>
         </div>
@@ -559,7 +561,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 9) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroSongTitle: '', macroSongsPerArtist: 5 };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1232,6 +1234,8 @@ const macroOf = (p) => ({
   nonPause: !!(p && p.macroNonPause),
   searchTitle: !!(p && p.macroSearchTitle),
   autoPlayRam: !!(p && p.macroAutoPlayRam),
+  shuffleLoop: !p || p.macroShuffleLoop !== false,
+  likeSongs: (p && p.macroLikeSongs) || '',
   songTitle: (p && p.macroSongTitle) || '',
   songsPerArtist: Math.min(10, Math.max(1, Math.round(Number(p && p.macroSongsPerArtist) || 5))),
 });
@@ -1244,6 +1248,9 @@ function macroDlg(ids, bulk) {
     nonPause: same((m) => m.nonPause) ? macroOf(targets[0]).nonPause : true,
     searchTitle: same((m) => m.searchTitle) ? macroOf(targets[0]).searchTitle : true,
     autoPlayRam: same((m) => m.autoPlayRam) ? macroOf(targets[0]).autoPlayRam : true,
+    shuffleLoop: same((m) => m.shuffleLoop) ? macroOf(targets[0]).shuffleLoop : true,
+    likeSongs: single ? macroOf(single).likeSongs
+      : (same((m) => m.likeSongs) ? macroOf(targets[0]).likeSongs : ''),
     songTitle: single ? macroOf(single).songTitle
       : (same((m) => m.songTitle) ? macroOf(targets[0]).songTitle : ''),
     songsPerArtist: targets.length && same((m) => m.songsPerArtist)
@@ -1263,9 +1270,14 @@ function macroDlg(ids, bulk) {
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcNonPause" ${init.nonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcSearch" ${init.searchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
       <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcAutoPlayRam" ${init.autoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi biar musik tidak diam.</div></span></label>
+      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcShuffleLoop" ${init.shuffleLoop ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping ON</b><div class="mut">Makro memastikan Shuffle aktif dan Repeat = repeat all (looping, bukan repeat one), dicek ulang berkala.</div></span></label>
     </div>
     <label style="margin-bottom:6px">Artis — satu atau banyak, pisah koma / baris baru${bulk ? ' (kosong = artis tiap profil tetap)' : ''}
       <textarea id="mcTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu">${esc(init.songTitle)}</textarea>
+    </label>
+    <label style="margin-bottom:6px">Daftar lagu untuk di-like (opsional) — satu lagu per baris, Judul atau Judul - Artis${bulk ? ' (kosong = daftar tiap profil tetap)' : ''}
+      <textarea id="mcLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(init.likeSongs)}</textarea>
+      <span class="mut" style="font-size:11px">Bila diisi, makro mencari &amp; me-like lagu-lagu ini (bukan top lagu per artis). Kosong = like lagu teratas per artis seperti biasa.</span>
     </label>
     <label style="margin-bottom:6px">Jumlah lagu per artis yang di-like (1–10)
       <input id="mcSongs" type="number" min="1" max="10" step="1" value="${init.songsPerArtist}">
@@ -1290,17 +1302,22 @@ function macroDlg(ids, bulk) {
       macroNonPause: d.querySelector('#mcNonPause').checked,
       macroSearchTitle: d.querySelector('#mcSearch').checked,
       macroAutoPlayRam: d.querySelector('#mcAutoPlayRam').checked,
+      macroShuffleLoop: d.querySelector('#mcShuffleLoop').checked,
+      macroLikeSongs: d.querySelector('#mcLikeSongs').value.trim(),
+      applySongs: !bulk || d.querySelector('#mcLikeSongs').value.trim() !== '',
       macroSongTitle: title,
       macroSongsPerArtist: Math.min(10, Math.max(1, Math.round(Number(d.querySelector('#mcSongs').value) || 5))),
       applyTitle: !bulk || title !== '',
     };
-    if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroAutoPlayRam) {
+    if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroAutoPlayRam && !body.macroShuffleLoop) {
       alert('Ceklis minimal satu makro, atau matikan Auto ON Makro.'); return;
     }
     if (body.macroAutoOn && body.macroSearchTitle) {
-      const lacking = profiles.filter((p) => scopeIds.includes(p.id) && !(body.applyTitle ? title : macroOf(p).songTitle));
+      const lacking = profiles.filter((p) => scopeIds.includes(p.id)
+        && !(body.applyTitle ? title : macroOf(p).songTitle)
+        && !(body.applySongs ? body.macroLikeSongs : macroOf(p).likeSongs));
       if (lacking.length) {
-        alert(`Makro artis butuh daftar artis. ${lacking.length} profil belum punya artis — isi artis di popup ini.`); return;
+        alert(`Makro artis & lagu butuh daftar artis atau daftar lagu. ${lacking.length} profil belum punya keduanya — isi di popup ini.`); return;
       }
     }
     try {
@@ -1326,7 +1343,8 @@ async function toggleMacroAuto(id, el) {
     await api('/api/profiles/macro', 'POST', {
       ids: [id], macroAutoOn: false,
       macroNonPause: !!p.macroNonPause, macroSearchTitle: !!p.macroSearchTitle,
-      macroAutoPlayRam: !!p.macroAutoPlayRam, macroSongTitle: p.macroSongTitle || '',
+      macroAutoPlayRam: !!p.macroAutoPlayRam, macroShuffleLoop: macroOf(p).shuffleLoop,
+      macroLikeSongs: p.macroLikeSongs || '', applySongs: true, macroSongTitle: p.macroSongTitle || '',
       macroSongsPerArtist: macroOf(p).songsPerArtist, applyTitle: true,
     });
     toast(`🎵 Makro Spotify OFF untuk ${p.name}.`);
@@ -1339,8 +1357,13 @@ function macroInfo(p) {
   if (m.nonPause) parts.push('non-pause');
   if (m.searchTitle) parts.push(`artis follow+like ${m.songsPerArtist}/artis`);
   if (m.autoPlayRam) parts.push('auto play clean RAM');
+  if (m.shuffleLoop) parts.push('shuffle+looping');
   const rt = p.macro || {};
-  return `<div style="font-size:11px;margin-top:3px" title="${esc(rt.lastError || rt.lastAction || '')}">🎵 Makro ON${parts.length ? ' · ' + esc(parts.join(' · ')) : ''}${m.songTitle ? `<div class="mut">♪ ${esc(m.songTitle)}</div>` : ''}${rt.lastError ? `<div style="color:var(--warn)">${esc(rt.lastError)}</div>` : ''}</div>`;
+  const playLine = rt.playStatus === 'playing' ? '<div style="color:var(--ok)">▶ play terkonfirmasi</div>'
+    : rt.playStatus === 'retrying' ? '<div style="color:var(--warn)">⏳ mencoba play…</div>'
+    : rt.playStatus === 'failed' ? '<div style="color:var(--bad)">⚠ gagal play</div>'
+    : rt.playStatus === 'logged-out' ? '<div style="color:var(--warn)">⚠ Spotify belum login</div>' : '';
+  return `<div style="font-size:11px;margin-top:3px" title="${esc(rt.lastError || rt.lastAction || '')}">🎵 Makro ON${parts.length ? ' · ' + esc(parts.join(' · ')) : ''}${m.songTitle ? `<div class="mut">♪ ${esc(m.songTitle)}</div>` : ''}${playLine}${rt.lastAction ? `<div class="mut">${esc(rt.lastAction)}</div>` : ''}${rt.lastError ? `<div style="color:var(--warn)">${esc(rt.lastError)}</div>` : ''}</div>`;
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,

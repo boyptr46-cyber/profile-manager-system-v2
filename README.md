@@ -356,13 +356,39 @@ tetap). Pilihan makronya:
   tidak mengulang kunjungan halaman artis. Bila makro artis OFF,
   makro cukup menekan play lagi pada tab yang ada.
 
+- **Shuffle + Looping ON** — makro memastikan Shuffle aktif dan
+  Repeat = **repeat all** (looping konteks, bukan repeat one) saat
+  play dimulai, dan mengeceknya ulang berkala; bila berubah mati
+  atau jadi repeat one, makro memperbaikinya. Tombol tidak
+  ditemukan = dicatat di Status, play tetap jalan. Ceklis ini
+  **bawaan ON** untuk profil yang makronya sudah aktif; hilangkan
+  ceklisnya di popup/Edit Profil bila tidak mau.
+- **Daftar lagu untuk di-like (opsional)** — isian di popup makro
+  dan Edit Profil: satu lagu per baris, format `Judul Lagu` atau
+  `Judul Lagu - Nama Artis` (satu baris dipisah koma juga bisa).
+  Bila diisi, makro mencari tiap lagu, memilih hasil yang judulnya
+  paling cocok (dan artisnya, bila disebut), lalu Like bila belum
+  di-like — menggantikan like top lagu per artis. Bila kosong,
+  perilaku lama tetap: like lagu teratas per artis (bawaan 5).
+  Urutannya: follow artis → like daftar lagu/top-N → Lagu yang
+  Disukai → Shuffle+Looping ON → Play. Hasil per lagu (ketemu+
+  like / sudah like / tidak ketemu) tercatat di log & Status.
+
+Play dibuat tahan lambat: browser dibuka dengan kebijakan autoplay
+tanpa klik manual (`--autoplay-policy=no-user-gesture-required`),
+dan makro mencoba play sampai ±80 detik dengan jeda membesar
+(header Lagu yang Disukai → baris lagu pertama → tombol play bar
+bawah), mengecek ulang keadaan sesudah tiap klik agar tidak
+mem-pause yang sudah jalan, menutup banner cookie, dan me-reload
+halaman sekali bila player tidak muncul. Status per profil
+menampilkan ▶ play terkonfirmasi / ⏳ mencoba play / ⚠ gagal play
++ alasannya, atau ⚠ Spotify belum login.
+
 Syaratnya profil sudah login Spotify Web (Login Manual tidak
-menjalankan makro). Bila belum login, artis tidak ditemukan, atau
-tombol tidak ditemukan, makro dilewati/dilaporkan dan alasannya
-tampil di kolom Status. Bawaan semua makro OFF. Catatan: kebijakan
-autoplay Chrome dapat menahan suara sampai ada interaksi manual
-pertama di profil itu; bila musik belum bunyi, klik play manual
-sekali lalu makro berikutnya berjalan normal.
+menjalankan makro). Bila belum login, artis/lagu tidak ditemukan,
+atau tombol tidak ditemukan, makro dilewati/dilaporkan dan
+alasannya tampil di kolom Status. Bawaan makro lain OFF
+(Shuffle+Looping bawaan ON seperti di atas).
 
 ## Ekstensi: suntik dashboard + pasang langsung
 
