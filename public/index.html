@@ -1756,6 +1756,7 @@ function macroInfo(p) {
   if (rt.playStatus === 'failed') lines.push('<div style="color:var(--bad)">⚠ gagal play</div>');
   else if (rt.playStatus === 'logged-out') lines.push('<div style="color:var(--warn)">⚠ Spotify belum login</div>');
   else if (rt.playStatus === 'retrying') lines.push('<div style="color:var(--warn)">⏳ mencoba play…</div>');
+  else if (rt.playStatus === 'login-unknown') lines.push('<div style="color:var(--warn)">⏳ status login Spotify belum pasti, dicek lagi…</div>');
   if (rt.lastError) lines.push(`<div style="color:var(--warn)">${esc(rt.lastError)}</div>`);
   return lines.length ? `<div style="font-size:11px;margin-top:2px">${lines.join('')}</div>` : '';
 }

@@ -393,7 +393,27 @@ function noteLoginStatus(id, field, loggedIn) {
 }
 const noteSpotifyLogin = (id, loggedIn) => noteLoginStatus(id, 'spotifyLogin', loggedIn);
 const noteSpotifyLoginFromState = (id, state) => {
-  if (state && typeof state.loggedIn === 'boolean') noteSpotifyLogin(id, state.loggedIn);
+  if (!state || typeof state.loggedIn !== 'boolean') return;
+  const st = macroStateOf(id);
+  if (state.loggedIn) { st.loginOutHits = 0; st.loginOutSince = 0; noteSpotifyLogin(id, true); return; }
+  // Belum login TIDAK langsung divonis dari satu bacaan: halaman yang
+  // baru loading / consent banner / sesi cookie yang sedang dipulihkan
+  // bisa sesaat menampilkan tombol login. Badge "-" hanya sesudah
+  // tanda belum login terbaca berulang dalam rentang waktu, atau
+  // halaman accounts.spotify.com yang tegas.
+  const now = Date.now();
+  if (!st.loginOutSince) st.loginOutSince = now;
+  st.loginOutHits = (st.loginOutHits || 0) + 1;
+  const span = now - st.loginOutSince;
+  if ((st.loginOutHits >= 3 && span >= 15000) || (state.onAccountsPage && st.loginOutHits >= 2 && span >= 5000)) {
+    noteSpotifyLogin(id, false);
+  }
+};
+// Vonis belum login terkonfirmasi (sudah dicek berulang): badge "-".
+const noteSpotifyLoggedOutConfirmed = (id) => {
+  const st = macroStateOf(id);
+  st.loginOutHits = 0; st.loginOutSince = 0;
+  noteSpotifyLogin(id, false);
 };
 function applyMacroFields(target, body) {
   if ('macroAutoOn' in body) target.macroAutoOn = !!body.macroAutoOn;
@@ -456,7 +476,7 @@ const randomDelayMinutes = (profile, kind) => {
 const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing, playStatus, initialEnsureFor }
 const macroStateOf = (id) => {
   let st = macroState.get(id);
-  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0 }; macroState.set(id, st); }
+  if (!st) { st = { busy: false, pendingReason: '', timer: null, lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0 }; macroState.set(id, st); }
   return st;
 };
 const ramStateOf = (id) => {
@@ -1422,25 +1442,40 @@ function prepareCookieForAdd(c) {
 }
 
 async function addCookiesSafe(ctx, cookies) {
-  const prepared = cookies.map(prepareCookieForAdd);
-  if (!prepared.length) return { added: 0, failed: 0, firstError: null };
+  // Normalisasi yang sama dengan import cookie: format backup/restore
+  // dari ekstensi (expirationDate, sameSite no_restriction, hostOnly,
+  // __Host-) tidak boleh gagal inject hanya karena beda format.
+  let prepared;
+  try { prepared = normalizeCookies(cookies); }
+  catch (e) { prepared = (cookies || []).map(prepareCookieForAdd); }
+  if (!prepared.length) return { added: 0, failed: 0, firstError: null, failedCookies: [] };
   try {
     await ctx.addCookies(prepared);
-    return { added: prepared.length, failed: 0, firstError: null };
+    return { added: prepared.length, failed: 0, firstError: null, failedCookies: [] };
   } catch (e) {
     let added = 0, failed = 0, firstError = null;
+    const failedCookies = [];
     for (const c of prepared) {
       try { await ctx.addCookies([c]); added++; }
-      catch (err) { failed++; if (!firstError) firstError = `${c.name}: ${String(err.message || err).split('\n')[0]}`; }
+      catch (err) { failed++; failedCookies.push(c); if (!firstError) firstError = `${c.name}: ${String(err.message || err).split('\n')[0]}`; }
     }
-    return { added, failed, firstError };
+    return { added, failed, firstError, failedCookies };
   }
 }
 
 async function saveCookiesNow(id) {
   const ctx = running.get(id);
   if (!ctx || ctx.saveCookies === false) return;
-  try { writeCookies(id, await ctx.cookies()); } catch (e) { /* konteks sedang menutup */ }
+  try {
+    const current = await ctx.cookies();
+    // Cookie restore yang kedaluwarsa / gagal inject tidak ada di
+    // context; simpan berkala tidak boleh menghapusnya dari file
+    // (itu satu-satunya salinan sesi restore user). Cookie segar
+    // dari context selalu menang untuk kunci yang sama.
+    const keys = new Set(current.map(cookieKey));
+    const preserved = (ctx.preserveCookies || []).filter((c) => !keys.has(cookieKey(c)));
+    writeCookies(id, [...current, ...preserved]);
+  } catch (e) { /* konteks sedang menutup */ }
 }
 
 // ---------- WebRTC ----------
@@ -1595,7 +1630,7 @@ async function launch(profile, opts = {}) {
       opts.args.push(`--window-size=${w},${h}`);
       if (SMALL_WINDOW_APP_MODE && (w < 500 || h < 300)) {
         isSmallApp = true;
-        opts.args.push(`--app=${restoreUrls[0] || 'about:blank'}`);
+        opts.args.push('--app=about:blank'); // navigasi sesudah cookie ter-inject, bukan saat launch
       }
       opts.viewport = null;
     } else if (!isMobileOs && eff.followScreen) {
@@ -1657,15 +1692,27 @@ async function launch(profile, opts = {}) {
     if (ctx.saveCookies) {
       const allSaved = readCookies(profile.id);
       const nowSec = Date.now() / 1000;
+      // Cookie kedaluwarsa tidak di-inject: Chromium akan membuangnya
+      // dan bisa menghapus cookie segar sejenis di folder profil.
+      // Tapi file-nya dipertahankan (preserveCookies), tidak dihapus
+      // diam-diam oleh simpan berkala.
       const saved = allSaved.filter((c) => !(c.expires > 0 && c.expires < nowSec));
-      const expired = allSaved.length - saved.length;
+      const expiredCookies = allSaved.filter((c) => c.expires > 0 && c.expires < nowSec);
+      const expired = expiredCookies.length;
+      ctx.preserveCookies = [...expiredCookies];
+      // Halaman yang sudah terlanjur termuat sebelum inject (restore
+      // sesi Chromium) harus dimuat ulang sesudah inject, kalau tidak
+      // tampilannya tetap versi belum login walau cookie sudah masuk.
+      const preLoaded = ctx.pages().filter((pg) => /^https?:\/\//i.test(pg.url() || ''));
       if (saved.length) {
         const res = await addCookiesSafe(ctx, saved);
-        if (res.failed || expired) {
-          console.log(`[cookies:${profile.name || profile.id}] restored=${res.added}, failed=${res.failed}, expired=${expired}${res.firstError ? ' | ' + res.firstError : ''}`);
+        ctx.preserveCookies.push(...(res.failedCookies || []));
+        console.log(`[cookies:${profile.name || profile.id}] restored=${res.added}, failed=${res.failed}, expired=${expired}${res.firstError ? ' | ' + res.firstError : ''}`);
+        for (const pg of preLoaded) {
+          if (!pg.isClosed()) await pg.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
         }
       } else if (expired) {
-        console.log(`[cookies:${profile.name || profile.id}] semua ${expired} cookie sudah kedaluwarsa`);
+        console.log(`[cookies:${profile.name || profile.id}] semua ${expired} cookie sudah kedaluwarsa (file dipertahankan)`);
       }
     }
   } catch (e) {
@@ -1773,9 +1820,27 @@ function macroNote(id, action, error) {
   st.lastError = error || '';
   st.lastAt = Date.now();
 }
+// Klasifikasi sinyal login Spotify dari halaman. Murni (tanpa DOM)
+// supaya bisa dites: true = login, false = belum login tegas,
+// null = belum bisa dinilai (loading / consent saja / sinyal campur).
+// Keberadaan cookie TIDAK pernah jadi sinyal di sini.
+function classifySpotifyLogin(sig) {
+  const g = sig || {};
+  if (g.onAccountsPage) return false;
+  if (g.hasUserWidget && g.hasLoginButton) return null; // sinyal campur, tunggu stabil
+  if (g.hasUserWidget) return true;
+  if (g.hasLoginButton && g.pageReady) return false;
+  if (g.hasPlayer && !g.hasLoginButton && g.pageReady) return true;
+  return null;
+}
 async function spotifyPageState(page) {
   try {
-    return await page.evaluate(() => {
+    const raw = await page.evaluate(() => {
+      const visible = (el) => {
+        if (!el) return false;
+        const r = el.getClientRects && el.getClientRects();
+        return !!(r && r.length) && getComputedStyle(el).visibility !== 'hidden';
+      };
       const btn = document.querySelector('[data-testid="control-button-playpause"]')
         || document.querySelector('[data-testid="now-playing-bar"] button[aria-label]')
         || document.querySelector('footer button[aria-label]');
@@ -1783,19 +1848,42 @@ async function spotifyPageState(page) {
       const cur = document.querySelector('[data-testid="context-item-info-title"] a')
         || document.querySelector('[data-testid="now-playing-widget"] a[href*="/track/"]')
         || document.querySelector('footer a[href*="/track/"]');
-      const loginBtn = document.querySelector('button[data-testid="login-button"], a[href*="accounts.spotify.com"]');
-      const userWidget = document.querySelector('[data-testid="user-widget-link"], [data-testid="user-widget-avatar"], button[aria-label*="account" i][data-testid], a[href*="/user/"] img');
+      // Tombol login: testid/href accounts, atau teks tombol header/nav
+      // dalam berbagai bahasa (profil bisa locale DE/FR/SE/GB/ID...).
+      const loginTextRe = /^(log in|login|masuk|anmelden|einloggen|se connecter|connexion|iniciar sesi[o\u00f3]n|acceder|accedi|logga in|inloggen|zaloguj si[e\u0119]|p\u0159ihl[a\u00e1]sit se|giri\u015f yap|entrar|kirjaudu|log ind|logg inn)$/i;
+      let loginBtn = document.querySelector('button[data-testid="login-button"]');
+      if (!visible(loginBtn)) loginBtn = null;
+      if (!loginBtn) {
+        for (const el of document.querySelectorAll('header a, header button, nav a, nav button, [data-testid="topbar"] a, [data-testid="topbar"] button')) {
+          if (!visible(el)) continue;
+          const t = String(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+          const href = String(el.getAttribute('href') || '');
+          if (loginTextRe.test(t) || /accounts\.spotify\.com/i.test(href)) { loginBtn = el; break; }
+        }
+      }
+      // Avatar/menu akun: testid user-widget, avatar header, atau
+      // aria-label menu akun berbagai bahasa.
+      const accountRe = /(account|akun|konto|compte|cuenta|conto|konto|tili|hesap|conta)/i;
+      let userWidget = document.querySelector('[data-testid="user-widget-link"], [data-testid="user-widget-avatar"], [data-testid="user-widget"]');
+      if (!visible(userWidget)) userWidget = null;
+      if (!userWidget) {
+        for (const el of document.querySelectorAll('header button, header a, nav button, nav a, [data-testid="topbar"] button, [data-testid="topbar"] a')) {
+          if (!visible(el)) continue;
+          const al = String(el.getAttribute('aria-label') || '');
+          const href = String(el.getAttribute('href') || '');
+          if ((accountRe.test(al) && !loginTextRe.test(al.trim())) || /\/user\//.test(href)) { userWidget = el; break; }
+        }
+      }
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       const metaTitle = (navigator.mediaSession && navigator.mediaSession.metadata
         && navigator.mediaSession.metadata.title) || '';
       const prog = document.querySelector('[data-testid="playback-progressbar"] [role="slider"], [data-testid="playback-progressbar"] input, footer [role="slider"][aria-valuenow]');
       const progress = prog ? Number(prog.getAttribute('aria-valuenow') || prog.value) : NaN;
       const posEl = document.querySelector('[data-testid="playback-position"]');
-      // Playing bila SALAH SATU sinyal kuat bilang playing (label Pause/
-      // Jeda ATAU mediaSession 'playing') — jangan pernah klik toggle
-      // dalam keadaan ini, klik itu justru mem-pause.
       const playing = /^(pause|jeda)\b/i.test(label) || ms === 'playing';
       const paused = !playing && (/^(play|putar|mainkan)\b/i.test(label) || ms === 'paused');
+      const hasMain = !!document.querySelector('main, [data-testid="root"]');
+      const hasContent = hasMain && document.body && document.body.innerText.trim().length > 40;
       return {
         url: location.href,
         playLabel: label,
@@ -1806,18 +1894,19 @@ async function spotifyPageState(page) {
         currentTitle: cur ? String(cur.textContent || '').trim() : String(metaTitle || '').trim(),
         progress: Number.isFinite(progress) ? progress : null,
         positionText: posEl ? String(posEl.textContent || '').trim() : '',
-        loggedOut: (!!loginBtn && !btn) || /accounts\.spotify\.com|\/login\b/i.test(location.href),
-        // Untuk badge akun: true = sudah login, false = belum,
-        // null = halaman masih loading, belum bisa dinilai.
-        loggedIn: /accounts\.spotify\.com|\/login\b/i.test(location.href) ? false
-          : (btn || userWidget) && !loginBtn ? true
-          : loginBtn && !btn ? false : null,
+        onAccountsPage: /accounts\.spotify\.com|\/login\b/i.test(location.href),
+        hasLoginButton: !!loginBtn,
+        hasUserWidget: !!userWidget,
+        hasConsent: !!document.querySelector('#onetrust-banner-sdk, [id*="cookie" i][class*="banner" i], [data-testid="cookie-banner"]'),
+        pageReady: document.readyState !== 'loading' && hasContent,
         hasSearchInput: !!document.querySelector('input[data-testid="search-input"]'),
         hasTrackRows: !!document.querySelector('main [data-testid="tracklist-row"]'),
       };
     });
+    const loggedIn = classifySpotifyLogin(raw);
+    return { ...raw, loggedIn, loggedOut: loggedIn === false };
   } catch (e) {
-    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, hasSearchInput: false, hasTrackRows: false };
+    return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false };
   }
 }
 // Badge akun YouTube / YouTube Music: deteksi HANYA dari tab yang
@@ -1881,6 +1970,54 @@ async function dismissSpotifyOverlays(page) {
       }
     });
   } catch (e) {}
+}
+// Pastikan status login sebelum memvonis belum login / melewati
+// makro. Halaman diberi waktu stabil dan dicek berulang ~40 detik:
+// sesi cookie yang masih dipulihkan, consent banner, dan proxy lambat
+// tidak boleh jadi vonis "belum login". Hasil:
+//  - 'logged-in'  : tanda login terdeteksi, makro boleh jalan
+//  - 'logged-out' : belum login tegas berulang (cookie kedaluwarsa)
+//  - 'unknown'    : belum bisa dipastikan, watcher cek lagi berkala
+// Reload sekali hanya bila halaman kosong/tidak dikenal; halaman
+// login/captcha yang sedang diisi user tidak pernah diganggu.
+async function confirmSpotifyLogin(page, id, opts = {}) {
+  const deadline = Date.now() + (opts.timeoutMs || 40000);
+  let outHits = 0, outSince = 0, reloaded = false, last = null;
+  const alive = () => running.has(id) && !page.isClosed();
+  while (Date.now() < deadline) {
+    if (!alive()) return { status: 'unknown', state: last, aborted: true };
+    await dismissSpotifyOverlays(page);
+    const state = await spotifyPageState(page);
+    last = state;
+    if (state.loggedIn === true) {
+      noteSpotifyLoginFromState(id, state);
+      return { status: 'logged-in', state };
+    }
+    if (state.loggedIn === false) {
+      if (!outSince) outSince = Date.now();
+      outHits++;
+      const span = Date.now() - outSince;
+      if ((outHits >= 3 && span >= 20000) || (state.onAccountsPage && outHits >= 2 && span >= 8000)) {
+        noteSpotifyLoggedOutConfirmed(id);
+        return { status: 'logged-out', state };
+      }
+    } else {
+      outHits = 0; outSince = 0;
+      // Halaman kosong/tidak dikenal sesudah ~16 detik: reload sekali.
+      if (!reloaded && !state.onAccountsPage && Date.now() > deadline - 24000
+        && /open\.spotify\.com/i.test(page.url() || '')) {
+        reloaded = true;
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        await macroSleep(2500);
+        continue;
+      }
+    }
+    if (opts.note) {
+      macroPlayNote(id, 'retrying', 'Memastikan status login Spotify…', '');
+    }
+    await macroSleep(4000);
+  }
+  return { status: 'unknown', state: last };
 }
 // Klik tombol play/pause bar bawah HANYA bila keadaan terkonfirmasi
 // paused (label Play/Putar atau mediaSession paused). Keadaan tidak
@@ -2417,7 +2554,7 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
   const st = macroStateOf(id);
   const prefix = opts.prefix || '';
   const deadline = Date.now() + 80000;
-  let attempt = 0, loggedOutHits = 0, reloaded = false, wentLiked = false;
+  let attempt = 0, loggedOutHits = 0, loggedOutSince = 0, reloaded = false, wentLiked = false;
   let lastReason = 'tombol play belum ketemu / halaman masih loading';
   const alive = () => running.has(id) && !page.isClosed()
     && (!opts.shouldContinue || opts.shouldContinue());
@@ -2445,14 +2582,19 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       macroPlayNote(id, 'playing', prefix + 'Musik play terkonfirmasi.', '');
       return 'playing';
     }
-    if (state.loggedOut && !state.hasPlayer) {
+    if (state.loggedOut) {
+      // Vonis belum login hanya sesudah tanda tegas berulang dalam
+      // rentang waktu, bukan satu-dua bacaan saat halaman loading.
+      if (!loggedOutSince) loggedOutSince = Date.now();
       loggedOutHits++;
-      lastReason = 'Spotify Web belum login di profil ini';
-      if (loggedOutHits >= 2) {
-        macroPlayNote(id, 'logged-out', prefix, 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
+      lastReason = 'Spotify belum login (cookie kedaluwarsa / sesi habis)';
+      const span = Date.now() - loggedOutSince;
+      if ((loggedOutHits >= 3 && span >= 20000) || (state.onAccountsPage && loggedOutHits >= 2 && span >= 8000)) {
+        noteSpotifyLoggedOutConfirmed(id);
+        macroPlayNote(id, 'logged-out', prefix, 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
         return 'logged-out';
       }
-    } else loggedOutHits = 0;
+    } else { loggedOutHits = 0; loggedOutSince = 0; }
     macroPlayNote(id, 'retrying',
       `${prefix}Mencoba play… (percobaan ${attempt})`, '');
     // Belum ada lagu termuat sama sekali (kasus "dibuka tidak play"):
@@ -2477,7 +2619,7 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
       if (!alive()) return 'aborted';
       const before = await spotifyPageState(page);
       if (before.playing) break;
-      if (before.loggedOut && !before.hasPlayer) break;
+      if (before.loggedOut) break;
       const clicked = await clicker(page).catch(() => false);
       if (!clicked) continue;
       clickedAny = true;
@@ -2513,6 +2655,13 @@ async function ensureSpotifyPlaying(page, id, opts = {}) {
   if (end && end.playing) {
     macroPlayNote(id, 'playing', prefix + 'Musik play terkonfirmasi.', '');
     return 'playing';
+  }
+  if (end && end.loggedIn === null) {
+    // Status login tidak pasti (halaman tidak termuat / proxy
+    // lambat): bukan vonis gagal permanen, watcher cek lagi.
+    macroPlayNote(id, 'login-unknown', prefix,
+      'Status login Spotify belum bisa dipastikan (halaman lambat / proxy). Akan dicek lagi otomatis.');
+    return 'login-unknown';
   }
   macroPlayNote(id, 'failed', prefix,
     `Gagal play sesudah mencoba ±80 detik: ${lastReason}. Cek tab Spotify profil ini / klik play manual sekali.`);
@@ -2567,24 +2716,34 @@ async function runSpotifyMacro(id, reason) {
     }
     const fresh = macroSettings(load().find((x) => x.id === id) || {});
     if (!fresh.autoOn) return;
-    // Tunggu UI Spotify siap (RDP lambat): player/search muncul atau
-    // halaman login terkonfirmasi, maks ~20 detik, sebelum menilai.
+    // Pastikan status login dulu (cek berulang ~40 detik) sebelum
+    // memvonis belum login: sesi cookie bisa masih dipulihkan,
+    // consent banner / proxy lambat bisa menutupi tanda login.
     let initial = await spotifyPageState(page);
-    for (let i = 0; i < 10 && !initial.hasPlayer && !initial.hasSearchInput && !initial.loggedOut; i++) {
-      await macroSleep(2000);
-      if (!running.has(id) || page.isClosed()) return;
-      await dismissSpotifyOverlays(page);
-      initial = await spotifyPageState(page);
+    if (initial.loggedIn !== true && wantArtistFlow) {
+      const conf = await confirmSpotifyLogin(page, id, { note: true });
+      if (conf.aborted || !running.has(id) || page.isClosed()) return;
+      initial = conf.state || initial;
+      if (conf.status === 'logged-out' && wantArtistFlow) {
+        st.loginSeen = false; st.loginStableSince = 0;
+        if (reason === 'login') st.loginRetryAfter = Date.now() + 60000;
+        macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
+        console.log(`[makro] profil "${profile.name}": Spotify belum login terkonfirmasi, makro dilewati.`);
+        return;
+      }
+      if (conf.status === 'unknown' && wantArtistFlow) {
+        // Belum pasti: jangan vonis gagal. Watcher transisi login +
+        // percobaan ulang terjadwal akan mengecek lagi berkala.
+        st.loginSeen = false; st.loginStableSince = 0;
+        macroPlayNote(id, 'login-unknown', '',
+          'Status login Spotify belum bisa dipastikan (halaman lambat / proxy). Akan dicek lagi otomatis.');
+        console.log(`[makro] profil "${profile.name}": status login belum pasti, dicek lagi nanti.`);
+        scheduleSpotifyMacro(id, reason === 'login' ? 'login' : 'start', 60000);
+        return;
+      }
     }
     st.playing = initial.playing;
-    noteSpotifyLoginFromState(id, initial);
-    if (initial.loggedOut && wantArtistFlow) {
-      st.loginSeen = false; st.loginStableSince = 0;
-      if (reason === 'login') st.loginRetryAfter = Date.now() + 60000;
-      macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
-      console.log(`[makro] profil "${profile.name}": Spotify belum login, makro dilewati.`);
-      return;
-    }
+    if (initial.loggedIn === true) { st.loginSeen = true; noteSpotifyLoginFromState(id, initial); }
     let summary = '';
     if (wantArtistFlow) {
       let followed = 0, alreadyFollow = 0, liked = 0, alreadyLiked = 0;
@@ -2598,7 +2757,7 @@ async function runSpotifyMacro(id, reason) {
         const opened = await spotifyOpenArtist(page, artist);
         if (opened === 'logged-out') {
           st.loginSeen = false; st.loginStableSince = 0;
-          macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
+          macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
           return;
         }
         if (opened !== 'ok') { scanFatal = true; problems.push(`artis "${artist}" tidak ditemukan`); continue; }
@@ -2626,7 +2785,7 @@ async function runSpotifyMacro(id, reason) {
         const likedRead = await spotifyReadLikedSongs(page, cfg.likeSongs);
         if (!likedRead.ok && likedRead.reason === 'logged-out') {
           st.loginSeen = false; st.loginStableSince = 0;
-          macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
+          macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
           return;
         }
         if (!likedRead.ok) {
@@ -2649,7 +2808,7 @@ async function runSpotifyMacro(id, reason) {
             const r = await spotifyLikeSpecificSong(page, song);
             if (r === 'logged-out') {
               st.loginSeen = false; st.loginStableSince = 0;
-              macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
+              macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
               return;
             }
             if (r === 'liked') songLiked++;
@@ -2707,6 +2866,9 @@ async function runSpotifyMacro(id, reason) {
         macroPlayNote(id, 'playing', st.lastAction, st.lastError);
       }
       console.log(`[makro] profil "${profile.name}": play (${reason}) ok.`);
+    } else if (played === 'login-unknown' && reason !== 'login') {
+      st.loginSeen = false; st.loginStableSince = 0;
+      scheduleSpotifyMacro(id, 'start', 60000);
     } else if (reason === 'login' && played !== 'aborted') {
       // Alur sesudah login gagal: watcher coba lagi sesudah cooldown
       // (maks 3x per transisi login), status gagal tetap tampil.
@@ -2778,11 +2940,20 @@ async function macroTick() {
       noteSpotifyLoginFromState(id, state);
       if (!macroActive) continue;
       st.playing = state.playing;
-      if (state.loggedOut && !state.hasPlayer) {
+      if (state.loggedOut) {
         if (st.loginSeen === true) st.loginAttempts = 0; // transisi login baru nanti
         st.loginSeen = false; st.loginStableSince = 0;
-        if (st.playStatus !== 'logged-out') {
-          macroPlayNote(id, 'logged-out', '', 'Spotify Web belum login di profil ini; makro dilewati. Login dulu di profil ini.');
+        // Satu bacaan belum login belum jadi vonis: tunggu tanda
+        // tegas berulang (penghitung di noteSpotifyLoginFromState).
+        const span = st.loginOutSince ? Date.now() - st.loginOutSince : 0;
+        const confirmed = (st.loginOutHits >= 3 && span >= 15000)
+          || (state.onAccountsPage && st.loginOutHits >= 2 && span >= 5000);
+        if (confirmed) {
+          if (st.playStatus !== 'logged-out') {
+            macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
+          }
+        } else if (st.playStatus !== 'playing' && st.playStatus !== 'logged-out') {
+          macroPlayNote(id, 'retrying', 'Memastikan status login Spotify…', '');
         }
         continue;
       }
@@ -2791,7 +2962,7 @@ async function macroTick() {
       // bukan halaman login/captcha), lalu jalankan alur makro penuh
       // otomatis di sesi yang sama — tidak perlu Stop lalu Start.
       // Sekali per transisi; gagal = cooldown 2 menit, maks 3x.
-      const loggedInNow = state.hasPlayer && !state.loggedOut;
+      const loggedInNow = state.loggedIn === true;
       if (loggedInNow && st.loginSeen === false) {
         if (!st.loginStableSince) st.loginStableSince = Date.now();
         const stableMs = Date.now() - st.loginStableSince;
@@ -2811,6 +2982,12 @@ async function macroTick() {
         st.loginSeen = true; // observasi pertama sudah login: alur Start yang menangani
       } else if (!loggedInNow) {
         st.loginStableSince = 0; // halaman masih loading, belum bisa dinilai
+        if (state.loggedIn === null && st.playStatus !== 'playing'
+          && st.playStatus !== 'logged-out' && st.playStatus !== 'login-unknown'
+          && Date.now() - (ctx.startedAt || 0) > 90000) {
+          macroPlayNote(id, 'login-unknown', '',
+            'Status login Spotify belum bisa dipastikan (halaman lambat / proxy). Akan dicek lagi otomatis.');
+        }
       }
       // Shuffle/Looping: cek ulang berkala, perbaiki bila berubah mati
       // (atau repeat one) — hanya bila player ada & tidak disabled.
@@ -3298,7 +3475,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 44;
+const SERVER_VERSION = 45;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -4853,7 +5030,13 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) { list[i] = prof; updated++; } else { list.push(prof); added++; }
     const ck = b.cookies && b.cookies[prof.id];
-    if (Array.isArray(ck)) writeCookies(prof.id, ck);
+    if (Array.isArray(ck) && ck.length) {
+      // Normalisasi format cookie restore (domain/path/secure/
+      // sameSite/expires) agar siap inject saat Start; format tak
+      // dikenal disimpan apa adanya, bukan dibuang.
+      try { writeCookies(prof.id, normalizeCookies(ck)); }
+      catch (e) { writeCookies(prof.id, ck); }
+    }
   }
   save(list);
   let extRestored = null;

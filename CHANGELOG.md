@@ -5,6 +5,31 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Deteksi login Spotify tidak salah vonis
+- Profil ber-cookie yang halamannya lambat/consent banner tidak lagi
+  langsung divonis "belum login": status login dipastikan dulu dengan
+  cek berulang ~40 detik (reload sekali hanya bila halaman kosong/
+  tidak dikenal; halaman login/captcha tidak diganggu). Tanda login
+  dan tombol login dikenali dalam berbagai bahasa (avatar/menu akun,
+  player, Log in/Masuk/Anmelden/dll).
+- Hasilnya dibedakan: login terdeteksi → makro jalan; belum login
+  tegas berulang → status "cookie kedaluwarsa / sesi habis, login
+  ulang" + badge Spotify -; belum pasti (halaman tidak termuat/
+  proxy lambat) → status "belum bisa dipastikan, akan dicek lagi"
+  dan makro dicoba lagi otomatis, bukan gagal permanen. Keberadaan
+  cookie saja tidak dianggap login, nilai cookie tidak dibaca.
+- Login manual di profil berjalan tetap memicu makro otomatis tanpa
+  Stop→Start.
+- Audit jalur cookie restore→Start: cookie restore kini dinormalisasi
+  penuh sebelum disimpan/di-inject (expirationDate, sameSite
+  no_restriction, hostOnly, __Host-), jendela kecil tidak lagi
+  membuka Spotify sebelum cookie masuk, halaman yang terlanjur
+  termuat dimuat ulang sesudah inject, dan cookie restore yang
+  kedaluwarsa/gagal inject tidak terhapus dari file oleh simpan
+  berkala. Cookie yang memang kedaluwarsa di sisi Spotify tetap
+  harus login ulang — itu bukan bug inject.
+- SERVER_VERSION 45.
+
 ### GPS, timezone & bahasa mengikuti IP proxy
 - Sesudah Terapkan proxy berhasil (tersimpan/tempel baru, massal/1
   profil, termasuk beda negara yang disetujui, juga simpan dari
