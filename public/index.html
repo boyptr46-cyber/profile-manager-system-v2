@@ -142,7 +142,12 @@
   .px-sum { display:flex; gap:6px 14px; flex-wrap:wrap; align-items:center; font-weight:600; color:var(--txt); padding:2px 2px 7px; font-variant-numeric:tabular-nums; }
   .px-sum .ok { color:var(--ok); } .px-sum .bad { color:var(--bad); } .px-sum .avg { color:var(--mut); font-weight:500; }
   .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:196px; scrollbar-width:thin; background:var(--bg); }
-  .px-row { display:grid; grid-template-columns:20px 34px 128px 140px 62px 46px minmax(0,1fr); gap:8px; align-items:center; padding:5px 10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .px-row { display:grid; grid-template-columns:18px 20px 34px 128px 140px 62px 46px minmax(0,1fr); cursor:pointer; font-weight:400; color:var(--txt); gap:8px; align-items:center; padding:5px 10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .px-row input[type=checkbox] { margin:0; cursor:pointer; }
+  .px-row.px-off { opacity:.5; }
+  .px-tools { display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:0 2px 7px; }
+  .px-count { font-weight:600; margin-right:auto; font-variant-numeric:tabular-nums; }
+  .px-tool { padding:3px 9px; font-size:11.5px; }
   .px-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
   .px-row:hover { background:var(--hover); }
   .px-row + .px-row { border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent); }
@@ -155,7 +160,7 @@
   .px-cc { font-weight:600; } .px-type { color:var(--mut); font-size:11px; font-weight:600; }
   .px-proto { color:var(--mut); font-size:11px; font-weight:600; }
   .px-host { color:var(--mut); overflow:hidden; text-overflow:ellipsis; font-family:Consolas,monospace; font-size:11.5px; }
-  .px-err { grid-column:3/-1; color:var(--bad); overflow:hidden; text-overflow:ellipsis; }
+  .px-err { grid-column:4/-1; color:var(--bad); overflow:hidden; text-overflow:ellipsis; }
   .px-assign { color:var(--mut); font-size:11px; padding:6px 2px 0; line-height:1.5; }
   .px-msg { color:var(--mut); padding:2px; }
   #dlgProxy .px-ftr { flex:none; margin:0; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); }
@@ -514,7 +519,7 @@
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="socks5"> SOCKS5</label>
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
     </div>
-    <div class="note">1 proxy → dipakai semua profil terpilih. Beberapa proxy → dibagi berurutan ke profil terpilih (berulang jika kurang). Terapkan akan mengecek ms tiap proxy dulu; yang gagal tidak disimpan tanpa persetujuanmu.</div>
+    <div class="note">Tempel daftar proxy (mis. 30 baris) — tiap baris langsung bisa diceklis untuk memilih mana yang dipakai. Hanya proxy yang dipilih yang dibagi berurutan ke profil terpilih (berulang jika lebih sedikit dari profil). Terapkan mengecek ms proxy pilihan dulu; yang gagal tidak disimpan tanpa persetujuanmu.</div>
     <div id="pxResults"></div>
     </div>
     <div class="row px-ftr"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></div>
@@ -1788,63 +1793,133 @@ $('#checkProxyBtn').onclick = async () => {
   btn.disabled = false;
 };
 
-// Dialog proxy massal: cek ms tiap baris dulu, yang gagal tidak disimpan
-// tanpa persetujuan user.
-let pxLastCheck = null;
+// Dialog proxy massal: tempel daftar proxy (mis. 30 baris), tiap baris
+// langsung jadi baris yang bisa diceklis/dipilih, lalu Cek ms mengisi
+// status/ms. Terapkan hanya membagi proxy yang DIPILIH ke profil terpilih;
+// yang gagal cek tidak disimpan tanpa persetujuan user.
+let pxRows = [];            // {key, line, parsed, parseError, result, selected}
+const pxSelManual = new Set(); // key yang pernah diceklis manual user
 function pxLines() { return $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
-function pxAssignNames(n) {
-  const names = [...selected].map((id) => (profiles.find((p) => p.id === id) || {}).name || id);
-  return names.map((nm, i) => `${nm} ← proxy #${(i % n) + 1}`);
+const pxKeyOf = (px, occ) => `${px.host}:${px.port}:${px.proxyUsername || ''}#${occ}`;
+// Susun ulang baris dari textarea; pilihan + hasil cek lama dipertahankan
+// per proxy (host:port+user) selama barisnya tidak berubah.
+function pxSyncRows() {
+  const prev = new Map(pxRows.map((r) => [r.key, r]));
+  const seen = new Map();
+  pxRows = pxLines().map((line) => {
+    let parsed = null, parseError = '';
+    try { parsed = parseProxy(line, protoOf('pxProtoUi')); } catch (e) { parseError = e.message.split('\n')[0]; }
+    if (!parsed) return { key: 'bad:' + line, line, parsed, parseError, result: null, selected: false };
+    const base = pxKeyOf(parsed, 0), occ = seen.get(base) || 0; seen.set(base, occ + 1);
+    const key = pxKeyOf(parsed, occ), old = prev.get(key);
+    return {
+      key, line, parsed, parseError: '',
+      result: old && old.line === line ? old.result : null,
+      selected: old ? old.selected : true,
+    };
+  });
+  renderPxRows();
 }
-// Hasil cek proxy massal: ringkasan + satu baris rapi per proxy
+const pxSelectedRows = () => pxRows.filter((r) => r.parsed && r.selected);
+function pxAssignText() {
+  const sel = pxSelectedRows();
+  if (!sel.length) return '';
+  const names = [...selected].map((id) => (profiles.find((p) => p.id === id) || {}).name || id);
+  return 'Pembagian: ' + names.map((nm, i) => `${nm} ← proxy #${pxRows.indexOf(sel[i % sel.length]) + 1}`).join(' · ')
+    + (sel.length < names.length ? ` (proxy dipilih lebih sedikit dari profil, dibagi berulang)` : '');
+}
+// Daftar proxy: ringkasan + toolbar pilihan + satu baris rapi per proxy
 // (urutan tetap sesuai input karena menentukan pembagian ke profil).
 // Username/password proxy tidak pernah ditampilkan.
-function renderPxResults(results, parsed) {
-  const ok = results.filter((x) => x.ok);
-  const avg = ok.length ? Math.round(ok.reduce((a, x) => a + (x.ms || 0), 0) / ok.length) : 0;
-  const fastest = ok.length ? Math.min(...ok.map((x) => x.ms || Infinity)) : null;
+function renderPxRows() {
+  const box = $('#pxResults');
+  if (!pxRows.length) { box.innerHTML = ''; return; }
+  const checked = pxRows.filter((r) => r.result);
+  const ok = checked.filter((r) => r.result.ok);
+  const avg = ok.length ? Math.round(ok.reduce((a, r) => a + (r.result.ms || 0), 0) / ok.length) : 0;
+  const fastest = ok.length ? Math.min(...ok.map((r) => r.result.ms || Infinity)) : null;
+  const selCount = pxSelectedRows().length;
   const msCls = (ms) => ms < 500 ? 'good' : ms <= 1000 ? 'mid' : 'slow';
-  const pCell = (x, name) => {
+  const pCell = (r, name) => {
     const label = name === 'http' ? 'HTTP' : 'SOCKS5';
+    const x = r.result;
+    if (!x) return `<span class="px-pms">${label} —</span>`;
     const pr = x.protocols && x.protocols[name];
     if (!pr) return `<span class="px-pms">${label} —</span>`;
     if (!pr.ok) return `<span class="px-pms" title="${esc(pr.error || 'gagal')}">${label} <span class="bad">❌</span></span>`;
     const chosen = x.ok && x.protocol === name;
     return `<span class="px-pms${chosen ? ' chosen' : ''}">${label} <b class="px-ms ${msCls(pr.ms)}">${pr.ms} ms</b>${chosen ? ' ⚡' : ''}</span>`;
   };
-  const rows = results.map((x, i) => {
-    const host = x.host || (parsed[i] && parsed[i].host) || '';
-    const port = x.port || (parsed[i] && parsed[i].port) || '';
-    const hp = host ? `${host}${port ? ':' + port : ''}` : '';
-    const cc = (x.country || '?').toUpperCase();
-    const tip = [x.ok ? '' : (x.error || 'gagal'), x.city, x.ip ? 'IP ' + x.ip : '', x.swapped ? 'user/pass tertukar (dibetulkan)' : ''].filter(Boolean).join(' · ');
-    return `<div class="px-row${x.ok && x.ms === fastest && ok.length > 1 ? ' fast' : ''}" title="${esc(tip)}">`
-      + `<span>${x.ok ? '✅' : '❌'}</span><span class="px-num">#${i + 1}</span>`
-      + pCell(x, 'http') + pCell(x, 'socks5')
-      + `<span class="px-cc">${x.country ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
-      + `<span class="px-type">${esc(x.ipType || '—')}</span>`
-      + `<span class="px-host">${esc(hp)}</span></div>`;
+  const rows = pxRows.map((r, i) => {
+    if (!r.parsed) {
+      return `<div class="px-row px-off" title="${esc(r.parseError)}"><input type="checkbox" disabled>`
+        + `<span>⚠</span><span class="px-num">#${i + 1}</span>`
+        + `<span class="px-err">format tidak dikenali — baris ini dilewati</span></div>`;
+    }
+    const x = r.result;
+    const cc = x && x.country ? String(x.country).toUpperCase() : '';
+    const tip = x ? [x.ok ? '' : (x.error || 'gagal'), x.city, x.ip ? 'IP ' + x.ip : '', x.swapped ? 'user/pass tertukar (dibetulkan)' : ''].filter(Boolean).join(' · ') : 'Belum dicek';
+    return `<label class="px-row${r.selected ? '' : ' px-off'}${x && x.ok && x.ms === fastest && ok.length > 1 ? ' fast' : ''}" title="${esc(tip)}">`
+      + `<input type="checkbox" data-pxsel="${i}"${r.selected ? ' checked' : ''}>`
+      + `<span>${x ? (x.ok ? '✅' : '❌') : '•'}</span><span class="px-num">#${i + 1}</span>`
+      + pCell(r, 'http') + pCell(r, 'socks5')
+      + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
+      + `<span class="px-type">${esc((x && x.ipType) || '—')}</span>`
+      + `<span class="px-host">${esc(r.parsed.host + ':' + r.parsed.port)}</span></label>`;
   }).join('');
-  $('#pxResults').innerHTML =
-    `<div class="px-sum"><span class="ok">✅ ${ok.length} berhasil</span>`
-    + `<span class="${results.length - ok.length ? 'bad' : 'avg'}">❌ ${results.length - ok.length} gagal</span>`
-    + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '') + `</div>`
+  box.innerHTML =
+    `<div class="px-sum">`
+    + (checked.length
+      ? `<span class="ok">✅ ${ok.length} berhasil</span><span class="${checked.length - ok.length ? 'bad' : 'avg'}">❌ ${checked.length - ok.length} gagal</span>`
+        + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '')
+      : `<span class="avg">${pxRows.length} proxy ditempel — ceklis yang mau dipakai, lalu Cek ms / Terapkan</span>`)
+    + `</div>`
+    + `<div class="px-tools"><span class="px-count">Dipilih ${selCount} dari ${pxRows.length} proxy untuk ${selected.size} profil</span>`
+    + `<button type="button" class="sec px-tool" data-pxtool="all">Semua</button>`
+    + `<button type="button" class="sec px-tool" data-pxtool="none">Kosongkan</button>`
+    + `<button type="button" class="sec px-tool" data-pxtool="ok"${checked.length ? '' : ' disabled'}>Hanya yang berhasil</button></div>`
     + `<div class="px-list">${rows}</div>`
-    + `<div class="px-assign">Pembagian: ${pxAssignNames(results.length).map(esc).join(' · ')}</div>`;
+    + `<div class="px-assign">${esc(pxAssignText())}</div>`;
+  box.querySelectorAll('[data-pxsel]').forEach((cb) => cb.onchange = () => {
+    const r = pxRows[Number(cb.dataset.pxsel)];
+    r.selected = cb.checked; pxSelManual.add(r.key); renderPxRows();
+  });
+  box.querySelectorAll('[data-pxtool]').forEach((b) => b.onclick = () => {
+    const mode = b.dataset.pxtool;
+    pxRows.forEach((r) => {
+      if (!r.parsed) return;
+      r.selected = mode === 'all' ? true : mode === 'none' ? false : !!(r.result && r.result.ok);
+      pxSelManual.add(r.key);
+    });
+    renderPxRows();
+  });
 }
 function pxMsg(html) { $('#pxResults').innerHTML = `<div class="px-msg">${html}</div>`; }
-async function pxCheckAll() {
-  const lines = pxLines();
-  if (!lines.length) throw new Error('Isi minimal satu proxy');
-  const parsed = lines.map((l) => parseProxy(l, protoOf('pxProtoUi'))); // validasi format dulu
-  const r = await api('/api/proxy/check-bulk', 'POST', { lines, protocol: protoOf('pxProtoUi') });
-  pxLastCheck = { lines, parsed, results: r.results };
-  renderPxResults(r.results, parsed);
-  return pxLastCheck;
+// Cek ms: semua baris (tombol Cek ms) atau hanya yang dipilih (Terapkan).
+// Pilihan manual user dipertahankan; yang belum pernah diceklis manual
+// otomatis: berhasil = terpilih, gagal = tidak terpilih.
+async function pxCheckRows(onlySelected) {
+  pxSyncRows();
+  const targets = pxRows.filter((r) => r.parsed && (!onlySelected || r.selected));
+  if (!targets.length) throw new Error(onlySelected ? 'Pilih minimal 1 proxy dulu (ceklis barisnya)' : 'Isi minimal satu proxy');
+  const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: protoOf('pxProtoUi') });
+  r.results.forEach((res, i) => {
+    const row = targets[i]; if (!row) return;
+    row.result = res;
+    if (!pxSelManual.has(row.key)) row.selected = !!res.ok;
+  });
+  renderPxRows();
+  return targets;
 }
+let pxSyncTimer = null;
+$('#pxText').addEventListener('input', () => { clearTimeout(pxSyncTimer); pxSyncTimer = setTimeout(pxSyncRows, 250); });
+document.querySelectorAll('input[name="pxProtoUi"]').forEach((r) => r.addEventListener('change', () => {
+  pxRows.forEach((row) => { row.result = null; }); pxSyncRows();
+}));
 function openProxyDlg() {
   $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`;
-  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true; $('#pxResults').innerHTML = ''; pxLastCheck = null;
+  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
+  pxRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = '';
   $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex'; pxCheckBtns().forEach((b) => b.style.display = '');
   $('#dlgProxy').showModal();
 }
@@ -1852,7 +1927,8 @@ $('#pxDirect').onchange = (e) => {
   $('#pxBox').style.display = e.target.checked ? 'none' : '';
   $('#pxProtoRow').style.display = e.target.checked ? 'none' : 'flex';
   pxCheckBtns().forEach((b) => b.style.display = e.target.checked ? 'none' : '');
-  $('#pxResults').innerHTML = '';
+  $('#pxResults').innerHTML = e.target.checked ? '' : $('#pxResults').innerHTML;
+  if (!e.target.checked) renderPxRows();
 };
 const pxBtns = (act) => [...document.querySelectorAll(`[data-px="${act}"]`)];
 const pxCheckBtns = () => pxBtns('check');
@@ -1860,7 +1936,7 @@ const pxSetBusy = (act, busy) => pxBtns(act).forEach((b) => b.disabled = busy);
 pxBtns('cancel').forEach((b) => b.onclick = () => $('#dlgProxy').close());
 pxCheckBtns().forEach((b) => b.onclick = async () => {
   pxSetBusy('check', true); pxMsg('⏳ Memeriksa ms tiap proxy…');
-  try { await pxCheckAll(); } catch (e) { pxMsg('❌ ' + esc(e.message)); }
+  try { await pxCheckRows(false); } catch (e) { pxMsg('❌ ' + esc(e.message)); }
   pxSetBusy('check', false);
 });
 pxBtns('ok').forEach((b) => b.onclick = async () => {
@@ -1871,19 +1947,22 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
       const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: $('#pxRequireProxy').checked });
       $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? '\n⚠ Wajib proxy tetap ON: profil ini tidak bisa Start sampai proxy diisi lagi.' : '')); refresh(); return;
     }
-    pxMsg('⏳ Memeriksa ms tiap proxy…');
-    const { parsed, results } = await pxCheckAll();
-    const okIdx = results.filter((x) => x.ok).map((x) => x.index);
-    if (!okIdx.length) { alert('Semua proxy gagal dicek, tidak ada yang disimpan.'); return; }
-    if (okIdx.length < results.length
-      && !await askConfirm(`${results.length - okIdx.length} proxy gagal cek dan TIDAK akan disimpan.\nSimpan ${okIdx.length} proxy yang berhasil saja?`)) return;
-    const proxies = okIdx.map((i) => {
-      const fixed = applyCheckResult(parsed[i], results[i]);
+    pxSyncRows();
+    if (!pxSelectedRows().length) { alert('Belum ada proxy yang dipilih. Ceklis minimal 1 baris proxy dulu.'); renderPxRows(); return; }
+    pxMsg('⏳ Memeriksa ms proxy yang dipilih…');
+    const targets = await pxCheckRows(true);
+    const okRows = targets.filter((r) => r.result && r.result.ok);
+    if (!okRows.length) { alert('Semua proxy yang dipilih gagal dicek, tidak ada yang disimpan.'); return; }
+    const failCount = targets.length - okRows.length;
+    if (failCount
+      && !await askConfirm(`${failCount} proxy pilihanmu gagal cek dan TIDAK akan disimpan.\nSimpan ${okRows.length} proxy yang berhasil saja?`)) return;
+    const proxies = okRows.map((r) => {
+      const fixed = applyCheckResult(r.parsed, r.result);
       return { proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername, proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol };
     });
     const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: false, proxies, requireProxy: $('#pxRequireProxy').checked });
     $('#dlgProxy').close();
-    alert(`${r.updated} profil diperbarui (${proxies.length} proxy berhasil cek, dibagi berurutan).`); refresh();
+    alert(`${r.updated} profil diperbarui (${proxies.length} proxy dipilih & berhasil cek, dibagi berurutan${proxies.length < selected.size ? ', berulang karena proxy lebih sedikit dari profil' : ''}).`); refresh();
   } catch (e) { alert(e.message); }
   finally { pxSetBusy('ok', false); }
 });

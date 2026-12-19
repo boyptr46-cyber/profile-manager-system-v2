@@ -236,10 +236,15 @@ dipakai: pada **Otomatis** yang berhasil & tercepat; bila HTTP/SOCKS5
 dipilih manual, protokol itu yang menentukan berhasil/gagal dan yang lain
 hanya pembanding (gagal di satu protokol tampil ❌ di protokol itu saja).
 
-**Set proxy massal** (Aksi Massal): tempel banyak baris proxy, pilih protokol,
-klik **Cek ms** untuk melihat hasil per baris, atau langsung **Terapkan** —
-aplikasi mengecek dulu, membagi proxy berurutan ke profil terpilih (satu proxy
-untuk semua bila hanya satu baris), dan proxy yang gagal cek tidak disimpan
+**Set proxy massal** (Aksi Massal): tempel banyak baris proxy (mis. 30),
+tiap baris langsung tampil sebagai baris yang bisa **diceklis untuk memilih
+proxy mana yang dipakai** — sebelum atau sesudah **Cek ms**, dengan tombol
+**Semua / Kosongkan / Hanya yang berhasil** dan penghitung "Dipilih X dari Y
+proxy untuk N profil". Bawaan semua terpilih; setelah cek, yang gagal
+otomatis tidak terpilih (ceklis manualmu tetap dipertahankan saat cek ulang).
+**Terapkan** mengecek ms proxy pilihan saja lalu membaginya berurutan ke
+profil terpilih (berulang bila proxy pilihan lebih sedikit dari profil, dan
+diblokir bila tidak ada yang dipilih); proxy yang gagal cek tidak disimpan
 tanpa persetujuan. Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
 (sebelah judul) dan di bawah, selalu kelihatan tanpa scroll. Hasil cek tampil
 rapi satu baris per proxy: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG

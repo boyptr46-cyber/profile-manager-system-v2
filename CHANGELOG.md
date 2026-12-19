@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Pilih proxy dari daftar tempelan (Set proxy massal)
+- Tempel daftar proxy (mis. 30 baris) di dialog **Set proxy massal**:
+  tiap baris langsung jadi baris yang bisa **diceklis/dipilih**,
+  sebelum maupun sesudah **Cek ms**. Ada tombol **Semua /
+  Kosongkan / Hanya yang berhasil** dan penghitung
+  "Dipilih X dari Y proxy untuk N profil", plus pratinjau pembagian
+  per profil (proxy nomor aslinya).
+- Bawaan semua terpilih; setelah cek, yang gagal otomatis tidak
+  terpilih. Ceklis manual dipertahankan saat cek ulang / ubah isi
+  tempelan (dicocokkan per host:port+user).
+- **Terapkan** hanya mengecek + membagi proxy yang dipilih
+  (berulang bila lebih sedikit dari profil); 0 dipilih = diblokir
+  dengan pesan. Yang gagal cek tetap tidak disimpan tanpa
+  persetujuan. Baris format rusak ditandai ⚠ dan dilewati.
+- SERVER_VERSION 18.
+
 ### Tombol hapus negara untuk negara kosong
 - Negara yang tidak dipakai (0 profil) sekarang punya tombol
   **✕** di pill negara dan **🗑 Hapus negara** di judul grupnya,
