@@ -433,9 +433,10 @@ Backup/Restore (backup lama tanpa field ini terbaca 0–0).
 
 ### Makro Spotify Web (3 ceklis: Auto Play, Follow + Like, Shuffle + Looping)
 
-Tiap profil punya ceklis **Auto ON Makro** di barisnya. Mencentang
-membuka popup 3 ceklis makro; tombol **🎵 Makro** di **Aksi Massal**
-dan **🎵 Makro Global** memakai pengaturan yang sama persis (simpan
+Tiap profil menampilkan badge **Makro ON/OFF** di barisnya (status
+saja, bukan ceklis). Popup 3 ceklis makro dibuka dari tombol
+**🎵 Makro** di **Aksi Massal**, **🎵 Makro Global** di header atas,
+atau Edit Profil — semuanya memakai pengaturan yang sama persis (simpan
 global = berlaku semua profil, sub menu/Edit Profil selalu sinkron).
 Tiap ceklis punya tombol **🔄 Scan ulang** manual di popup, Makro
 Global, dan Edit Profil — profil berjalan langsung menjalankannya

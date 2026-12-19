@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Badge Makro ON/OFF + Makro Global di header
+- Ceklis Auto ON Makro di baris profil diganti badge teks Makro ON /
+  Makro OFF (🌐 bila mengikuti global), tersinkron dari setting makro
+  global/submenu/Edit; ubah on/off lewat dialog makro, bukan ceklis baris.
+- Tombol 🎵 Makro Global pindah ke header dashboard atas.
+- Ekstensi tidak ada di header; tetap hanya di sub menu Edit Profil
+  (tab Ekstensi & Data).
+
 ### Status play dibedakan Spotify vs YouTube
 - Di sebelah nama profil tampil badge ringkas per layanan yang tab-nya
   terbuka: Spotify ▶/⏸, YouTube ▶/⏸, YT Music ▶/⏸ (deteksi dari

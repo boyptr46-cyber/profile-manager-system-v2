@@ -108,6 +108,8 @@
   .cbadge .cdot { width:6px; height:6px; border-radius:50%; background:var(--mut); opacity:.4; flex:none; }
   .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,var(--txt)); border-color:color-mix(in srgb,var(--cc) 38%,transparent); background:color-mix(in srgb,var(--cc) 9%,transparent); }
   .cbadge.on .cdot { background:var(--cc); opacity:.85; }
+  .macro-badge { display:inline-flex; align-items:center; font-size:11.5px; font-weight:600; padding:3px 9px; border-radius:999px; border:1px solid var(--line); color:var(--mut); white-space:nowrap; }
+  .macro-badge.on { color:var(--ok); border-color:color-mix(in srgb,var(--ok) 45%,transparent); background:color-mix(in srgb,var(--ok) 12%,transparent); }
   /* Badge akun Spotify/YouTube/YT Music per profil: kecil, sebaris nama + badge negara, warna lembut */
   .spbadge { display:inline-flex; align-items:center; font-size:10.5px; font-weight:600; padding:1px 7px; margin-left:6px; border-radius:999px; border:1px solid var(--line); color:var(--mut); white-space:nowrap; vertical-align:1px; }
   .spbadge.in { color:color-mix(in srgb,var(--ok) 78%,var(--txt)); border-color:color-mix(in srgb,var(--ok) 40%,transparent); background:color-mix(in srgb,var(--ok) 10%,transparent); }
@@ -375,6 +377,7 @@
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
+      <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -399,7 +402,6 @@
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + 3 ceklis: Auto Play, Follow + Like list lagu, Shuffle + Looping untuk profil terpilih atau semua profil">🎵 Makro</button>
-    <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
     <button class="sec" data-bulk="win">🗗 Ukuran jendela</button>
@@ -1326,7 +1328,7 @@ function profileRow(p) {
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
       ${playProblem(p) ? `<button class="sec" onclick="macroRescanCall(['${p.id}'],'auto-play')" title="Scan ulang Auto Play profil ini sekarang">🔄 Scan ulang</button>` : ''}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup 3 ceklis makro: Auto Play, Follow + Like list lagu, Shuffle + Looping"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
+      <span class="macro-badge ${p.macroAutoOn ? 'on' : ''}" title="Status makro profil ini${p.macroFollowGlobal ? ' (mengikuti Makro Global)' : ''}. Ubah lewat 🎵 Makro / Makro Global / Edit Profil.">Makro ${p.macroAutoOn ? 'ON' : 'OFF'}${p.macroFollowGlobal ? ' 🌐' : ''}</span>
       <button class="sec" onclick="edit('${p.id}')" title="Edit profil — termasuk Timer, Makro, History, dan kunci browser">Edit</button>
     </td>
   </tr>`;
@@ -1710,7 +1712,7 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
 });
 
 // ---- Makro Spotify Web: popup pilihan makro (per profil & massal) ----
-// Ceklis Auto ON Makro di baris profil membuka popup ini; tombol
+// Popup makro dibuka dari sub menu Makro / Edit Profil; tombol
 // 🎵 Makro di Aksi Massal membuka popup yang sama dengan pilihan
 // cakupan profil terpilih / semua profil + isian artis bersama
 // (kosong = artis tiap profil tetap). Makro = 3 ceklis saja.
@@ -1894,29 +1896,6 @@ async function macroGlobalDlg() {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroGlobalBtn').onclick = () => macroGlobalDlg();
-// Ceklis Auto ON Makro per profil: mencentang membuka popup pilihan
-// makro; menghilangkan centang langsung mematikan makro profil itu.
-async function toggleMacroAuto(id, el) {
-  const p = profiles.find((x) => x.id === id);
-  if (!p) return;
-  if (el.checked) { el.checked = false; macroDlg([id], false); return; }
-  if (p.macroFollowGlobal
-    && !await askConfirm(`Matikan makro profil ${p.name} saja?\nProfil lain tetap mengikuti Makro Global. Untuk mematikan semua profil, lewat 🎵 Makro Global.`)) {
-    el.checked = true;
-    return;
-  }
-  try {
-    await api('/api/profiles/macro', 'POST', {
-      ids: [id], macroFollowGlobal: false, macroAutoOn: false,
-      macroNonPause: macroOf(p).autoPlay, macroSearchTitle: !!p.macroSearchTitle,
-      macroShuffleLoop: macroOf(p).shuffleLoop,
-      macroLikeSongs: p.macroLikeSongs || '', applySongs: true, macroSongTitle: p.macroSongTitle || '',
-      applyTitle: true,
-    });
-    toast(`🎵 Makro Spotify OFF untuk ${p.name}.`);
-  } catch (err) { alert(err.message); }
-  refresh();
-}
 function macroInfo(p) {
   // Baris profil ringkas: info makro normal (ringkasan, artis, play
   // terkonfirmasi, Auto Play) tidak ditampilkan. Hanya masalah yang
