@@ -73,7 +73,9 @@
   #statsBar .hot { color:var(--warn); font-weight:700; }
   #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:center; }
   /* Banner + tombol update kuning lembut saat ada versi baru */
+  #appUpdateBtn:not(.has-update) { background:transparent; border-color:var(--line); color:var(--mut); }
   #appUpdateBtn.has-update { background:#f2c94c; border-color:#d9a514; color:#3a2e00; font-weight:700; }
+  #appUpdateBtn.has-update::after { content:' ●'; color:#b45309; }
   #appUpdateBtn.has-update:hover { background:#f7d774; }
   .cbadge { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--mut); background:transparent; white-space:nowrap; }
   .cbadge .cdot { width:6px; height:6px; border-radius:50%; background:var(--mut); opacity:.4; flex:none; }

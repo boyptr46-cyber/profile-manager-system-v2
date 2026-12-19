@@ -14,6 +14,11 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
   versi baru. Tidak ada update tetap tanpa notifikasi.
 - SERVER_VERSION 21.
 
+### Tombol update abu-abu/kuning
+- Tombol **⬆ Update aplikasi** **abu-abu** bila sudah versi terbaru,
+  **kuning** (+ titik) hanya bila ada update tersedia.
+- SERVER_VERSION 22.
+
 ### Pool ISP/DC, proxy sesuai negara, 1 proxy untuk X profil, tombol update
 - **Daftar proxy tersimpan (pool)**: panel 📦 di dialog Set proxy massal,
   terpisah grup **ISP / DC / Belum dicek**, simpan terpilih/semua, muat per

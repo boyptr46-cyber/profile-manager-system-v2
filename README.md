@@ -39,7 +39,7 @@ log server ada di `data\server.log`.
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
      dibuka + tiap 45 menit): **tidak ada update = tidak ada notifikasi**;
-     ada update = banner **kuning** `⬆ Update tersedia ke versi X` dengan tombol
+     tombolnya **abu-abu** bila sudah terbaru; ada update = tombol + banner **kuning** `⬆ Update tersedia ke versi X` dengan tombol
      **[Update sekarang] [Nanti]** (Nanti menyembunyikan banner untuk versi
      itu, muncul lagi bila ada versi lebih baru). Klik manual tombolnya
      memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
