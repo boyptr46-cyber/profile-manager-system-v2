@@ -363,16 +363,21 @@ function markMacroDone(id, sig, notFound) {
 // Backup/Restore; clone TIDAK mewarisi — akun bisa beda) supaya profil
 // berhenti tetap kelihatan status terakhirnya sesudah restart.
 // Hanya ada/tidak ada + waktu cek; email/nama akun tidak disimpan.
-const normSpotifyLogin = (v) => {
+const normLoginStatus = (v) => {
   if (!v || typeof v !== 'object' || typeof v.loggedIn !== 'boolean') return null;
   return { loggedIn: v.loggedIn, at: Number(v.at) > 0 ? Number(v.at) : 0 };
 };
+const normSpotifyLogin = normLoginStatus;
 const spotifyLoginRuntime = new Map(); // id -> { loggedIn, at } cek live terakhir
-function noteSpotifyLogin(id, loggedIn) {
-  if (typeof loggedIn !== 'boolean' || !id) return;
+const ytLoginRuntime = new Map();
+const ytmLoginRuntime = new Map();
+const LOGIN_RUNTIME = { spotifyLogin: spotifyLoginRuntime, ytLogin: ytLoginRuntime, ytmLogin: ytmLoginRuntime };
+function noteLoginStatus(id, field, loggedIn) {
+  if (typeof loggedIn !== 'boolean' || !id || !LOGIN_RUNTIME[field]) return;
   const now = Date.now();
-  const rt = spotifyLoginRuntime.get(id);
-  spotifyLoginRuntime.set(id, { loggedIn, at: now });
+  const runtime = LOGIN_RUNTIME[field];
+  const rt = runtime.get(id);
+  runtime.set(id, { loggedIn, at: now });
   // Tulis ke profiles.json hanya bila status berubah atau cek
   // terakhir sudah >10 menit, agar watcher tidak menulis file terus.
   if (rt && rt.loggedIn === loggedIn && now - rt.at < 600000) return;
@@ -380,12 +385,13 @@ function noteSpotifyLogin(id, loggedIn) {
     const list = load();
     const prof = list.find((x) => x.id === id);
     if (!prof) return;
-    const cur = normSpotifyLogin(prof.spotifyLogin);
+    const cur = normLoginStatus(prof[field]);
     if (cur && cur.loggedIn === loggedIn && now - cur.at < 600000) return;
-    prof.spotifyLogin = { loggedIn, at: now };
+    prof[field] = { loggedIn, at: now };
     save(list);
   } catch (e) { /* badge saja: gagal simpan tidak mengganggu makro */ }
 }
+const noteSpotifyLogin = (id, loggedIn) => noteLoginStatus(id, 'spotifyLogin', loggedIn);
 const noteSpotifyLoginFromState = (id, state) => {
   if (state && typeof state.loggedIn === 'boolean') noteSpotifyLogin(id, state.loggedIn);
 };
@@ -402,9 +408,11 @@ function applyMacroFields(target, body) {
     const done = normMacroDone(target.macroDone);
     if (done) target.macroDone = done; else delete target.macroDone;
   }
-  if ('spotifyLogin' in target) {
-    const sl = normSpotifyLogin(target.spotifyLogin);
-    if (sl) target.spotifyLogin = sl; else delete target.spotifyLogin;
+  for (const field of ['spotifyLogin', 'ytLogin', 'ytmLogin']) {
+    if (field in target) {
+      const sl = normLoginStatus(target[field]);
+      if (sl) target[field] = sl; else delete target[field];
+    }
   }
   return target;
 }
@@ -1728,6 +1736,55 @@ async function spotifyPageState(page) {
     return { url: page.url(), playLabel: '', playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, hasSearchInput: false, hasTrackRows: false };
   }
 }
+// Badge akun YouTube / YouTube Music: deteksi HANYA dari tab yang
+// memang sudah terbuka di domain itu. Tidak pernah membuka tab baru /
+// navigasi paksa hanya untuk cek badge (profil bisa sedang streaming
+// Spotify). Tanpa tab terkait, status = terakhir diketahui (persisten).
+const YT_URL_RE = /^https:\/\/(www\.|m\.)?youtube\.com\//i;
+const YTM_URL_RE = /^https:\/\/music\.youtube\.com\//i;
+async function youtubePageLoggedIn(page) {
+  try {
+    return await page.evaluate(() => {
+      // Avatar akun di header/nav = sudah login. Batasi ke header/nav
+      // agar avatar channel di isi halaman tidak salah terbaca.
+      const avatar = document.querySelector(
+        'ytd-masthead #avatar-btn, #masthead #avatar-btn, header #avatar-btn, '
+        + 'ytmusic-nav-bar #avatar-btn, ytmusic-nav-bar .avatar, '
+        + 'header button[aria-label*="Google Account" i], header button[aria-label*="Akun Google" i], '
+        + 'nav button[aria-label*="Google Account" i], nav button[aria-label*="Akun Google" i]');
+      if (avatar) return true;
+      // Tombol Sign in / Masuk di header/nav = belum login.
+      const els = document.querySelectorAll(
+        'ytd-masthead a, ytd-masthead button, #masthead a, #masthead button, '
+        + 'ytmusic-nav-bar a, ytmusic-nav-bar button, header a, header button, nav a, nav button');
+      for (const el of els) {
+        const t = String(el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const href = String(el.getAttribute('href') || '');
+        if (/^(sign in|masuk|login)$/i.test(t) || /accounts\.google\.com\/ServiceLogin/i.test(href)) return false;
+      }
+      return null; // loading / tidak dikenal: status lama tidak ditimpa
+    });
+  } catch (e) { return null; }
+}
+async function checkYoutubeBadges(id, ctx, st) {
+  if (!ctx || Date.now() - (st.lastYtCheckAt || 0) < 15000) return;
+  st.lastYtCheckAt = Date.now();
+  const pages = ctx.pages().filter((pg) => !pg.isClosed());
+  const ytPage = pages.find((pg) => YT_URL_RE.test(pg.url() || ''));
+  const ytmPage = pages.find((pg) => YTM_URL_RE.test(pg.url() || ''));
+  if (ytPage) noteLoginStatus(id, 'ytLogin', await youtubePageLoggedIn(ytPage));
+  if (ytmPage) noteLoginStatus(id, 'ytmLogin', await youtubePageLoggedIn(ytmPage));
+  // Halaman login Google: hanya dicatat belum login bila tujuan
+  // sesudah login (parameter continue) jelas layanan mana.
+  for (const pg of pages) {
+    const url = pg.url() || '';
+    if (!/accounts\.google\.com/i.test(url)) continue;
+    let cont = '';
+    try { cont = new URL(url).searchParams.get('continue') || ''; } catch (e) {}
+    if (/music\.youtube\.com/i.test(cont)) { if (!ytmPage) noteLoginStatus(id, 'ytmLogin', false); }
+    else if (/youtube\.com/i.test(cont)) { if (!ytPage) noteLoginStatus(id, 'ytLogin', false); }
+  }
+}
 async function dismissSpotifyOverlays(page) {
   // Banner cookie / dialog upsell bisa menutupi tombol play. Tutup hanya
   // tombol yang jelas-jelas penutup/persetujuan cookie, bukan tombol lain.
@@ -2614,6 +2671,9 @@ async function macroTick() {
       const st = macroStateOf(id);
       if (st.busy) continue; // alur makro mencatat status loginnya sendiri
       const ctx = running.get(id);
+      // Badge YouTube/YT Music dari tab yang sudah terbuka saja
+      // (throttle 15 dtk di dalam), makro OFF sekalipun.
+      await checkYoutubeBadges(id, ctx, st);
       const page = ctx && ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
       if (!page || page.isClosed()) {
         // Tab lagi di halaman login/captcha Spotify: catat belum
@@ -3154,7 +3214,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 37;
+const SERVER_VERSION = 38;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3623,6 +3683,14 @@ async function timerTick() {
 }
 setInterval(() => timerTick().catch((e) => console.error(e)), 5000);
 
+// Badge akun (Spotify/YT/YT Music): cek live terakhir bila ada,
+// selain itu status persisten terakhir; null = belum diketahui.
+const loginStatusOut = (p, field) => {
+  const rt = LOGIN_RUNTIME[field].get(p.id);
+  const saved = normLoginStatus(p[field]);
+  const cur = rt && (!saved || rt.at >= saved.at) ? rt : saved;
+  return cur ? { loggedIn: cur.loggedIn, checkedAt: cur.at ? new Date(cur.at).toISOString() : null } : null;
+};
 const withStatus = (p) => {
   const st = ramState.get(p.id);
   const guard = effectiveRamGuard(p);
@@ -3637,12 +3705,9 @@ const withStatus = (p) => {
     manualLogin: manualRunning.has(p.id),
     // Badge akun Spotify: cek live terakhir bila ada, selain itu
     // status persisten terakhir; null = belum diketahui.
-    spotifyLogin: (() => {
-      const rt = spotifyLoginRuntime.get(p.id);
-      const saved = normSpotifyLogin(p.spotifyLogin);
-      const cur = rt && (!saved || rt.at >= saved.at) ? rt : saved;
-      return cur ? { loggedIn: cur.loggedIn, checkedAt: cur.at ? new Date(cur.at).toISOString() : null } : null;
-    })(),
+    spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
+    ytLogin: loginStatusOut(p, 'ytLogin'),
+    ytmLogin: loginStatusOut(p, 'ytmLogin'),
     startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
     cookieCount: readCookies(p.id).length,
     ram: {
@@ -3726,7 +3791,7 @@ app.post('/api/profiles/clone', (req, res) => {
     const src = list.find((x) => x.id === id);
     if (!src) continue;
     const nid = crypto.randomUUID();
-    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, spotifyLogin: _sl, ...rest } = src; // clone tidak mewarisi state selesai makro / status login Spotify
+    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, spotifyLogin: _sl, ytLogin: _yt, ytmLogin: _ytm, ...rest } = src; // clone tidak mewarisi state selesai makro / status login
     made.push({ ...rest, requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
     if (!running.has(id) && fs.existsSync(from)) {

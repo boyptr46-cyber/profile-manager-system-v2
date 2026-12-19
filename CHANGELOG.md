@@ -5,6 +5,25 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Badge akun YouTube & YouTube Music per profil
+- Di sebelah nama profil kini ada tiga badge kecil sebaris badge
+  negara: **🎧** Spotify, **▶ YT** YouTube, **♪ YTM** YouTube
+  Music. Hijau lembut = akun terdeteksi sudah login, oranye lembut =
+  belum login, abu-abu = belum diketahui; arahkan kursor ke badge
+  untuk nama layanan + waktu cek terakhir. Bar statistik menampilkan
+  ringkasan login/belum ketiganya (`🎧 x/y ▶ x/y ♪ x/y`).
+- Deteksi YouTube/YT Music hanya dari tab yang memang sudah terbuka
+  di domain itu pada profil berjalan (cek ringan tiap 15 detik, makro
+  OFF sekalipun). Aplikasi tidak membuka tab baru / navigasi paksa
+  hanya untuk cek badge, jadi profil yang tidak pernah membuka
+  YouTube badge-nya tetap belum diketahui sampai tab YouTube/YT
+  Music dibuka sekali di profil itu.
+- Status terakhir disimpan persisten per profil (ikut
+  Backup/Restore, clone mulai dari belum diketahui), jadi profil
+  berhenti tetap kelihatan. Email/nama akun tidak
+  ditampilkan/disimpan.
+- SERVER_VERSION 38.
+
 ### Badge akun Spotify per profil
 - Di sebelah nama profil (sebaris badge negara) kini ada badge
   kecil: **🎧 Login**
