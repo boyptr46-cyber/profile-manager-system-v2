@@ -2727,7 +2727,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 16;
+const SERVER_VERSION = 17;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();

@@ -5,6 +5,21 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Tombol hapus negara untuk negara kosong
+- Negara yang tidak dipakai (0 profil) sekarang punya tombol
+  **✕** di pill negara dan **🗑 Hapus negara** di judul grupnya,
+  dengan konfirmasi Bahasa Indonesia. Menghapus negara hanya
+  membuang labelnya dari daftar — **profil tidak pernah ikut
+  terhapus**.
+- Negara yang masih ada profilnya tidak menampilkan tombol
+  hapus; pindahkan profilnya dulu lewat aksi massal
+  **Pindah negara**, setelah kosong tombolnya muncul.
+- Daftar negara tersimpan lama dinormalisasi + didedupe saat
+  dashboard dibuka (mis. `sweeden` + `SE` jadi satu `SE`);
+  negara kosong yang tidak dipin memang tidak tersimpan, jadi
+  label lama hilang sendiri setelah normalisasi/pindah.
+- SERVER_VERSION 17.
+
 ### Normalisasi negara menyeluruh (tidak berceceran lagi)
 - Varian nama/typo negara otomatis disamakan ke kode ISO 2 huruf
   di server saat **load, save, restore, dan Pindah negara**:

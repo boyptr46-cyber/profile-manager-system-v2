@@ -89,6 +89,8 @@
   .cpill:hover { background:var(--hover); transform:translateY(-1px); }
   .cpill.active { background:linear-gradient(135deg,var(--acc),var(--acc2)); border-color:transparent; color:#fff; }
   .cpill .cnum { font-size:11px; padding:1px 6px; border-radius:999px; background:rgba(255,255,255,.14); }
+  .cpill .cdel { display:inline-grid; place-items:center; width:16px; height:16px; margin-left:1px; border-radius:50%; font-size:10px; line-height:1; color:var(--mut); }
+  .cpill .cdel:hover { background:color-mix(in srgb,var(--bad) 22%,transparent); color:var(--bad); }
   .cpill:not(.active) .cnum { background:var(--hover); color:var(--mut); }
   .cg { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:14px; box-shadow:0 6px 24px rgba(0,0,0,.15); }
   .cg-hdr { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:11px 16px; background:var(--bg2); border-bottom:1px solid var(--line); cursor:pointer; user-select:none; }
@@ -831,7 +833,11 @@ async function pollStats() {
 setInterval(pollStats, 4000);
 
 let pinnedCountries = (() => { try { return JSON.parse(localStorage.getItem('pm-countries') || '[]'); } catch (e) { return []; } })();
+// Negara tersimpan lama dinormalisasi + didedupe (mis. "sweeden" dan "SE" jadi satu SE),
+// supaya label negara lama tidak berceceran. Negara kosong yang tidak dipin tidak tersimpan.
+pinnedCountries = [...new Set(pinnedCountries.map(normCountry).filter(Boolean))];
 const savePinned = () => localStorage.setItem('pm-countries', JSON.stringify(pinnedCountries));
+savePinned();
 const collapsedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem('pm-collapsed') || '[]'); } catch (e) { return []; } })());
 const saveCollapsed = () => localStorage.setItem('pm-collapsed', JSON.stringify([...collapsedGroups]));
 let activeCountry = localStorage.getItem('pm-country-filter') || 'ALL';
@@ -848,11 +854,23 @@ function toggleGroup(code) {
   saveCollapsed();
   renderDashboard();
 }
+// Hapus negara HANYA bila kosong (0 profil): profil tidak pernah ikut terhapus.
+// Negara yang masih ada profilnya tidak bisa dihapus dari sini — pindahkan
+// profilnya dulu lewat aksi massal Pindah negara.
 function removePinnedCountry(code) {
-  pinnedCountries = pinnedCountries.filter((c) => c !== code);
+  const c = normCountry(code);
+  const count = profiles.filter((p) => profileCountry(p) === c).length;
+  if (count > 0) {
+    alert(`Negara ${countryName(c)} masih punya ${count} profil, jadi tidak bisa dihapus.\n\nPindahkan profilnya dulu lewat aksi massal "Pindah negara", setelah kosong tombol hapus negara akan muncul. Profil tidak akan ikut terhapus.`);
+    return;
+  }
+  if (!confirm(`Hapus negara ${countryName(c)} dari daftar?\n\nNegara ini kosong (0 profil), jadi tidak ada profil yang terhapus. Kamu bisa menambahkannya lagi lewat tombol + Negara.`)) return;
+  pinnedCountries = pinnedCountries.filter((x) => normCountry(x) !== c);
   savePinned();
-  if (activeCountry === code) { activeCountry = 'ALL'; localStorage.setItem('pm-country-filter', 'ALL'); }
+  collapsedGroups.delete(c); saveCollapsed();
+  if (activeCountry === c) { activeCountry = 'ALL'; localStorage.setItem('pm-country-filter', 'ALL'); }
   renderDashboard();
+  toast(`🗑 Negara ${countryName(c)} dihapus dari daftar.`);
 }
 function newProfileIn(code) {
   pendingCountry = code || '';
@@ -887,8 +905,7 @@ function addCountryDlg() {
     const v = e.target.dataset && e.target.dataset.v;
     if (v == null) return;
     if (v === '1') {
-      let code = d.querySelector('#acCustom').value.trim() || d.querySelector('#acSel').value;
-      if (/^[a-z]{2}$/i.test(code)) code = code.toUpperCase();
+      let code = normCountry(d.querySelector('#acCustom').value.trim() || d.querySelector('#acSel').value);
       if (code) {
         if (!pinnedCountries.includes(code)) { pinnedCountries.push(code); savePinned(); }
         collapsedGroups.delete(code); saveCollapsed();
@@ -974,7 +991,7 @@ function renderDashboard() {
   $('#countryBar').innerHTML =
     `<button type="button" class="cpill ${activeCountry === 'ALL' ? 'active' : ''}" onclick="setCountryFilter('ALL')">📋 Semua <span class="cnum">${profiles.length}</span></button>` +
     keys.map((k) => { const items = map.get(k), act = items.filter(isActiveProfile).length;
-      return `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''} ${act ? 'has-active' : ''}" style="--cc:${countryColor(k)}" title="${esc(countryName(k))}: ${act} aktif dari ${items.length} profil" onclick="setCountryFilter(${esc(JSON.stringify(k))})"><span class="cdot"></span>${esc(countryName(k))} <span class="cnum">${act ? act + '/' : ''}${items.length}</span></button>`; }).join('') +
+      return `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''} ${act ? 'has-active' : ''}" style="--cc:${countryColor(k)}" title="${esc(countryName(k))}: ${act} aktif dari ${items.length} profil" onclick="setCountryFilter(${esc(JSON.stringify(k))})"><span class="cdot"></span>${esc(countryName(k))} <span class="cnum">${act ? act + '/' : ''}${items.length}</span>${!items.length ? `<span class="cdel" title="Hapus negara ${esc(countryName(k))} (kosong, 0 profil)" onclick="event.stopPropagation();removePinnedCountry(${esc(JSON.stringify(k))})">✕</span>` : ''}</button>`; }).join('') +
     `<button type="button" class="cpill" onclick="addCountryDlg()">+ Negara</button>`;
 
   const box = $('#groups');
@@ -999,7 +1016,7 @@ function renderDashboard() {
           </div>
           <div class="cg-acts" onclick="event.stopPropagation()">
             <button onclick="newProfileIn(${kArg})">+ Buat Profil</button>
-            ${!items.length && pinnedCountries.includes(k) ? `<button class="sec" title="Hapus grup kosong" onclick="removePinnedCountry(${kArg})">✕</button>` : ''}
+            ${!items.length ? `<button class="sec" title="Hapus negara ini dari daftar (kosong, 0 profil — profil tidak terhapus)" onclick="removePinnedCountry(${kArg})">🗑 Hapus negara</button>` : ''}
           </div>
         </div>
         <div class="cg-body">

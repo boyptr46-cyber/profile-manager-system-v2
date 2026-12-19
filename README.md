@@ -125,6 +125,11 @@ Edge/browser lain:
   statistik, dan rotasi menyatu (mis. `SE 9` + `sweeden 10` = `SE 19`)
   dan data lama tersimpan sebagai kode ISO. Aksi massal **Pindah
   negara** tetap tersedia untuk koreksi manual.
+- Negara kosong (0 profil) bisa dihapus dari daftar lewat tombol
+  **✕** di pill-nya atau **🗑 Hapus negara** di judul grup (dengan
+  konfirmasi); profil tidak pernah ikut terhapus. Negara yang
+  masih ada profilnya tidak bisa dihapus sebelum profilnya
+  dipindahkan.
 
 ## Auto refresh dashboard
 
