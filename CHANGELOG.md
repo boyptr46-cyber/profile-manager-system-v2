@@ -5,6 +5,25 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro tidak bengong sesudah follow: tiap tahap ada batas waktu
+- Perbaikan bug makro berhenti di halaman artis sesudah follow dan
+  tidak lanjut mencari list lagu. Penyebabnya satu tahap makro
+  (buka artis/follow/cek halaman) bisa menggantung tanpa batas saat
+  halaman/proxy lambat, sehingga tahap berikutnya tidak pernah
+  mulai.
+- Sekarang tiap tahap makro punya batas waktu: buka artis, follow,
+  like lagu teratas, baca Liked Songs, cari tiap lagu di list,
+  play, dan shuffle/looping. Tahap yang timeout/gagal dicatat
+  sebagai masalah di status profil, lalu makro TETAP lanjut ke
+  tahap berikutnya — follow gagal/tidak terverifikasi tetap lanjut
+  cari list lagu, like yang belum, lalu play Liked Songs.
+- Status profil menunjukkan tahap yang sedang jalan (membuka artis,
+  follow selesai lanjut cek Liked Songs, mencari lagu, lanjut
+  play), jadi tidak terlihat bengong tanpa keterangan.
+- Tetap idempoten: tidak pernah unfollow/unlike, yang sudah
+  follow/like dilewati. Tahap yang timeout tidak ditandai selesai,
+  jadi dicoba lagi pada jalan berikutnya.
+
 ### Makro Global setara semua setting, sub menu Makro tidak kosong lagi
 - Simpan 🎵 Makro Global kini berlaku ke SEMUA profil (tombol
   "Terapkan ke semua" dihapus, Simpan saja cukup) dan nilainya ditulis
