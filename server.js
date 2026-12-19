@@ -3582,7 +3582,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 46;
+const SERVER_VERSION = 47;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -4441,14 +4441,16 @@ const normalizeCountries = (list) => {
 app.post('/api/profiles/country', (req, res) => {
   const ids = new Set(idsOf(req)), list = load();
   const country = normCountry(req.body && req.body.country);
-  let updated = 0;
+  // Kembalikan ID yang berhasil dipindah supaya dashboard bisa melepas
+  // ceklisnya; ID yang tidak ketemu (gagal) tetap terceklis.
+  const updatedIds = [];
   for (const p of list) {
     if (!ids.has(p.id)) continue;
     p.country = country;
-    updated++;
+    updatedIds.push(p.id);
   }
   save(list);
-  res.json({ updated });
+  res.json({ updated: updatedIds.length, updatedIds });
 });
 
 const normStartUrl = (raw) => {

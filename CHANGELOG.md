@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Ceklis lepas otomatis sesudah Pindah negara
+- Sesudah aksi massal Pindah negara berhasil, ceklis profil yang
+  baru dipindah dilepas otomatis dan hitungan "profil dipilih"
+  serta tombol aksi massal langsung menyesuaikan. Alur filter
+  negara → ceklis semua → pindah ke negara lain kini berakhir
+  tanpa ada yang terceklis. Profil yang gagal dipindah tetap
+  terceklis supaya kelihatan.
+- SERVER_VERSION 47.
+
 ### Validasi login Spotify dengan bukti halaman akun
 - Login Spotify kini divalidasi berlapis: tautan profil pengguna
   (/user/…) di header/nav/menu akun = bukti login. Bila tampilan

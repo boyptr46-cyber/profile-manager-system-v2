@@ -1174,6 +1174,13 @@ function countryDlg(ids) {
     if (v !== '1') return;
     try {
       const r = await api('/api/profiles/country', 'POST', { ids, country });
+      // Sesudah pindah negara, ceklis profil yang berhasil dipindah
+      // dilepas otomatis (filter negara → ceklis semua → pindah →
+      // tidak ada lagi yang terceklis). Yang gagal tetap terceklis.
+      const moved = Array.isArray(r.updatedIds) ? r.updatedIds
+        : (r.updated === ids.length ? ids : []);
+      for (const id of moved) selected.delete(id);
+      updateSel();
       if (country) { collapsedGroups.delete(country); saveCollapsed(); }
       toast(`✅ ${r.updated} profil dipindahkan ke ${country ? countryTitle(country) : 'Otomatis'}.`);
     } catch (err) { alert(err.message); }
