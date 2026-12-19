@@ -1070,6 +1070,66 @@ async function checkProxy(p, deep, smart) {
   throw lastErr || new Error('Cek proxy gagal');
 }
 
+// Cek manual dari UI: uji HTTP dan SOCKS5 sekaligus (paralel) agar ms
+// keduanya tampil untuk dibandingkan. Protokol terpilih menentukan hasil:
+// - Otomatis: yang berhasil & tercepat dipakai (ditandai di UI).
+// - HTTP/SOCKS5 dipilih manual: protokol itu yang menentukan berhasil/gagal
+//   (semantik lama dipertahankan); protokol lain hanya info pembanding.
+// Urutan user/pass tertukar tetap dicoba per protokol bila percobaan pertama
+// gagal. Password tidak pernah dikembalikan.
+async function checkProxyBoth(p) {
+  const n = normalizeProxyFields(p);
+  if (!n.proxyServer) return checkProxy(p, true);
+  const orders = n.proxyUsername && n.proxyPassword
+    ? [{ user: n.proxyUsername, pass: n.proxyPassword, swapped: false }, { user: n.proxyPassword, pass: n.proxyUsername, swapped: true }]
+    : [{ user: n.proxyUsername, pass: n.proxyPassword, swapped: false }];
+  async function tryProtocol(protocol) {
+    let lastErr = null;
+    for (const ord of orders) {
+      const t0 = Date.now();
+      let cleanup = async () => {};
+      try {
+        const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
+        cleanup = r.cleanup;
+        const geo = await Promise.race([
+          detectGeo(r.proxy, true, true),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy')), 20000)),
+        ]);
+        return { ok: true, ms: Date.now() - t0, protocol, swapped: ord.swapped, username: ord.user, ...geo };
+      } catch (e) { lastErr = e; } finally { await cleanup(); }
+    }
+    return { ok: false, protocol, error: String((lastErr && lastErr.message) || 'gagal').split('\n')[0] };
+  }
+  const [http, socks5] = await Promise.all([tryProtocol('http'), tryProtocol('socks5')]);
+  const protocols = {
+    http: http.ok ? { ok: true, ms: http.ms } : { ok: false, error: http.error },
+    socks5: socks5.ok ? { ok: true, ms: socks5.ms } : { ok: false, error: socks5.error },
+  };
+  const selected = n.proxyProtocol === 'auto' ? null : n.proxyProtocol;
+  const byProto = { http, socks5 };
+  let chosen = null;
+  if (selected) chosen = byProto[selected].ok ? byProto[selected] : null;
+  else chosen = [http, socks5].filter((x) => x.ok).sort((a, b) => a.ms - b.ms)[0] || null;
+  const anyOk = [http, socks5].find((x) => x.ok) || null;
+  const base = { protocols, selected: selected || 'auto', host: n.host, port: n.port };
+  if (!chosen) {
+    const errSrc = selected ? byProto[selected] : http;
+    return {
+      ...base, ok: false,
+      ...(anyOk ? { ip: anyOk.ip, country: anyOk.country, city: anyOk.city, ipType: anyOk.ipType } : {}),
+      error: (selected && anyOk
+        ? `${selected.toUpperCase()} gagal, tapi ${anyOk.protocol.toUpperCase()} berhasil (${anyOk.ms} ms) — ganti pilihan protokol ke ${anyOk.protocol.toUpperCase()} atau Otomatis`
+        : errSrc.error),
+    };
+  }
+  return {
+    ...base, ok: true, ms: chosen.ms, protocol: chosen.protocol,
+    swapped: chosen.swapped, username: chosen.username,
+    ip: chosen.ip, country: chosen.country, city: chosen.city, lat: chosen.lat,
+    lon: chosen.lon, timezone: chosen.timezone, isp: chosen.isp, ipType: chosen.ipType,
+  };
+}
+
 // ---------- Cookies per profil (cadangan di luar folder Chromium) ----------
 // Folder profil Chromium sudah menyimpan cookie "persisten", tapi cookie sesi (tanpa tanggal kedaluwarsa)
 // hilang saat browser ditutup. Kita simpan semuanya ke data/cookies/<id>.json dan pulihkan saat Start.
@@ -2666,7 +2726,7 @@ app.use(express.text({ type: ['text/plain'], limit: '10mb' }));
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR });
-const SERVER_VERSION = 12;
+const SERVER_VERSION = 14;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 app.get('/api/browsers', (req, res) => {
   const st = loadSettings();
@@ -2722,7 +2782,7 @@ app.post('/api/proxy/check', async (req, res) => {
     const parsed = b.raw ? parseProxyInput(b.raw, b.protocol)
       : normalizeProxyFields({ proxyServer: b.proxyServer, proxyUsername: b.proxyUsername, proxyPassword: b.proxyPassword, proxyProtocol: b.protocol });
     if (!parsed || !parsed.proxyServer) return res.json({ ok: false, error: 'Proxy kosong' });
-    res.json(await checkProxy(parsed, true, true));
+    res.json(await checkProxyBoth(parsed));
   } catch (e) {
     res.json({ ok: false, error: String(e.message || e).split('\n')[0] });
   }
@@ -2739,13 +2799,13 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
       const i = idx++;
       try {
         const parsed = parseProxyInput(lines[i], protocol);
-        results[i] = { index: i, ...(await checkProxy(parsed, true, true)) };
+        results[i] = { index: i, ...(await checkProxyBoth(parsed)) };
       } catch (e) {
         results[i] = { index: i, ok: false, error: String(e.message || e).split('\n')[0] };
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(5, lines.length || 1) }, worker));
+  await Promise.all(Array.from({ length: Math.min(4, lines.length || 1) }, worker));
   res.json({ results });
 });
 app.use(express.static(path.join(__dirname, 'public')));

@@ -5,6 +5,37 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Cek proxy tampil ms HTTP + SOCKS5 sekaligus
+- Cek proxy (dialog **Set proxy massal** dan Edit Profil) sekarang
+  menguji **HTTP dan SOCKS5 paralel** dan menampilkan ms keduanya
+  satu baris: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG  DC
+  host:port`. Protokol yang gagal tampil ❌ di protokol itu saja.
+- ⚡ = protokol terpakai: **Otomatis** memakai yang berhasil &
+  tercepat; pilihan manual HTTP/SOCKS5 tetap menentukan
+  berhasil/gagal (yang lain hanya pembanding, dan bila yang dipilih
+  gagal tapi satunya berhasil, pesan menyarankan ganti protokol).
+  Proxy gagal tetap tidak disimpan tanpa persetujuan.
+- Ringkasan rata-rata ms dihitung dari protokol terpakai.
+  Cek massal 4 proxy sekaligus (tiap proxy 2 protokol paralel).
+- SERVER_VERSION 14.
+
+### Hasil cek proxy lebih rapi + tombol dialog di atas
+- Dialog **Set proxy massal**: hasil cek ms sekarang ringkasan
+  (`✅ 4 berhasil • ❌ 0 gagal • rata-rata 783 ms`) + satu baris
+  rapi per proxy tanpa wrap: status, nomor, ms (kanan, berwarna
+  hijau <500 / kuning 500–1000 / oranye >1000, ⚡ tercepat),
+  bendera+kode negara, DC/ISP, protokol, host:port. IP tidak
+  lagi dobel; yang gagal tampil ❌ + alasan singkat. Urutan
+  tetap sesuai input (menentukan pembagian), username/password
+  tidak ditampilkan.
+- Tombol **Batal / Cek ms / Terapkan** sekarang juga di **atas
+  dialog** sebelah judul, header & footer tetap, isi dialog
+  scroll sendiri — tidak perlu scroll untuk menyimpan. Dialog
+  **Edit Profil** juga dapat tombol **Simpan** di header.
+- Hasil cek proxy satu profil (Edit Profil) ikut dirapikan.
+- SERVER_VERSION 13.
+
+
 ### Statistik kecil dashboard + warna negara aktif
 - Bar kecil (huruf ±11,5px) di atas dashboard: `Profil aktif:
   12/91 • CPU 45% • RAM 62% (12,4/20,0 GB)` + chip hitungan

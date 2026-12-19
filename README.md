@@ -216,17 +216,26 @@ mengenali mana host:port dan mana username/password:
   tab, spasi, atau pipa. Format yang tidak dikenali ditolak dengan pesan jelas.
 
 Di Edit Profil → Proxy & Jaringan ada pilihan protokol **HTTP / SOCKS5 /
-Otomatis** (Otomatis mencoba HTTP lalu SOCKS5 saat cek dan menyimpan yang
-berhasil; teks copas yang mengandung `socks5://` otomatis memilih SOCKS5).
-Hasil parse terdeteksi (host, port, username, password tersamar) tampil di
-bawah kolom sebelum disimpan. Cek menampilkan latensi **ms**, IP keluar,
-negara/kota, ISP/DC, dan protokol yang berhasil.
+Otomatis** (teks copas yang mengandung `socks5://` otomatis memilih
+SOCKS5). Hasil parse terdeteksi (host, port, username, password tersamar)
+tampil di bawah kolom sebelum disimpan. Cek menguji **HTTP dan SOCKS5
+sekaligus** dan menampilkan ms keduanya, mis. `HTTP 630 ms ⚡ · SOCKS5
+850 ms`, plus IP keluar, negara/kota, dan ISP/DC. ⚡ = protokol yang
+dipakai: pada **Otomatis** yang berhasil & tercepat; bila HTTP/SOCKS5
+dipilih manual, protokol itu yang menentukan berhasil/gagal dan yang lain
+hanya pembanding (gagal di satu protokol tampil ❌ di protokol itu saja).
 
 **Set proxy massal** (Aksi Massal): tempel banyak baris proxy, pilih protokol,
 klik **Cek ms** untuk melihat hasil per baris, atau langsung **Terapkan** —
 aplikasi mengecek dulu, membagi proxy berurutan ke profil terpilih (satu proxy
 untuk semua bila hanya satu baris), dan proxy yang gagal cek tidak disimpan
-tanpa persetujuan. Password proxy tetap terenkripsi at-rest dan tidak pernah
+tanpa persetujuan. Tombol **Batal / Cek ms / Terapkan** ada di **atas dialog**
+(sebelah judul) dan di bawah, selalu kelihatan tanpa scroll. Hasil cek tampil
+rapi satu baris per proxy: `✅ #1  HTTP 630 ms ⚡  SOCKS5 850 ms  🇸🇬 SG
+DC  host:port` (ms kedua protokol berwarna: hijau <500, kuning 500–1000,
+oranye >1000; ⚡ = protokol terpakai, garis hijau = proxy tercepat),
+dengan ringkasan berhasil/gagal/rata-rata ms protokol terpakai di atasnya; urutan hasil tetap
+sesuai urutan input dan username/password proxy tidak ditampilkan. Password proxy tetap terenkripsi at-rest dan tidak pernah
 ditampilkan plaintext. Proxy lama tanpa pilihan protokol dianggap HTTP.
 
 **Pengaman wajib proxy (anti bocor IP):** ceklis **🛡 Wajib proxy** di Edit

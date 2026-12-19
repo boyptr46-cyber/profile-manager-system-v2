@@ -126,6 +126,36 @@
     .edlg-pane { grid-template-columns:1fr; }
     .edlg-nav button { padding:8px 10px; font-size:12.5px; }
   }
+  /* Hasil cek proxy massal: satu baris rapi per proxy */
+  #dlgProxy { width:620px; padding:0; overflow:hidden; }
+  #pxForm { display:flex; flex-direction:column; max-height:92vh; }
+  .px-hdr { flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 18px; background:var(--bg2); border-bottom:1px solid var(--line); }
+  #pxTitle { font-weight:600; font-size:15px; }
+  .px-acts { display:flex; gap:6px; align-items:center; }
+  .px-acts button { padding:6px 12px; }
+  .px-body { overflow-y:auto; padding:16px 18px; display:grid; grid-template-columns:1fr 1fr; gap:12px; align-content:start; scrollbar-width:thin; }
+  #pxResults { grid-column:1/-1; font-size:12px; }
+  #pxResults:empty { display:none; }
+  .px-sum { display:flex; gap:6px 14px; flex-wrap:wrap; align-items:center; font-weight:600; color:var(--txt); padding:2px 2px 7px; font-variant-numeric:tabular-nums; }
+  .px-sum .ok { color:var(--ok); } .px-sum .bad { color:var(--bad); } .px-sum .avg { color:var(--mut); font-weight:500; }
+  .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:196px; scrollbar-width:thin; background:var(--bg); }
+  .px-row { display:grid; grid-template-columns:20px 34px 128px 140px 62px 46px minmax(0,1fr); gap:8px; align-items:center; padding:5px 10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .px-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
+  .px-row:hover { background:var(--hover); }
+  .px-row + .px-row { border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent); }
+  .px-row.fast { box-shadow:inset 3px 0 0 var(--ok); }
+  .px-num { color:var(--mut); font-weight:600; }
+  .px-ms { text-align:right; font-weight:700; }
+  .px-ms.good { color:var(--ok); } .px-ms.mid { color:var(--warn); } .px-ms.slow { color:#f97316; }
+  .px-pms { color:var(--mut); } .px-pms b { font-weight:700; }
+  .px-pms.chosen { color:var(--txt); } .px-pms .bad { color:var(--bad); font-weight:600; }
+  .px-cc { font-weight:600; } .px-type { color:var(--mut); font-size:11px; font-weight:600; }
+  .px-proto { color:var(--mut); font-size:11px; font-weight:600; }
+  .px-host { color:var(--mut); overflow:hidden; text-overflow:ellipsis; font-family:Consolas,monospace; font-size:11.5px; }
+  .px-err { grid-column:3/-1; color:var(--bad); overflow:hidden; text-overflow:ellipsis; }
+  .px-assign { color:var(--mut); font-size:11px; padding:6px 2px 0; line-height:1.5; }
+  .px-msg { color:var(--mut); padding:2px; }
+  #dlgProxy .px-ftr { flex:none; margin:0; padding:11px 18px; background:var(--bg2); border-top:1px solid var(--line); }
   /* ---- 5 Opsi Tata Letak Dashboard ---- */
   /* 2. Ringkas (Compact) */
   [data-layout="compact"] th, [data-layout="compact"] td { padding:6px 10px; font-size:12.5px; }
@@ -291,7 +321,7 @@
   <form id="form">
     <div class="edlg-hdr">
       <div class="edlg-title"><span id="dlgTitle">Edit Profil</span><span id="dlgSub" class="mut" style="font-weight:400"></span></div>
-      <button type="button" class="sec" id="dlgClose" style="padding:4px 9px">✕</button>
+      <span style="display:flex;gap:6px;align-items:center;flex:none"><button type="submit" style="padding:6px 14px">Simpan</button><button type="button" class="sec" id="dlgClose" style="padding:4px 9px">✕</button></span>
     </div>
 
     <div class="edlg-body">
@@ -463,9 +493,13 @@
   </form>
 </dialog>
 
-<dialog id="dlgProxy" style="width:540px">
+<dialog id="dlgProxy">
   <form id="pxForm" onsubmit="return false">
-    <h3 id="pxTitle">Set proxy</h3>
+    <div class="px-hdr">
+      <span id="pxTitle">Set proxy</span>
+      <span class="px-acts"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></span>
+    </div>
+    <div class="px-body">
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="pxDirect"> Direct — hapus proxy (tanpa proxy)</label>
     <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="pxRequireProxy" checked style="margin-top:3px"><span>🛡 Wajib proxy untuk profil terpilih<div class="mut">ON = Start diblokir selama proxy kosong (anti bocor IP). Kalau memilih Direct di atas, hilangkan ceklis ini bila profilnya memang boleh jalan tanpa proxy.</div></span></label>
     <label class="full" id="pxBox">Daftar proxy (satu per baris)
@@ -478,8 +512,9 @@
       <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
     </div>
     <div class="note">1 proxy → dipakai semua profil terpilih. Beberapa proxy → dibagi berurutan ke profil terpilih (berulang jika kurang). Terapkan akan mengecek ms tiap proxy dulu; yang gagal tidak disimpan tanpa persetujuanmu.</div>
-    <div id="pxResults" class="mut" style="font-size:12px;white-space:pre-line;max-height:180px;overflow:auto"></div>
-    <div class="row"><button type="button" class="sec" id="pxCancel">Batal</button><button type="button" class="sec" id="pxCheck">🔍 Cek ms</button><button type="button" id="pxOk">Terapkan</button></div>
+    <div id="pxResults"></div>
+    </div>
+    <div class="row px-ftr"><button type="button" class="sec" data-px="cancel">Batal</button><button type="button" class="sec" data-px="check">🔍 Cek ms</button><button type="button" data-px="ok">Terapkan</button></div>
   </form>
 </dialog>
 
@@ -1693,12 +1728,22 @@ function applyCheckResult(px, r) {
   }
   return out;
 }
+function protoMsText(r) {
+  if (!r.protocols) return r.ms != null ? `${r.ms} ms` : '';
+  const one = (name, x) => {
+    const label = name === 'http' ? 'HTTP' : 'SOCKS5';
+    if (!x || !x.ok) return `${label} ❌`;
+    const chosen = r.ok && r.protocol === name;
+    return `${label} ${x.ms} ms${chosen ? ' ⚡' : ''}`;
+  };
+  return `${one('http', r.protocols.http)} · ${one('socks5', r.protocols.socks5)}`;
+}
 function showResult(r) {
   const el = $('#proxyResult');
   el.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
   el.textContent = r.ok
-    ? `✅ OK · ${r.ms} ms · IP ${r.ip} · ${r.city || '?'}, ${r.country || '?'}${r.ipType ? ' · ' + r.ipType : ''}${r.protocol ? ' · ' + r.protocol.toUpperCase() : ''}${r.swapped ? ' · urutan user/pass tertukar (sudah dibetulkan)' : ''}`
-    : `❌ ${r.error}`;
+    ? `✅ ${protoMsText(r)} · ${flag(r.country)} ${r.country || '?'}${r.city ? ' ' + r.city : ''}${r.ipType ? ' · ' + r.ipType : ''} · IP ${r.ip}${r.swapped ? ' · user/pass tertukar (dibetulkan)' : ''}`
+    : `❌ ${r.protocols ? protoMsText(r) + ' · ' : ''}${r.error}`;
 }
 const runProxyCheck = (px) => px
   ? api('/api/proxy/check', 'POST', { raw: $('#proxyLine').value, protocol: protoOf('proxyProtoUi') })
@@ -1724,45 +1769,82 @@ function pxAssignNames(n) {
   const names = [...selected].map((id) => (profiles.find((p) => p.id === id) || {}).name || id);
   return names.map((nm, i) => `${nm} ← proxy #${(i % n) + 1}`);
 }
+// Hasil cek proxy massal: ringkasan + satu baris rapi per proxy
+// (urutan tetap sesuai input karena menentukan pembagian ke profil).
+// Username/password proxy tidak pernah ditampilkan.
+function renderPxResults(results, parsed) {
+  const ok = results.filter((x) => x.ok);
+  const avg = ok.length ? Math.round(ok.reduce((a, x) => a + (x.ms || 0), 0) / ok.length) : 0;
+  const fastest = ok.length ? Math.min(...ok.map((x) => x.ms || Infinity)) : null;
+  const msCls = (ms) => ms < 500 ? 'good' : ms <= 1000 ? 'mid' : 'slow';
+  const pCell = (x, name) => {
+    const label = name === 'http' ? 'HTTP' : 'SOCKS5';
+    const pr = x.protocols && x.protocols[name];
+    if (!pr) return `<span class="px-pms">${label} —</span>`;
+    if (!pr.ok) return `<span class="px-pms" title="${esc(pr.error || 'gagal')}">${label} <span class="bad">❌</span></span>`;
+    const chosen = x.ok && x.protocol === name;
+    return `<span class="px-pms${chosen ? ' chosen' : ''}">${label} <b class="px-ms ${msCls(pr.ms)}">${pr.ms} ms</b>${chosen ? ' ⚡' : ''}</span>`;
+  };
+  const rows = results.map((x, i) => {
+    const host = x.host || (parsed[i] && parsed[i].host) || '';
+    const port = x.port || (parsed[i] && parsed[i].port) || '';
+    const hp = host ? `${host}${port ? ':' + port : ''}` : '';
+    const cc = (x.country || '?').toUpperCase();
+    const tip = [x.ok ? '' : (x.error || 'gagal'), x.city, x.ip ? 'IP ' + x.ip : '', x.swapped ? 'user/pass tertukar (dibetulkan)' : ''].filter(Boolean).join(' · ');
+    return `<div class="px-row${x.ok && x.ms === fastest && ok.length > 1 ? ' fast' : ''}" title="${esc(tip)}">`
+      + `<span>${x.ok ? '✅' : '❌'}</span><span class="px-num">#${i + 1}</span>`
+      + pCell(x, 'http') + pCell(x, 'socks5')
+      + `<span class="px-cc">${x.country ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
+      + `<span class="px-type">${esc(x.ipType || '—')}</span>`
+      + `<span class="px-host">${esc(hp)}</span></div>`;
+  }).join('');
+  $('#pxResults').innerHTML =
+    `<div class="px-sum"><span class="ok">✅ ${ok.length} berhasil</span>`
+    + `<span class="${results.length - ok.length ? 'bad' : 'avg'}">❌ ${results.length - ok.length} gagal</span>`
+    + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '') + `</div>`
+    + `<div class="px-list">${rows}</div>`
+    + `<div class="px-assign">Pembagian: ${pxAssignNames(results.length).map(esc).join(' · ')}</div>`;
+}
+function pxMsg(html) { $('#pxResults').innerHTML = `<div class="px-msg">${html}</div>`; }
 async function pxCheckAll() {
   const lines = pxLines();
   if (!lines.length) throw new Error('Isi minimal satu proxy');
   const parsed = lines.map((l) => parseProxy(l, protoOf('pxProtoUi'))); // validasi format dulu
   const r = await api('/api/proxy/check-bulk', 'POST', { lines, protocol: protoOf('pxProtoUi') });
   pxLastCheck = { lines, parsed, results: r.results };
-  const names = pxAssignNames(lines.length);
-  $('#pxResults').textContent = r.results.map((x, i) => x.ok
-    ? `✅ #${i + 1} ${x.host}:${x.port} · ${x.ms} ms · IP ${x.ip} · ${x.city || '?'}, ${x.country || '?'}${x.ipType ? ' · ' + x.ipType : ''} · ${x.protocol.toUpperCase()}${x.swapped ? ' · user/pass tertukar (dibetulkan)' : ''}`
-    : `❌ #${i + 1} gagal: ${x.error}`).join('\n') + '\nPembagian: ' + names.join(' · ');
+  renderPxResults(r.results, parsed);
   return pxLastCheck;
 }
 function openProxyDlg() {
   $('#pxTitle').textContent = `Set proxy untuk ${selected.size} profil`;
-  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true; $('#pxResults').textContent = ''; pxLastCheck = null;
-  $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex'; $('#pxCheck').style.display = '';
+  $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true; $('#pxResults').innerHTML = ''; pxLastCheck = null;
+  $('#pxBox').style.display = ''; $('#pxProtoRow').style.display = 'flex'; pxCheckBtns().forEach((b) => b.style.display = '');
   $('#dlgProxy').showModal();
 }
 $('#pxDirect').onchange = (e) => {
   $('#pxBox').style.display = e.target.checked ? 'none' : '';
   $('#pxProtoRow').style.display = e.target.checked ? 'none' : 'flex';
-  $('#pxCheck').style.display = e.target.checked ? 'none' : '';
-  $('#pxResults').textContent = '';
+  pxCheckBtns().forEach((b) => b.style.display = e.target.checked ? 'none' : '');
+  $('#pxResults').innerHTML = '';
 };
-$('#pxCancel').onclick = () => $('#dlgProxy').close();
-$('#pxCheck').onclick = async () => {
-  const btn = $('#pxCheck'); btn.disabled = true; $('#pxResults').textContent = 'Memeriksa ms tiap proxy…';
-  try { await pxCheckAll(); } catch (e) { $('#pxResults').textContent = '❌ ' + e.message; }
-  btn.disabled = false;
-};
-$('#pxOk').onclick = async () => {
-  const btn = $('#pxOk'); btn.disabled = true;
+const pxBtns = (act) => [...document.querySelectorAll(`[data-px="${act}"]`)];
+const pxCheckBtns = () => pxBtns('check');
+const pxSetBusy = (act, busy) => pxBtns(act).forEach((b) => b.disabled = busy);
+pxBtns('cancel').forEach((b) => b.onclick = () => $('#dlgProxy').close());
+pxCheckBtns().forEach((b) => b.onclick = async () => {
+  pxSetBusy('check', true); pxMsg('⏳ Memeriksa ms tiap proxy…');
+  try { await pxCheckAll(); } catch (e) { pxMsg('❌ ' + esc(e.message)); }
+  pxSetBusy('check', false);
+});
+pxBtns('ok').forEach((b) => b.onclick = async () => {
+  pxSetBusy('ok', true);
   try {
     const direct = $('#pxDirect').checked;
     if (direct) {
       const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: $('#pxRequireProxy').checked });
       $('#dlgProxy').close(); alert(`${r.updated} profil diperbarui (Direct).` + ($('#pxRequireProxy').checked ? '\n⚠ Wajib proxy tetap ON: profil ini tidak bisa Start sampai proxy diisi lagi.' : '')); refresh(); return;
     }
-    $('#pxResults').textContent = 'Memeriksa ms tiap proxy…';
+    pxMsg('⏳ Memeriksa ms tiap proxy…');
     const { parsed, results } = await pxCheckAll();
     const okIdx = results.filter((x) => x.ok).map((x) => x.index);
     if (!okIdx.length) { alert('Semua proxy gagal dicek, tidak ada yang disimpan.'); return; }
@@ -1776,8 +1858,8 @@ $('#pxOk').onclick = async () => {
     $('#dlgProxy').close();
     alert(`${r.updated} profil diperbarui (${proxies.length} proxy berhasil cek, dibagi berurutan).`); refresh();
   } catch (e) { alert(e.message); }
-  finally { btn.disabled = false; }
-};
+  finally { pxSetBusy('ok', false); }
+});
 
 // ---- IP / Negara ----
 const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s} dtk lalu` : s < 3600 ? `${Math.round(s / 60)} mnt lalu` : `${Math.round(s / 3600)} jam lalu`; };
