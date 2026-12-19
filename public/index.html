@@ -584,9 +584,8 @@
     <div id="pxPool"></div>
     <div class="full" id="pxAssignRow" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxMatchCountry" checked> 🌍 Sesuaikan negara profil</label>
-      <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)">1 proxy untuk <input type="number" id="pxPerProxy" min="1" max="50" step="1" value="1" style="width:56px"> profil</label>
     </div>
-    <div class="note" id="pxNote">Ceklis proxy tersimpan yang mau dipakai, lalu klik <b>Terapkan</b>. <b>Sesuaikan negara profil</b> (bawaan ON): profil hanya dapat proxy negara yang sama, tidak tercampur; negara tanpa proxy dilewati dan dilaporkan. <b>1 proxy untuk X profil</b>: satu IP dipakai bareng X profil sebelum pindah proxy berikutnya.</div>
+    <div class="note" id="pxNote">Ceklis proxy tersimpan yang mau dipakai, lalu klik <b>Terapkan</b>. <b>Sesuaikan negara profil</b> (bawaan ON): profil hanya dapat proxy negara yang sama, tidak tercampur; negara tanpa proxy dilewati dan dilaporkan. Proxy yang diceklis dibagi <b>otomatis merata</b> ke profil terpilih — tidak ada pengaturan tambahan.</div>
     <details id="pxPasteWrap">
       <summary>➕ Tempel proxy baru</summary>
       <div class="px-paste-body">
@@ -2057,32 +2056,34 @@ function pxSyncRows() {
 const pxSelectedRows = () => [...pxPoolRows, ...pxRows].filter((r) => r.parsed && r.selected);
 const pxRowLabel = (r) => r.fromPool ? (r.parsed.host + ':' + r.parsed.port) : ('#' + (pxRows.indexOf(r) + 1));
 const pxMatchCountry = () => { const el = $('#pxMatchCountry'); return !el || el.checked; };
-const pxPerProxy = () => {
-  const el = $('#pxPerProxy');
-  const n = Math.floor(Number(el && el.value) || 1);
-  return Math.min(50, Math.max(1, n));
-};
 // Pratinjau pembagian: sama persis dengan aturan server (proxy-assign.js) —
-// sesuai negara profil + 1 proxy diisi sampai X profil dulu. Negara proxy
-// baru diketahui setelah Cek ms; sebelum itu tampil hitungan profil per
-// negara saja.
+// proxy yang diceklis dibagi otomatis semerata mungkin ke profil terpilih
+// (sesuai negara bila ceklisnya ON), tanpa opsi tambahan. Negara proxy baru
+// diketahui setelah Cek ms; sebelum itu tampil hitungan profil per negara.
+function pxEvenChunks(profs, pxs) {
+  // -> [{row, names}] berurutan; proxy berlebih tidak dipakai.
+  const base = Math.floor(profs.length / pxs.length), rem = profs.length % pxs.length;
+  const out = []; let at = 0;
+  pxs.forEach((row, k) => {
+    const take = base + (k < rem ? 1 : 0);
+    if (!take) return;
+    out.push({ row, names: profs.slice(at, at + take).map((p) => p.name) });
+    at += take;
+  });
+  return out;
+}
+const pxChunkLabel = (c) => `proxy ${pxRowLabel(c.row)} → ${c.names.join(', ')} (${c.names.length} profil)`;
 function pxAssignPreview() {
   if (pxMode === 'pool') return '';
   const sel = pxSelectedRows();
   const profs = [...selected].map((id) => profiles.find((p) => p.id === id)).filter(Boolean)
     .map((p) => ({ name: p.name, country: profileCountry(p) }));
   if (!sel.length || !profs.length) return '';
-  const per = pxPerProxy();
   if (!pxMatchCountry()) {
-    const parts = [];
-    let pi = 0;
-    for (let i = 0; i < profs.length && pi < sel.length; i += per, pi++) {
-      const grp = profs.slice(i, i + per).map((p) => p.name);
-      parts.push(`proxy ${pxRowLabel(sel[pi])} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
-    }
-    const left = profs.length - Math.min(profs.length, sel.length * per);
-    return 'Pembagian (tanpa sesuaikan negara): ' + parts.join(' · ')
-      + (left > 0 ? ` · ⚠ ${left} profil belum kebagian (proxy habis, naikkan X)` : '');
+    const chunks = pxEvenChunks(profs, sel);
+    const unused = sel.length - chunks.length;
+    return 'Pembagian otomatis merata: ' + chunks.map(pxChunkLabel).join(' · ')
+      + (unused > 0 ? ` · ${unused} proxy diceklis tidak dipakai (lebih dari jumlah profil)` : '');
   }
   const byCountry = new Map();
   for (const p of profs) {
@@ -2092,7 +2093,7 @@ function pxAssignPreview() {
   const checkedSel = sel.filter((r) => r.result && r.result.ok);
   if (!checkedSel.length) {
     const counts = [...byCountry].map(([cc, ps]) => `${cc || 'negara ?'} ${ps.length} profil`).join(' · ');
-    return `Profil terpilih: ${counts}. Klik Cek ms dulu — negara tiap proxy diketahui dari hasil cek, lalu pembagiannya tampil di sini (1 proxy untuk ${per} profil).`;
+    return `Profil terpilih: ${counts}. Klik Cek ms dulu — negara tiap proxy diketahui dari hasil cek, lalu pembagian otomatisnya tampil di sini.`;
   }
   const lines = [];
   for (const [cc, ps] of byCountry) {
@@ -2101,19 +2102,12 @@ function pxAssignPreview() {
       lines.push(`⚠ ${cc || 'negara ?'} ${ps.length} profil ← 0 proxy, dilewati`);
       continue;
     }
-    const types = [...new Set(pxs.map((r) => r.result.ipType === 'MOBILE' ? 'ISP' : r.result.ipType).filter(Boolean))].join('+');
-    const ranges = [];
-    let assigned = 0;
-    for (let pi = 0; pi < pxs.length && assigned < ps.length; pi++) {
-      const grp = ps.slice(assigned, assigned + per).map((p) => p.name);
-      ranges.push(`proxy ${pxRowLabel(pxs[pi])} → ${grp[0]}${grp.length > 1 ? '..' + grp[grp.length - 1] : ''}`);
-      assigned += grp.length;
-    }
-    const left = ps.length - assigned;
-    lines.push(`${cc} ${ps.length} profil ← ${Math.min(pxs.length, Math.ceil(ps.length / per))} proxy${types ? ' ' + types : ''} (${ranges.join(' · ')})`
-      + (left > 0 ? ` · ⚠ ${left} belum kebagian, proxy ${cc} habis` : ''));
+    const chunks = pxEvenChunks(ps, pxs);
+    const unused = pxs.length - chunks.length;
+    lines.push(`${cc}: ` + chunks.map(pxChunkLabel).join(' · ')
+      + (unused > 0 ? ` · ${unused} proxy ${cc} tidak dipakai` : ''));
   }
-  return 'Pembagian sesuai negara: ' + lines.join('  |  ');
+  return 'Pembagian otomatis merata sesuai negara: ' + lines.join('  |  ');
 }
 // Daftar proxy: ringkasan + toolbar pilihan + satu baris rapi per proxy
 // (urutan tetap sesuai input karena menentukan pembagian ke profil).
@@ -2219,7 +2213,6 @@ async function pxCheckRows(onlySelected) {
 let pxSyncTimer = null;
 $('#pxText').addEventListener('input', () => { clearTimeout(pxSyncTimer); pxSyncTimer = setTimeout(pxSyncRows, 250); });
 $('#pxMatchCountry').addEventListener('change', renderPxRows);
-$('#pxPerProxy').addEventListener('input', renderPxRows);
 document.querySelectorAll('input[name="pxProtoUi"]').forEach((r) => r.addEventListener('change', () => {
   pxRows.forEach((row) => { row.result = null; }); pxSyncRows();
 }));
@@ -2228,7 +2221,7 @@ function openProxyDlg(mode = 'assign') {
   const pool = mode === 'pool';
   $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${selected.size} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
-  $('#pxMatchCountry').checked = true; $('#pxPerProxy').value = '1';
+  $('#pxMatchCountry').checked = true;
   pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = '';
   $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
   $('#pxDirectRow').style.display = pool ? 'none' : '';
@@ -2289,11 +2282,11 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     const r = await api('/api/profiles/proxy', 'POST', {
       ids: [...selected], direct: false, proxies,
       requireProxy: $('#pxRequireProxy').checked,
-      matchCountry: pxMatchCountry(), perProxy: pxPerProxy(),
+      matchCountry: pxMatchCountry(),
     });
     const sumLines = (r.summary || []).map((s) => s.country
-      ? `${s.country} ${s.profiles} profil ← ${s.proxiesUsed} proxy${s.typeLabel ? ' ' + s.typeLabel : ''}${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}${s.assigned < s.profiles ? ' ⚠' : ''}`
-      : `${s.assigned}/${s.profiles} profil ← ${s.proxiesUsed} proxy${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}`);
+      ? `${s.country} ${s.profiles} profil ← ${s.proxiesUsed} proxy${s.typeLabel ? ' ' + s.typeLabel : ''}${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}${s.proxiesUnused ? `, ${s.proxiesUnused} proxy tidak dipakai` : ''}${s.assigned < s.profiles ? ' ⚠' : ''}`
+      : `${s.assigned}/${s.profiles} profil ← ${s.proxiesUsed} proxy${s.fill && s.fill.length ? ' (' + s.fill.join('+') + ')' : ''}${s.proxiesUnused ? `, ${s.proxiesUnused} proxy tidak dipakai` : ''}`);
     const skipLines = (r.skipped || []).map((s) => `⚠ ${s.name} (${s.country || 'negara ?'}) dilewati: ${s.reason}`);
     if (!r.updated) {
       alert('Tidak ada profil yang kebagian proxy, tidak ada yang disimpan.\n' + [...sumLines, ...skipLines].join('\n'));

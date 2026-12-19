@@ -278,9 +278,11 @@ Daftar yang sama dibuka dari tombol **📦 Daftar Proxy** di header tanpa
 memilih profil (lihat grup, tempel + cek + simpan proxy baru, hapus
 per proxy/grup/terpilih). Pembagian ke profil mengikuti **🌍 Sesuaikan
 negara profil** (bawaan ON: profil hanya dapat proxy negara yang sama,
-tidak tercampur; negara tanpa proxy dilewati dan dilaporkan) dan **1 proxy
-untuk X profil** (1–50; satu IP dipakai bareng X profil sebelum pindah
-proxy berikutnya, X tidak dilampaui diam-diam). Pratinjau pembagian tampil
+tidak tercampur; negara tanpa proxy dilewati dan dilaporkan). Proxy yang
+diceklis **dibagi otomatis merata** ke profil terpilih tanpa pengaturan
+tambahan: proxy ≥ profil = 1 proxy per profil (sisa tidak dipakai), proxy
+lebih sedikit = dibagi semerata mungkin (mis. 11 profil + 4 proxy =
+3+3+3+2). Pratinjau pembagian tampil
 di dialog, dan Terapkan mengecek ulang ms proxy pilihan; yang gagal tidak
 disimpan tanpa persetujuan. Tombol **Batal / Cek ms / Terapkan** ada di
 atas dan bawah dialog. Password proxy terenkripsi at-rest dan tidak

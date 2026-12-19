@@ -1,34 +1,29 @@
-// Pembagian proxy massal: sesuai negara profil + 1 proxy untuk X profil.
+// Pembagian proxy massal: sesuai negara profil, otomatis merata.
 //
 // Murni (tanpa I/O) supaya bisa dites terpisah dan dipakai server sebagai
 // penegak aturan (bukan cuma pratinjau di UI):
 // - matchCountry ON: profil hanya dapat proxy yang negaranya sama persis
 //   (kode ISO hasil normalisasi). Negara tanpa proxy -> profil dilewati
 //   dan dilaporkan, TIDAK PERNAH dikasih proxy negara lain.
-// - perProxy (X): satu proxy diisi sampai X profil dulu, baru pindah ke
-//   proxy berikutnya di negara yang sama. Proxy habis -> sisa profil
-//   dilaporkan belum kebagian; X tidak pernah dilampaui diam-diam
-//   (mau dipakai lebih banyak, naikkan X-nya).
-// - matchCountry OFF: perilaku lama (berurutan tanpa peduli negara),
-//   tetap dibatasi X profil per proxy.
+// - Proxy yang diceklis dibagi otomatis & semerata mungkin ke profil
+//   terpilih, berurutan per kelompok negara. Tidak ada opsi jumlah profil
+//   per proxy: proxy >= profil = 1 proxy per profil (sisa proxy tidak
+//   dipakai); proxy < profil = dibagi rata, mis. 11 profil + 4 proxy
+//   = 3+3+3+2. Semua profil kebagian selama ada minimal 1 proxy cocok.
+// - matchCountry OFF: sama, tapi satu kelompok tanpa peduli negara.
 //
 // Input:
-//   profiles: [{id, name, country}]  (country sudah dinormalisasi pemanggil,
-//                                     '' = negara tidak diketahui)
-//   proxies:  [{country, type, ...}] (country hasil cek; '' = belum diketahui,
-//                                     type 'ISP'|'DC'|'' untuk ringkasan)
-//   opts:     {matchCountry, perProxy}
+//   profiles: [{id, name, country}]
+//   proxies:  [{country, type, ...}]
+//   opts:     {matchCountry}  (perProxy lama diabaikan)
 // Output:
 //   { assignments: [{profileId, proxyIndex}],
 //     skipped: [{profileId, name, country, reason}],
-//     summary: [{country, profiles, assigned, proxiesUsed, typeLabel, fill}] }
-//     fill = jumlah profil per proxy terpakai, mis. [5, 2] untuk 7 profil.
+//     summary: [{country, profiles, assigned, proxiesUsed, proxiesUnused,
+//                typeLabel, fill}] }
+//     fill = jumlah profil per proxy terpakai, mis. [3, 3, 3, 2].
 function assignProxies(profiles, proxies, opts) {
   const matchCountry = !opts || opts.matchCountry !== false;
-  let perProxy = Math.floor(Number(opts && opts.perProxy) || 1);
-  if (!(perProxy >= 1)) perProxy = 1;
-  if (perProxy > 50) perProxy = 50;
-
   const assignments = [];
   const skipped = [];
   const summary = [];
@@ -39,29 +34,41 @@ function assignProxies(profiles, proxies, opts) {
     return types.join('+');
   };
 
-  if (!matchCountry) {
-    let pi = 0, used = 0;
+  // Bagi profs ke idxs (indeks proxy) semerata mungkin, berurutan.
+  const distribute = (profs, idxs, cc, noProxyReason) => {
     const usedIdx = [], fill = [];
-    for (const p of profiles) {
-      if (pi >= proxies.length) {
-        skipped.push({ profileId: p.id, name: p.name || p.id, country: p.country || '', reason: 'proxy habis (naikkan "1 proxy untuk X profil" atau tambah proxy)' });
-        continue;
+    let assigned = 0;
+    if (!idxs.length) {
+      for (const p of profs) {
+        skipped.push({ profileId: p.id, name: p.name || p.id, country: cc, reason: noProxyReason });
       }
-      assignments.push({ profileId: p.id, proxyIndex: pi });
-      if (!usedIdx.includes(pi)) { usedIdx.push(pi); fill.push(0); }
-      fill[fill.length - 1]++;
-      if (++used >= perProxy) { pi++; used = 0; }
+    } else {
+      const base = Math.floor(profs.length / idxs.length);
+      const rem = profs.length % idxs.length;
+      let at = 0;
+      idxs.forEach((proxyIndex, k) => {
+        const take = base + (k < rem ? 1 : 0);
+        if (!take) return; // proxy diceklis lebih banyak dari profil: sisa tidak dipakai
+        for (let j = 0; j < take; j++) {
+          assignments.push({ profileId: profs[at++].id, proxyIndex });
+          assigned++;
+        }
+        usedIdx.push(proxyIndex);
+        fill.push(take);
+      });
     }
     summary.push({
-      country: '', profiles: profiles.length,
-      assigned: assignments.length, proxiesUsed: usedIdx.length,
+      country: cc, profiles: profs.length, assigned,
+      proxiesUsed: usedIdx.length, proxiesUnused: idxs.length - usedIdx.length,
       typeLabel: typeLabelOf(usedIdx), fill,
     });
+  };
+
+  if (!matchCountry) {
+    distribute(profiles, proxies.map((_, i) => i), '', 'tidak ada proxy yang dipilih');
     return { assignments, skipped, summary };
   }
 
-  // Kelompokkan profil per negara (urutan negara = kemunculan pertama),
-  // proxy per negara hasil cek (urutan tetap sesuai daftar pilihan user).
   const profByCountry = new Map();
   for (const p of profiles) {
     const cc = String(p.country || '').toUpperCase();
@@ -78,28 +85,8 @@ function assignProxies(profiles, proxies, opts) {
 
   for (const [cc, profs] of profByCountry) {
     const idxs = cc ? (proxyByCountry.get(cc) || []) : [];
-    let pi = 0, used = 0, assigned = 0;
-    const usedIdx = [], fill = [];
-    for (const p of profs) {
-      if (pi >= idxs.length) {
-        skipped.push({
-          profileId: p.id, name: p.name || p.id, country: cc,
-          reason: !cc ? 'negara profil tidak diketahui'
-            : idxs.length ? `proxy ${cc} habis (naikkan "1 proxy untuk X profil" atau tambah proxy ${cc})`
-            : `tidak ada proxy negara ${cc}`,
-        });
-        continue;
-      }
-      assignments.push({ profileId: p.id, proxyIndex: idxs[pi] });
-      if (!usedIdx.includes(idxs[pi])) { usedIdx.push(idxs[pi]); fill.push(0); }
-      fill[fill.length - 1]++;
-      assigned++;
-      if (++used >= perProxy) { pi++; used = 0; }
-    }
-    summary.push({
-      country: cc, profiles: profs.length, assigned,
-      proxiesUsed: usedIdx.length, typeLabel: typeLabelOf(usedIdx), fill,
-    });
+    distribute(profs, idxs, cc,
+      !cc ? 'negara profil tidak diketahui' : `tidak ada proxy negara ${cc}`);
   }
   return { assignments, skipped, summary };
 }

@@ -2828,7 +2828,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 28;
+const SERVER_VERSION = 29;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3441,10 +3441,10 @@ app.post('/api/profiles/proxy', (req, res) => {
       save(list);
       return res.json({ updated: n, skipped: [], summary: [] });
     }
-    // Pembagian sesuai negara + 1 proxy untuk X profil (proxy-assign.js).
-    // matchCountry bawaan ON: profil hanya dapat proxy negara yang sama;
-    // negara tanpa proxy / proxy habis -> dilewati + dilaporkan, tidak
-    // pernah dikasih proxy negara lain dan X tidak dilampaui diam-diam.
+    // Pembagian sesuai negara, otomatis merata (proxy-assign.js): proxy
+    // yang diceklis dibagi semerata mungkin ke profil terpilih, tanpa opsi
+    // jumlah profil per proxy. matchCountry bawaan ON: profil hanya dapat
+    // proxy negara yang sama; negara tanpa proxy -> dilewati + dilaporkan.
     const profs = [];
     for (const id of ids) {
       const p = list.find((x) => x.id === id);
@@ -3456,7 +3456,7 @@ app.post('/api/profiles/proxy', (req, res) => {
     }
     const result = assignProxies(profs, px.map((p) => ({
       country: normCountry(p && p.country), type: (p && (p.type || p.ipType)) || '',
-    })), { matchCountry: req.body.matchCountry !== false, perProxy: req.body.perProxy });
+    })), { matchCountry: req.body.matchCountry !== false });
     for (const a of result.assignments) {
       const i = list.findIndex((x) => x.id === a.profileId);
       if (i >= 0) applyTo(i, px[a.proxyIndex]);

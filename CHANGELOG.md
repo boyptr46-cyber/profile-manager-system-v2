@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Set proxy: pembagian otomatis merata, tanpa opsi tambahan
+- Opsi **1 proxy untuk X profil** dihapus dari dialog Set proxy. Proxy yang
+  diceklis langsung dibagi **otomatis semerata mungkin** ke profil terpilih
+  (tetap sesuaikan negara): proxy lebih banyak dari profil = 1 proxy per
+  profil, sisanya tidak dipakai; proxy lebih sedikit = dibagi rata
+  (mis. 11 profil + 4 proxy = 3+3+3+2). Pratinjau menampilkan ringkasan
+  per proxy → nama profil.
+- SERVER_VERSION 29.
+
 ### Proxy disederhanakan: ceklis langsung, tanpa langkah perantara
 - Dialog **Set proxy**: proxy tersimpan tampil langsung sebagai daftar
   ceklis terpisah grup **🏠 ISP / 🖥 DC / ❔ Belum dicek** (ceklis, negara,
