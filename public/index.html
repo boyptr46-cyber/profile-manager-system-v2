@@ -68,10 +68,11 @@
   #toast { position:fixed; bottom:22px; right:22px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok); padding:12px 16px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); z-index:99; display:none; max-width:360px; white-space:pre-line; }
   .cbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
   /* Bar statistik kecil + warna negara aktif */
-  #statsBar { grid-column:1 / -1; display:flex; gap:4px 12px; align-items:center; justify-content:center; text-align:center; flex-wrap:wrap; font-size:11.5px; color:var(--mut); padding-top:6px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); font-variant-numeric:tabular-nums; }
+  #statsBar { grid-column:1 / -1; display:flex; flex-direction:column; gap:3px; align-items:flex-start; justify-content:flex-start; text-align:left; font-size:11.5px; color:var(--mut); padding-top:5px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); font-variant-numeric:tabular-nums; }
+  #statsBar .srow { display:flex; gap:4px 14px; align-items:center; flex-wrap:wrap; }
   #statsBar b { color:var(--txt); font-weight:600; }
   #statsBar .hot { color:var(--warn); font-weight:700; }
-  #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:center; }
+  #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:flex-start; }
   /* Banner + tombol update kuning lembut saat ada versi baru */
   #appUpdateBtn:not(.has-update) { background:transparent; border-color:var(--line); color:var(--mut); }
   #appUpdateBtn.has-update { background:#f2c94c; border-color:#d9a514; color:#3a2e00; font-weight:700; }
@@ -237,7 +238,7 @@
   /* ---- Dashboard Profil Versi 2 (rapi & modern, semua tema/layout lama tetap dipakai) ---- */
   body { background:radial-gradient(900px 420px at 85% -120px, color-mix(in srgb,var(--acc2) 16%,transparent), transparent 60%), radial-gradient(760px 380px at -10% -80px, color-mix(in srgb,var(--acc) 14%,transparent), transparent 55%), var(--bg); min-height:100vh; }
   /* header ringkas: judul+info versi di kiri, kontrol rapat di kanan (tidak ada ruang kosong besar) */
-  header { display:grid; grid-template-columns:minmax(250px,auto) minmax(0,1fr); align-items:center; gap:4px 16px; background:color-mix(in srgb,var(--bg2) 88%,transparent); backdrop-filter:blur(10px); padding:8px 20px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
+  header { display:grid; grid-template-columns:minmax(250px,auto) minmax(0,1fr); align-items:center; gap:2px 16px; background:color-mix(in srgb,var(--bg2) 88%,transparent); backdrop-filter:blur(10px); padding:6px 20px; box-shadow:0 8px 28px rgba(0,0,0,.18); }
   .brand { display:flex; align-items:center; gap:10px; min-width:0; }
   .brand-mark { width:36px; height:36px; flex:none; display:grid; place-items:center; font-size:18px; border-radius:11px; color:#fff; background:linear-gradient(135deg,var(--acc),var(--acc2)); box-shadow:0 8px 20px color-mix(in srgb,var(--acc) 45%,transparent); }
   .brand h1 { font-size:18px; line-height:1.15; white-space:nowrap; }
@@ -853,10 +854,10 @@ function renderStats() {
   const gb = (n) => (n / 1073741824).toFixed(1).replace('.', ',');
   const cpu = lastStats && lastStats.cpuPct != null ? lastStats.cpuPct : null;
   const ram = lastStats ? lastStats.ramUsedPct : null;
-  el.innerHTML = `<span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
+  el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
-    `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span>` +
-    (chips ? `<span class="ccounts">${chips}</span>` : '');
+    `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
+    (chips ? `<span class="srow ccounts">${chips}</span>` : '');
 }
 let statsPolling = false;
 async function pollStats() {

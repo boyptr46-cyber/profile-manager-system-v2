@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Bar statistik kiri 2 baris
+- Bar **Profil aktif • CPU • RAM** kembali **rata kiri** di bawah judul,
+  dibuat **2 baris rapi**: baris 1 profil aktif/CPU/RAM, baris 2 chip
+  negara. Ruang kosong header dirapatkan (padding/gap lebih kecil).
+  Tombol update tetap abu-abu bila terbaru, kuning bila ada update.
+- SERVER_VERSION 23.
+
 ### Bar statistik di tengah + banner update kuning
 - Bar **Profil aktif • CPU • RAM** + chip negara sekarang **di tengah**,
   tepat di bawah judul/header (tetap kecil, warna lembut, ikut sticky,

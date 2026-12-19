@@ -121,8 +121,9 @@ Edge/browser lain:
 
 ## Statistik dashboard & warna negara aktif
 
-- Tepat di bawah judul/header, **di tengah**, ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
-  RAM 62% (12,4/20,0 GB)**, diikuti chip jumlah profil aktif per negara
+- Tepat di bawah judul/header, **rata kiri 2 baris**, ada bar kecil:
+  baris 1 **Profil aktif: 12/91 • CPU 45% • RAM 62% (12,4/20,0 GB)**,
+  baris 2 chip jumlah profil aktif per negara
   (mis. `DE 5`, `FR 3`, titik warna kecil — tanpa emoji bendera yang di
   Windows tampil sebagai huruf dobel). CPU/RAM adalah beban seluruh
   mesin/VM tempat aplikasi jalan, diperbarui tiap 4 detik; di atas 85%
