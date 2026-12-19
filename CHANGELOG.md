@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Shuffle biasa, bukan Smart Shuffle
+- Makro Shuffle+Looping kini menargetkan **Shuffle biasa ON**, bukan
+  Smart Shuffle. Penyebab sebelumnya: label "Enable Smart Shuffle"
+  (artinya shuffle biasa sedang ON) terbaca sebagai OFF sehingga
+  makro mengklik sekali lagi dan masuk Smart Shuffle.
+- State tombol dibaca sebagai 3-state (off / biasa / smart, label
+  EN+ID); klik hanya bila off atau smart, dibaca ulang tiap klik,
+  maks 4 klik, berhenti + cooldown 60 detik bila state tidak
+  berubah/tidak dikenal. Looping (repeat all) tidak berubah.
+- SERVER_VERSION 34.
+
 ### Baris profil ringkas: RAM + waktu saja
 - Kolom status tiap profil kini hanya menampilkan status
   Berjalan/Berhenti, RAM, dan waktu/countdown **hanya bila timer

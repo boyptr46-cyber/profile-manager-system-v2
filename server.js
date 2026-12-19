@@ -1718,12 +1718,37 @@ async function clickSpotifyFirstTrack(page) {
 // label tombol menunjukkan aksi BERIKUTNYA — "Enable repeat" = kini
 // OFF, "Enable repeat one" = kini repeat ALL, "Disable repeat" =
 // kini repeat ONE. Padanan Indonesia: Aktifkan ulangi / Aktifkan
-// ulangi satu / Nonaktifkan ulangi; shuffle: Enable/Disable shuffle,
-// Aktifkan/Nonaktifkan acak. aria-checked/aria-pressed + badge "1"
-// dipakai sebagai sinyal tambahan.
+// ulangi satu / Nonaktifkan ulangi. aria-checked/aria-pressed +
+// badge "1" dipakai sebagai sinyal tambahan.
+//
+// Shuffle juga 3-state bila Smart Shuffle tersedia di akun:
+// off -> shuffle biasa -> smart shuffle -> off. Label = aksi
+// berikutnya, jadi:
+//   "Enable shuffle"        = kini OFF
+//   "Enable Smart Shuffle"  = kini shuffle BIASA ON (klik lagi = smart!)
+//   "Disable Smart Shuffle" = kini SMART ON
+//   "Disable shuffle"       = kini shuffle biasa ON (tanpa smart)
+// Target makro: shuffle biasa ON, BUKAN smart. Parser di bawah
+// membedakan smart dulu sebelum kata shuffle/acak biasa, supaya
+// "Disable Smart Shuffle" tidak terbaca shuffle biasa. Fungsi ini
+// murni (tanpa closure) agar bisa dikirim ke page.evaluate dan dites.
+const parseShuffleState = (label, checked, pressed, activeClass) => {
+  const text = String(label || '').trim().toLowerCase();
+  const smart = /smart\s*shuffle|acak\s*pintar|shuffle\s*pintar|smart\s*acak/.test(text);
+  const disableVerb = /^(disable|turn off|nonaktifkan|matikan|hentikan)\b/.test(text);
+  const enableVerb = /^(enable|turn on|aktifkan|hidupkan|nyalakan)\b/.test(text);
+  const active = checked === 'true' || pressed === 'true' || !!activeClass;
+  const inactive = checked === 'false' || pressed === 'false';
+  if (disableVerb) return smart ? 'smart' : 'on';
+  if (enableVerb) return smart ? 'on' : 'off';
+  if (active) return smart ? 'smart' : 'on';
+  if (inactive) return 'off';
+  return 'unknown';
+};
 async function spotifyPlaybackModes(page) {
   try {
-    return await page.evaluate(() => {
+    return await page.evaluate((parseShuffleSrc) => {
+      const parseShuffle = eval('(' + parseShuffleSrc + ')');
       const find = (testid, re) => document.querySelector(`[data-testid="${testid}"]`)
         || [...document.querySelectorAll('footer button, [data-testid="now-playing-bar"] button')]
           .find((b) => re.test(String(b.getAttribute('aria-label') || '')));
@@ -1737,11 +1762,7 @@ async function spotifyPlaybackModes(page) {
       } : null;
       const sh = info(find('control-button-shuffle', /shuffle|acak/i));
       const rp = info(find('control-button-repeat', /repeat|ulangi|loop/i));
-      let shuffle = 'unknown';
-      if (sh) {
-        if (/^(disable|turn off|nonaktifkan|matikan)/i.test(sh.label) || sh.checked === 'true' || sh.pressed === 'true' || sh.activeClass) shuffle = 'on';
-        else if (/^(enable|turn on|aktifkan|hidupkan)/i.test(sh.label) || sh.checked === 'false' || sh.pressed === 'false') shuffle = 'off';
-      }
+      const shuffle = sh ? parseShuffle(sh.label, sh.checked, sh.pressed, sh.activeClass) : 'unknown';
       let repeat = 'unknown';
       if (rp) {
         if (/^(disable|turn off|nonaktifkan|matikan)/i.test(rp.label)) repeat = 'one';
@@ -1751,8 +1772,9 @@ async function spotifyPlaybackModes(page) {
         else if (rp.checked === 'false' || rp.pressed === 'false') repeat = 'off';
       }
       return { shuffle, repeat, shuffleFound: !!sh, repeatFound: !!rp,
+        shuffleLabel: sh ? sh.label : '',
         shuffleDisabled: !!(sh && sh.disabled), repeatDisabled: !!(rp && rp.disabled) };
-    });
+    }, parseShuffleState.toString());
   } catch (e) {
     return { shuffle: 'unknown', repeat: 'unknown', shuffleFound: false, repeatFound: false, shuffleDisabled: false, repeatDisabled: false };
   }
@@ -1773,29 +1795,43 @@ async function clickSpotifyModeButton(page, kind) {
     }, kind);
   } catch (e) { return false; }
 }
-// Pastikan Shuffle AKTIF dan Repeat = repeat ALL (looping konteks,
-// bukan repeat one). Klik hanya bila belum sesuai, baca ulang status
-// sesudah tiap klik (repeat: off->all 1 klik; one->off->all 2 klik,
-// berhenti di all). Tombol tidak ketemu/status tak terbaca = catat
-// saja, tidak menggagalkan play. Kembalikan ringkasan untuk status.
+// Pastikan Shuffle BIASA aktif (bukan Smart Shuffle) dan Repeat =
+// repeat ALL (looping konteks, bukan repeat one). Siklus tombol
+// shuffle: off -> biasa -> smart -> off (urutan bisa beda), jadi
+// tiap klik dibaca ulang: klik hanya bila state 'off' atau 'smart',
+// berhenti begitu terbaca 'on' (biasa). Maks 4 klik shuffle; bila
+// state tidak berubah sesudah klik atau tidak dikenal, berhenti
+// (cooldown 60 dtk) agar tidak muter/klik berulang. Repeat: satu
+// klik per putaran, berhenti di 'all'. Tombol tidak ketemu/status
+// tak terbaca = catat saja, tidak menggagalkan play.
 async function ensureShuffleLoop(page, id, profileName) {
   const st = macroStateOf(id);
   let modes = await spotifyPlaybackModes(page);
-  for (let round = 0; round < 4; round++) {
+  let shuffleClicks = 0;
+  let shuffleStuck = false;
+  for (let round = 0; round < 6; round++) {
     if (modes.shuffle === 'on' && modes.repeat === 'all') break;
     let clicked = false;
-    if (modes.shuffle === 'off' && !modes.shuffleDisabled) {
-      clicked = await clickSpotifyModeButton(page, 'shuffle') || clicked;
-      st.lastModeClickAt = Date.now();
-      await macroSleep(700);
-      modes = await spotifyPlaybackModes(page);
+    if ((modes.shuffle === 'off' || modes.shuffle === 'smart')
+      && !modes.shuffleDisabled && shuffleClicks < 4 && !shuffleStuck) {
+      const before = modes.shuffle;
+      if (await clickSpotifyModeButton(page, 'shuffle')) {
+        clicked = true; shuffleClicks++;
+        st.lastModeClickAt = Date.now();
+        await macroSleep(700);
+        modes = await spotifyPlaybackModes(page);
+        if (modes.shuffle === before) {
+          // Klik tidak mengubah state: berhenti, jangan klik terus.
+          st.shuffleCooldownUntil = Date.now() + 60000;
+          shuffleStuck = true;
+        }
+      }
+    } else if (modes.shuffle === 'unknown') {
+      st.shuffleCooldownUntil = Date.now() + 60000;
     }
     if ((modes.repeat === 'off' || modes.repeat === 'one') && !modes.repeatDisabled) {
-      // Satu klik per putaran lalu baca ulang: dari 'one' klik pertama
-      // ke 'off', putaran berikut klik lagi ke 'all' — tidak pernah
-      // melewati 'all' menuju 'one' karena berhenti saat terbaca all.
       clicked = await clickSpotifyModeButton(page, 'repeat') || clicked;
-      st.lastModeClickAt = Date.now();
+      if (clicked) st.lastModeClickAt = Date.now();
       await macroSleep(700);
       modes = await spotifyPlaybackModes(page);
     }
@@ -1804,7 +1840,7 @@ async function ensureShuffleLoop(page, id, profileName) {
   const ok = modes.shuffle === 'on' && modes.repeat === 'all';
   st.shuffleState = modes.shuffle; st.repeatState = modes.repeat;
   if (!ok) {
-    console.log(`[makro] profil "${profileName}": shuffle=${modes.shuffle} repeat=${modes.repeat} (tombol shuffle ${modes.shuffleFound ? 'ada' : 'tidak ketemu'}, repeat ${modes.repeatFound ? 'ada' : 'tidak ketemu'}); play tetap jalan.`);
+    console.log(`[makro] profil "${profileName}": shuffle=${modes.shuffle} (label "${modes.shuffleLabel || ''}") repeat=${modes.repeat} (tombol shuffle ${modes.shuffleFound ? 'ada' : 'tidak ketemu'}, repeat ${modes.repeatFound ? 'ada' : 'tidak ketemu'}); play tetap jalan.`);
   }
   return { ...modes, ok };
 }
@@ -2349,7 +2385,8 @@ async function macroTick() {
       if (cfg.shuffleLoop && state.hasPlayer && Date.now() - (st.lastModeClickAt || 0) >= 15000) {
         const modes = await spotifyPlaybackModes(page);
         st.shuffleState = modes.shuffle; st.repeatState = modes.repeat;
-        if ((modes.shuffle === 'off' && !modes.shuffleDisabled)
+        if (((modes.shuffle === 'off' || modes.shuffle === 'smart') && !modes.shuffleDisabled
+            && Date.now() >= (st.shuffleCooldownUntil || 0))
           || ((modes.repeat === 'off' || modes.repeat === 'one') && !modes.repeatDisabled)) {
           const fixed = await ensureShuffleLoop(page, id, profile.name);
           if (fixed.ok && state.playing) {
@@ -2829,7 +2866,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 33;
+const SERVER_VERSION = 34;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
