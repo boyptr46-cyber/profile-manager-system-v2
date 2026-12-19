@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### run.bat sekali klik: Node.js + Chromium otomatis
+- `run.bat` kini mengecek Node.js (folder portable `.node/`, Program
+  Files, lalu PATH). Bila belum ada, Node.js LTS portable resmi
+  diunduh otomatis dari nodejs.org ke `.node/` tanpa admin; bila
+  sudah ada, unduhan dilewati.
+- Paket npm hanya dipasang bila belum lengkap, dan Chromium
+  Playwright dipasang dengan `npx --yes playwright install chromium`
+  (prompt npx dijawab otomatis) hanya bila belum terpasang atau
+  versi Playwright berubah; sesudahnya dilewati. Jadi install baru
+  cukup klik dua kali `run.bat` sekali.
+- Perlu dites di Windows/RDP bersih tanpa Node.js: klik `run.bat`,
+  pastikan Node terunduh, aplikasi terbuka, lalu klik lagi dan
+  pastikan semua langkah install dilewati.
+
 ### Makro Spotify: artis multi, follow + like, play Lagu yang Disukai
 - Makro **Masukin judul & lagu** berubah jadi **Masukin artis &
   lagu**: isian artis bisa satu atau banyak, dipisah koma / baris

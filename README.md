@@ -9,7 +9,11 @@ lewat tombol 🎨 Tampilan.
 Dialog Edit Profil/Profil Baru memakai **5 tab** di atas: Umum, Browser & Fingerprint,
 Proxy & Jaringan, Ekstensi & Data, dan Timer & Lainnya. Semua field lama ada di salah
 satu tab; tombol Simpan/Batal selalu terlihat di footer dan Simpan membaca semua tab.
-Jalankan di Windows/RDP: klik dua kali `run.bat` (butuh Node.js LTS).
+Jalankan di Windows/RDP: klik dua kali `run.bat`. Sekali klik saja: bila
+Node.js belum terpasang, `run.bat` mengunduh Node.js LTS portable resmi
+dari nodejs.org ke folder `.node/` (tanpa admin/installer), lalu memasang
+paket npm dan Chromium Playwright (`npx --yes`, prompt dijawab otomatis).
+Bila Node.js/paket/Chromium sudah terpasang, langkah itu dilewati.
 Aplikasi terbuka sebagai jendela sendiri; menutup jendela mematikan server.
 
 ## Renovasi v2

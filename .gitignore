@@ -13,3 +13,4 @@ pm_session*
 profile-manager-backup-*.json
 *cookies*.json
 *cookies*.txt
+.node/
