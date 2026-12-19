@@ -757,13 +757,17 @@ function timerDlg(ids) {
   document.body.appendChild(d); d.showModal();
 }
 function resDlg(ids) {
+  const sel = profiles.filter((x) => ids.includes(x.id));
+  const same = (f) => sel.length && sel.every((x) => String(f(x) ?? '') === String(f(sel[0]) ?? '')) ? f(sel[0]) : null;
+  const cFollow = same((x) => !!x.followScreen), cW = same((x) => x.width), cH = same((x) => x.height);
+  const mixed = cFollow === null || cW === null || cH === null;
   const d = document.createElement('dialog');
   d.style.width = '380px';
   d.innerHTML = `<div style="margin-bottom:12px">🖥 Resolusi untuk ${ids.length} profil</div>
-    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" checked> Ikuti layar desktop (bawaan)</label>
+    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${cFollow ? 'checked' : ''}> Ikuti layar desktop</label>
     <div style="display:flex;gap:8px;margin-top:10px">
-      <input type="number" min="200" value="1366" disabled style="width:50%"><input type="number" min="200" value="768" disabled style="width:50%">
-    </div>
+      <input type="number" min="200" value="${esc(cW || 1366)}" ${cFollow ? 'disabled' : ''} style="width:50%"><input type="number" min="200" value="${esc(cH || 768)}" ${cFollow ? 'disabled' : ''} style="width:50%">
+    </div>${mixed ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda</div>' : ''}
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
   const [follow, w, h] = d.querySelectorAll('input');
   follow.onchange = () => { w.disabled = h.disabled = follow.checked; };
@@ -782,12 +786,16 @@ function resDlg(ids) {
   d.oncancel = () => d.remove();
   document.body.appendChild(d); d.showModal();
 }
-function askSize(n) {
+function askSize(ids) {
   return new Promise((resolve) => {
+    const sel = profiles.filter((x) => ids.includes(x.id));
+    const same = (f) => sel.length && sel.every((x) => String(f(x) ?? '') === String(f(sel[0]) ?? '')) ? f(sel[0]) : null;
+    const cW = same((x) => x.winWidth), cH = same((x) => x.winHeight);
+    const mixed = cW === null || cH === null;
     const d = document.createElement('dialog');
     d.style.width = '380px';
-    d.innerHTML = `<div style="margin-bottom:12px">Ukuran jendela untuk ${n} profil (kosongkan = normal)</div>
-      <div style="display:flex;gap:8px"><input type="number" value="400" style="width:50%"><input type="number" value="200" style="width:50%"></div>
+    d.innerHTML = `<div style="margin-bottom:12px">Ukuran jendela untuk ${ids.length} profil (kosongkan = normal)</div>
+      <div style="display:flex;gap:8px"><input type="number" min="200" placeholder="400" value="${esc(cW || '')}" style="width:50%"><input type="number" min="100" placeholder="200" value="${esc(cH || '')}" style="width:50%"></div>${mixed ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda</div>' : ''}
       <div class="row" style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
     const [w, h] = d.querySelectorAll('input');
     const done = (v) => { d.close(); d.remove(); resolve(v); };
@@ -1648,7 +1656,7 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       toast(`✅ ${r.updated} profil disetel mengikuti layar desktop. Stop lalu Start agar berlaku.`);
     }
     else if (kind === 'win') {
-      const size = await askSize(ids.length);
+      const size = await askSize(ids);
       if (!size) return;
       const r = await api('/api/profiles/window', 'POST', { ids, ...size });
       toast(`✅ ${r.updated} profil diperbarui. Berlaku saat Start berikutnya.`);
@@ -1999,16 +2007,18 @@ function ramGuardDlg() {
 $('#ramGuardBulkBtn').onclick = () => ramGuardDlg();
 
 function zoomDlg(ids) {
-  const first = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
+  const sel = profiles.filter((x) => ids.includes(x.id));
+  const zooms = sel.map((x) => x.zoom || 100);
+  const commonZoom = zooms.length && zooms.every((z) => z === zooms[0]) ? zooms[0] : null;
   const presets = [25, 33, 50, 67, 75, 80, 90, 100, 125, 150];
   const d = document.createElement('dialog');
   d.style.width = '420px';
   d.innerHTML = `<div style="margin-bottom:12px;font-weight:600">🔍 Set Zoom untuk ${ids.length} profil</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${presets.map((z) => `<button type="button" class="sec" data-z="${z}" style="padding:5px 10px;font-size:12px">${z}%</button>`).join('')}</div>
     <label>Persentase zoom (25–200%, 100 = normal)
-      <input id="zVal" type="number" min="25" max="200" value="${esc((first && first.zoom) || 75)}">
+      <input id="zVal" type="number" min="25" max="200" value="${esc(commonZoom || 100)}">
     </label>
-    <div class="note" style="margin-top:10px">Profil yang sedang berjalan akan langsung disesuaikan tanpa perlu restart.</div>
+    ${commonZoom === null ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda</div>' : ''}
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
   const inp = d.querySelector('#zVal');
   const close = () => { d.close(); d.remove(); };

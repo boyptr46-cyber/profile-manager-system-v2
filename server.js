@@ -1834,6 +1834,19 @@ const normZoom = (v) => {
   const n = Math.round(Number(v));
   return n >= 25 && n <= 200 && n !== 100 ? n : '';
 };
+// Ukuran jendela: pasangan W+H utuh atau kosong sama sekali.
+// Satu sisi saja / di luar batas = tidak valid (dulu tersimpan
+// sebelah lalu diam-diam tidak dipakai saat Start).
+const normWinSize = (w, h) => {
+  const W = Math.round(Number(w)), H = Math.round(Number(h));
+  return W >= 200 && W <= 7680 && H >= 100 && H <= 4320 ? [W, H] : ['', ''];
+};
+const applyWinSize = (o) => {
+  const [W, H] = normWinSize(o.winWidth, o.winHeight);
+  o.winWidth = W; o.winHeight = H;
+  if (W) o.followScreen = false; // jendela custom menang atas ikut layar
+  return o;
+};
 // Zoom lewat CDP page-scale (bukan CSS style.zoom yang terlihat dari DOM).
 const applyZoomToPage = async (pg, z) => {
   try {
@@ -4463,7 +4476,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 59;
+const SERVER_VERSION = 60;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5366,11 +5379,16 @@ app.post('/api/profiles/resolution', (req, res) => {
 
 app.post('/api/profiles/window', (req, res) => {
   const ids = new Set(req.body.ids || []), list = load();
-  const size = (v) => (Number(v) > 0 ? Math.round(Number(v)) : '');
+  const rawW = req.body.winWidth, rawH = req.body.winHeight;
+  const [W, H] = normWinSize(rawW, rawH);
+  const bothEmpty = (rawW === '' || rawW == null) && (rawH === '' || rawH == null);
+  if (!bothEmpty && !W) return res.status(400).json({ error: 'Isi lebar (200-7680) dan tinggi (100-4320) jendela, atau kosongkan keduanya' });
   let updated = 0;
   for (const p of list) {
     if (!ids.has(p.id)) continue;
-    p.winWidth = size(req.body.winWidth); p.winHeight = size(req.body.winHeight); updated++;
+    p.winWidth = W; p.winHeight = H;
+    if (W) p.followScreen = false;
+    updated++;
   }
   save(list);
   res.json({ updated });
@@ -5628,6 +5646,7 @@ app.post('/api/profiles', (req, res) => {
   if ('country' in p) p.country = normCountry(p.country);
   if ('startUrl' in p) p.startUrl = normStartUrls(p.startUrl);
   if ('zoom' in p) p.zoom = normZoom(p.zoom);
+  applyWinSize(p);
   p.browser = normBrowser(p.browser);
   p.browserLock = normBrowser(p.browserLock);
   if ('deviceMemory' in p) p.deviceMemory = normDeviceMemory(p.deviceMemory, p.os);
@@ -5665,6 +5684,15 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('country' in patch) patch.country = normCountry(patch.country);
   if ('startUrl' in patch) patch.startUrl = normStartUrls(patch.startUrl);
   if ('zoom' in patch) patch.zoom = normZoom(patch.zoom);
+  if ('winWidth' in patch || 'winHeight' in patch) {
+    const mw = 'winWidth' in patch ? patch.winWidth : list[i].winWidth;
+    const mh = 'winHeight' in patch ? patch.winHeight : list[i].winHeight;
+    const [W, H] = normWinSize(mw, mh);
+    const bothEmpty = (mw === '' || mw == null) && (mh === '' || mh == null);
+    if (!bothEmpty && !W) return res.status(400).json({ error: 'Isi lebar (200-7680) dan tinggi (100-4320) jendela, atau kosongkan keduanya' });
+    patch.winWidth = W; patch.winHeight = H;
+    if (W) patch.followScreen = false;
+  }
   if ('browser' in patch) patch.browser = normBrowser(patch.browser);
   if ('browserLock' in patch) patch.browserLock = normBrowser(patch.browserLock);
   if ('deviceMemory' in patch) patch.deviceMemory = normDeviceMemory(patch.deviceMemory, patch.os || list[i].os);
@@ -6477,6 +6505,7 @@ function mergeRestoreProfile(existing, incoming) {
     }
     filledFields.push('makro');
   }
+  applyWinSize(existing);
   // Fingerprint yang masih "?" dilengkapi generator wajar.
   if (ensureFingerprint(existing) && !filledFields.includes('fingerprint')) filledFields.push('fingerprint');
   return filledFields;
@@ -6570,6 +6599,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     prof.requireProxy = prof.requireProxy !== false;
     prof.country = normCountry(prof.country);
     if ('zoom' in prof) prof.zoom = normZoom(prof.zoom);
+    applyWinSize(prof);
     if ('startUrl' in prof) prof.startUrl = normStartUrls(prof.startUrl);
     prof.ramGuard = normRamGuardField(prof.ramGuard);
     prof.ramLimitMB = normRamLimitMB(prof.ramLimitMB, 0);

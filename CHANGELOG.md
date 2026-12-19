@@ -5,6 +5,16 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Ukuran jendela + Zoom: dialog nilai tersimpan, pasangan valid
+- Dialog Ukuran jendela, Resolusi, dan Set Zoom membuka nilai
+  tersimpan profil terpilih (dulu selalu default 400x200 / ikut
+  layar / 75%); bila berbeda-beda ditandai.
+- Ukuran jendela harus pasangan lebar+tinggi valid atau kosong
+  keduanya; satu sisi saja ditolak (dulu tersimpan sebelah lalu
+  diam-diam tidak dipakai saat Start). Berlaku di Edit Profil,
+  aksi massal, profil baru, dan restore.
+- Jendela custom mematikan Ikuti layar desktop agar tidak bentrok.
+
 ### Timer per negara + Random tunggal
 - Ganti filter negara melepas ceklis lama; aksi massal hanya kena
   profil terlihat yang terpilih, tidak bocor ke negara lain.
