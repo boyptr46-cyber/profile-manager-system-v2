@@ -26,8 +26,8 @@
   btn.className = 'sec';
   btn.id = 'chromeImpBtn';
   btn.textContent = '📥 Import Chrome';
-  const hdr = document.querySelector('.hdr');
-  hdr.insertBefore(btn, document.querySelector('#extBtn') || document.querySelector('#backupBtn'));
+  const refBtn = document.querySelector('#extBtn') || document.querySelector('#backupBtn');
+  refBtn.parentNode.insertBefore(btn, refBtn);
 
   const dlg = document.createElement('dialog');
   dlg.id = 'dlgChromeImp';

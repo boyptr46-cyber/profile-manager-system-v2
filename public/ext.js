@@ -31,7 +31,7 @@
   // Tombol di header + tombol massal
   const extBtn = document.createElement('button');
   extBtn.className = 'sec'; extBtn.id = 'extBtn'; extBtn.textContent = '🧩 Ekstensi';
-  document.querySelector('.hdr').insertBefore(extBtn, document.querySelector('#backupBtn'));
+  (() => { const b = document.querySelector('#backupBtn'); b.parentNode.insertBefore(extBtn, b); })();
   const bulkBtn = document.createElement('button');
   bulkBtn.className = 'sec'; bulkBtn.textContent = '🧩 Ekstensi';
   bulkBtn.onclick = () => openExt();

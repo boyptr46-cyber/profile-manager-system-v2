@@ -5,6 +5,43 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Audit menyeluruh: bugfix keamanan, proxy sinkron, tombol duplikat
+- Keamanan: jalur API huruf kapital (mis. `/API/BACKUP`) tidak lagi
+  bisa melewati sesi + kunci password. Password proxy tidak lagi
+  dikirim/ditampilkan ke dashboard (placeholder ••••••, password lama
+  dipertahankan bila tidak diubah) dan username proxy ikut
+  terenkripsi di disk. File data rusak dikarantina
+  (`*.corrupt-<waktu>`) bukan ditimpa kosong; file kunci password
+  rusak = dashboard tetap terkunci (hapus file untuk reset).
+- Tombol Ekstensi, Import Chrome, dan Rotasi Grup tampil lagi
+  (sebelumnya crash diam-diam). Toast/pesan error kini tampil di
+  atas dialog. Hapus negara memakai dialog aplikasi. Tombol Simpan
+  ganda di Edit Profil dihilangkan; simpan tidak bisa dobel dan
+  error tampil. Hitungan terpilih menampilkan terlihat vs di
+  negara lain.
+- Profil seragam: impor Chrome mengikuti makro global + wajib
+  proxy; clone dapat fingerprint baru dan peringatan bila profil
+  berjalan; Login Manual mem-backup cookie lama dan memblokir
+  proxy mati seperti Start; ganti/hapus cookie mereset state
+  makro/badge; Stop saat profil dibuka membatalkan Start; rotasi
+  dan buka-lagi-habis-update lewat jalur Start resmi; label
+  negara/GPS mengikuti geo live saat Start.
+- Makro: verifikasi follow tidak bisa unfollow; label tombol
+  bahasa DE/FR/SE/dll dikenali; cooldown shuffle dihormati;
+  autoplay habis clean RAM hanya bila opsinya ON.
+- Proxy sinkron: hasil cek swapped/protokol dari daftar tersimpan
+  persisten; label Dipakai persis host:port+username; Cek IP
+  memperbarui negara/GPS profil tanpa duplikat pool; Direct
+  membersihkan metadata proxy lama; Terapkan massal menyimpan
+  ms/health; hitungan mati tidak dobel; pencarian pool reset dan
+  cocok nama negara.
+- Backup kini membawa daftar proxy tersimpan + pengaturan RAM
+  Guard; restore menormalisasi field dan membersihkan cookie lama
+  bila backup tidak membawa cookie profil itu. Update lebih aman:
+  ZIP per-commit, hanya fast-forward, tidak membunuh Node aplikasi
+  lain, berhenti bila port masih dipakai server lama.
+
+
 ### Makro global + edit proxy sinkron daftar tersimpan
 - Tombol **🎵 Makro Global** di Aksi Massal: satu pengaturan makro
   (Auto ON, non-pause, artis, daftar lagu untuk di-like, jumlah lagu

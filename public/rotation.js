@@ -29,7 +29,7 @@
   rotBtn.id = 'rotBtn';
   rotBtn.title = 'Atur & jalankan rotasi otomatis antar grup negara';
   rotBtn.textContent = '🔄 Rotasi Grup';
-  document.querySelector('.hdr').insertBefore(rotBtn, document.querySelector('#backupBtn'));
+  (() => { const b = document.querySelector('#backupBtn'); b.parentNode.insertBefore(rotBtn, b); })();
 
   // Banner live di atas filter negara
   const banner = document.createElement('div');

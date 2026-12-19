@@ -169,8 +169,10 @@ module.exports = function setupChromeImport({ app, load, save, PROFILES_DIR, nor
         const prof = {
           id: newId,
           name: meta.name || d,
-          notes: meta.email ? `Import Chrome (${meta.email})` : `Import Chrome (${d})`,
+          notes: `Import Chrome (${d})`,
           country,
+          macroFollowGlobal: true,
+          requireProxy: true,
           width: 1366,
           height: 768,
           browser: 'chrome',
@@ -178,7 +180,7 @@ module.exports = function setupChromeImport({ app, load, save, PROFILES_DIR, nor
           autoGeo: true,
           webrtcMode: 'proxy',
           saveCookies: true,
-          seed: Math.floor(Math.random() * 200) + 1,
+          seed: 1000001 + Math.floor(Math.random() * 2000000000),
           extensions: [],
           createdAt: new Date().toISOString(),
         };

@@ -578,7 +578,6 @@
       <span class="mut">5 tab di atas · Simpan membaca semua tab</span>
       <div style="display:flex;gap:8px">
         <button type="button" class="sec" id="cancel">Batal</button>
-        <button type="submit">Simpan</button>
       </div>
     </div>
   </form>
@@ -773,7 +772,11 @@ function askSize(n) {
   });
 }
 window.alert = (m) => toast(String(m));
-function toast(msg, ms, isErr) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; t.style.borderLeftColor = isErr ? 'var(--bad, #e5484d)' : ''; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms || 4500); }
+function toast(msg, ms, isErr) { const t = document.getElementById('toast');
+  const openDlg = document.querySelector('dialog[open]');
+  if (openDlg && t.parentNode !== openDlg) openDlg.appendChild(t);
+  else if (!openDlg && t.parentNode !== document.body) document.body.appendChild(t);
+  t.textContent = msg; t.style.display = 'block'; t.style.borderLeftColor = isErr ? 'var(--bad, #e5484d)' : ''; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms || 4500); }
 function toastErr(msg) { toast('⚠ ' + msg, 12000, true); }
 // Dialog info satu tombol: hasil cek update/error HARUS terlihat, tidak
 // cukup toast sekilas yang gampang terlewat (terasa seperti "batal sendiri").
@@ -1108,14 +1111,14 @@ function toggleGroup(code) {
 // Hapus negara HANYA bila kosong (0 profil): profil tidak pernah ikut terhapus.
 // Negara yang masih ada profilnya tidak bisa dihapus dari sini — pindahkan
 // profilnya dulu lewat aksi massal Pindah negara.
-function removePinnedCountry(code) {
+async function removePinnedCountry(code) {
   const c = normCountry(code);
   const count = profiles.filter((p) => profileCountry(p) === c).length;
   if (count > 0) {
     alert(`Negara ${countryName(c)} masih punya ${count} profil, jadi tidak bisa dihapus.\n\nPindahkan profilnya dulu lewat aksi massal "Pindah negara", setelah kosong tombol hapus negara akan muncul. Profil tidak akan ikut terhapus.`);
     return;
   }
-  if (!confirm(`Hapus negara ${countryName(c)} dari daftar?\n\nNegara ini kosong (0 profil), jadi tidak ada profil yang terhapus. Kamu bisa menambahkannya lagi lewat tombol + Negara.`)) return;
+  if (!await askConfirm(`Hapus negara ${countryName(c)} dari daftar?\n\nNegara ini kosong (0 profil), jadi tidak ada profil yang terhapus. Kamu bisa menambahkannya lagi lewat tombol + Negara.`)) return;
   pinnedCountries = pinnedCountries.filter((x) => normCountry(x) !== c);
   savePinned();
   collapsedGroups.delete(c); saveCollapsed();
@@ -1530,8 +1533,14 @@ function toggleGroupSel(code, on) {
 }
 function updateSel() {
   const vis = visibleProfiles();
-  $('#selCnt').textContent = `${selected.size} profil dipilih`;
-  $('#selAll').checked = vis.length > 0 && vis.every((p) => selected.has(p.id));
+  const visSel = vis.filter((p) => selected.has(p.id)).length;
+  const hiddenSel = selected.size - visSel;
+  $('#selCnt').textContent = hiddenSel > 0
+    ? `${selected.size} profil dipilih (${visSel} terlihat, ${hiddenSel} di negara lain)`
+    : `${selected.size} profil dipilih`;
+  const selAll = $('#selAll');
+  selAll.checked = vis.length > 0 && visSel === vis.length;
+  selAll.indeterminate = visSel > 0 && visSel < vis.length;
   document.querySelectorAll('[data-bulk]').forEach((b) => { b.disabled = !selected.size; });
 }
 $('#selAll').onchange = (e) => {
@@ -1831,6 +1840,11 @@ async function toggleMacroAuto(id, el) {
   const p = profiles.find((x) => x.id === id);
   if (!p) return;
   if (el.checked) { el.checked = false; macroDlg([id], false); return; }
+  if (p.macroFollowGlobal) {
+    el.checked = true;
+    alert(`Profil ${p.name} mengikuti Makro Global 🌐, jadi Auto ON tidak dimatikan dari sini.\nMatikan lewat 🎵 Makro Global, atau lepas ikuti-global di Edit Profil.`);
+    return;
+  }
   try {
     await api('/api/profiles/macro', 'POST', {
       ids: [id], macroFollowGlobal: false, macroAutoOn: false,
@@ -2081,7 +2095,7 @@ function formatProxy(p) {
   const m = p.proxyServer.match(/^([a-z0-9]+):\/\/(.*)$/i);
   const scheme = m ? m[1].toLowerCase() : 'http', hp = m ? m[2] : p.proxyServer;
   const proto = p.proxyProtocol || (scheme === 'socks5' ? 'socks5' : 'http');
-  return (proto === 'socks5' ? 'socks5://' : '') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.proxyPassword || ''}` : '');
+  return (proto === 'socks5' ? 'socks5://' : '') + hp + (p.proxyUsername ? `:${p.proxyUsername}:${p.hasProxyPassword ? '••••••' : (p.proxyPassword || '')}` : '');
 }
 // Pilihan proxy dari daftar tersimpan di Edit Profil: yang dipilih
 // hanya ID pool-nya; kredensial diambil server-side saat cek/simpan,
@@ -2092,7 +2106,7 @@ async function loadEditPool(p) {
   editPoolSelId = ''; editPoolLine = '';
   box.innerHTML = '<span class="mut">⏳ Mengambil daftar proxy tersimpan…</span>';
   try {
-    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua' });
+    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua', metaOnly: true, profileId: p ? p.id : null });
     editPoolItems = r.items || [];
   } catch (e) {
     editPoolItems = [];
@@ -2102,9 +2116,7 @@ async function loadEditPool(p) {
   // Profil yang proxy-nya sudah ada di daftar: tandai terpilih.
   if (p && p.proxyServer) {
     const hp = String(p.proxyServer).replace(/^[a-z0-9]+:\/\//i, '');
-    const sameHp = editPoolItems.filter((x) => `${x.host}:${x.port}` === hp);
-    const hit = sameHp.find((x) => (x.usedBy || []).includes(p.name))
-      || (sameHp.length === 1 ? sameHp[0] : null);
+    const hit = editPoolItems.find((x) => x.matchesProfile) || null;
     if (hit) {
       editPoolSelId = hit.id; editPoolLine = `${hit.host}:${hit.port}`;
       // Tampilkan host:port saja; kredensial tersimpan tidak ditampilkan.
@@ -2462,7 +2474,7 @@ function openProxyDlg(mode = 'assign') {
   $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${selected.size} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
   $('#pxMatchCountry').checked = true;
-  pxRows = []; pxPoolRows = []; pxSelManual.clear(); $('#pxResults').innerHTML = ''; pxStatus('');
+  pxRows = []; pxPoolRows = []; pxSelManual.clear(); pxPoolFilter.q = ''; $('#pxResults').innerHTML = ''; pxStatus('');
   const profCountries = [...new Set([...selected].map((id) => profiles.find((p) => p.id === id)).filter(Boolean).map(profileCountry))];
   $('#pxMatchHint').textContent = pool ? '' : `Profil terpilih: ${profCountries.map((c) => c || 'negara ?').join(', ')} — ON = hanya proxy negara yang sama yang dipasang.`;
   $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
@@ -2540,7 +2552,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
         proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername,
         proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol,
         country: normCountry(r.result.country), type: r.result.ipType || '',
-        city: r.result.city || '', lat: r.result.lat, lon: r.result.lon, timezone: r.result.timezone || '',
+        city: r.result.city || '', lat: r.result.lat, lon: r.result.lon, timezone: r.result.timezone || '', ms: r.result.ms || null,
       };
     });
     const applyNow = (matchCountry) => api('/api/profiles/proxy', 'POST', {
@@ -2648,7 +2660,7 @@ function renderPxPool() {
   if (!box) return;
   const groups = ['ISP', 'DC', 'Belum dicek'];
   const q = pxPoolFilter.q;
-  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + r.group + ' ' + (r.usedBy || []).join(' ')).toLowerCase().includes(q));
+  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + countryName(normCountry((r.result && r.result.country) || '')) + ' ' + r.group + ' ' + (r.usedBy || []).join(' ')).toLowerCase().includes(q));
   const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
   const selCount = pxPoolRows.filter((r) => r.selected).length;
@@ -2674,9 +2686,9 @@ function renderPxPool() {
         + `<span class="px-type">${esc((x && x.ipType) || g)}</span>`
         + `<button type="button" class="sec pool-del" data-pooldel="${esc(r.poolId)}" title="Hapus dari daftar">✕</button></label>`;
     }).join('');
-    const gUsed = byGroupAll(g).filter((r) => r.usedCount).length;
-    const gFree = byGroupAll(g).length - gUsed;
     const gDead = byGroupAll(g).filter((r) => r.dead).length;
+    const gUsed = byGroupAll(g).filter((r) => r.usedCount && !r.dead).length;
+    const gFree = byGroupAll(g).filter((r) => !r.usedCount && !r.dead).length;
     return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''}) · 🟢 ${gFree} belum dipakai · 🟠 ${gUsed} dipakai${gDead ? ` · 🔴 ${gDead} mati` : ''}</span>`
       + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button>`
       + `<button type="button" class="sec px-tool" data-poolclear="${g}">Hapus grup</button></div>`
@@ -2694,7 +2706,7 @@ function renderPxPool() {
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
@@ -3187,8 +3199,21 @@ async function edit(id) {
 }
 $('#newBtn').onclick = () => { pendingCountry = null; edit(null); };
 $('#cancel').onclick = () => $('#dlg').close();
+let formBusy = false;
 $('#form').onsubmit = async (e) => {
   e.preventDefault();
+  if (formBusy) return;
+  formBusy = true;
+  const submitBtn = e.target.querySelector('button[type=submit]');
+  if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Menyimpan…'; }
+  try { await submitProfileForm(e); }
+  catch (err) { alert('Gagal menyimpan profil: ' + err.message); }
+  finally {
+    formBusy = false;
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Simpan'; }
+  }
+};
+async function submitProfileForm(e) {
   const body = {};
   for (const el of e.target.elements) {
     if (!el.name) continue;
@@ -3200,7 +3225,11 @@ $('#form').onsubmit = async (e) => {
   let px;
   try { px = readProxy(); if (!px && $('#proxyMode').value === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct'); }
   catch (err) { setEditTab('koneksi'); $('#proxyLine').focus(); alert(err.message); return; }
-  if (px) {
+  if (px && px.proxyPassword === '••••••' && editing && !editPoolActive()) {
+    // Password tidak diubah (placeholder): server mempertahankan yang
+    // lama, tidak perlu cek ulang dengan password placeholder.
+    Object.assign(body, px);
+  } else if (px) {
     Object.assign(body, px);
     const save = e.target.querySelector('button[type=submit]'), el = $('#proxyResult');
     save.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa proxy…';

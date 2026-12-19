@@ -54,7 +54,7 @@ function decryptValue(v) {
   }
 }
 // Field profil yang mengandung rahasia (proxyServer bisa memuat password di URL).
-const SECRET_FIELDS = ['proxyPassword', 'proxyServer'];
+const SECRET_FIELDS = ['proxyPassword', 'proxyServer', 'proxyUsername'];
 const mapSecrets = (list, fn) => (Array.isArray(list) ? list : []).map((p) => {
   if (!p || typeof p !== 'object') return p;
   const out = { ...p };
@@ -69,6 +69,17 @@ function writeFileAtomic(file, content) {
   const fd = fs.openSync(tmp, 'w');
   try { fs.writeSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
+}
+
+// File JSON ada tapi rusak: karantina (rename) supaya save berikutnya
+// tidak menimpa data asli dengan nilai kosong/default.
+function quarantineCorrupt(file, err) {
+  try {
+    if (!fs.existsSync(file)) return;
+    const q = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    fs.renameSync(file, q);
+    console.error(`${path.basename(file)} rusak (${err && err.message}), dikarantina ke ${path.basename(q)}`);
+  } catch (e) { console.error('Karantina file rusak gagal:', e.message); }
 }
 
 // Backup rotasi profiles.json: salinan bertimestamp di data/backups/, simpan 10 terakhir.
@@ -107,6 +118,13 @@ const load = () => {
         try { return normalizeCountries(mapSecrets(JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, f), 'utf8')), decryptValue)); } catch (e2) {}
       }
     } catch (e2) {}
+    // Tidak ada backup valid: karantina file rusak agar save() berikutnya
+    // tidak menimpa data asli dengan daftar kosong.
+    try {
+      const q = `${DB_FILE}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      fs.renameSync(DB_FILE, q);
+      console.error('profiles.json rusak dikarantina ke', path.basename(q));
+    } catch (e2) { console.error('Karantina profiles.json gagal:', e2.message); }
     return [];
   }
 };
@@ -519,7 +537,10 @@ function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
     return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal) };
-  } catch (e) { return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null }; }
+  } catch (e) {
+    if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null };
+  }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
 // autoRefresh/makro global dan sebaliknya.
@@ -1111,7 +1132,9 @@ const COUNTRY_CAPITAL_GEO = {
   EG: ['Cairo', 30.0444, 31.2357, 'Africa/Cairo'], IL: ['Jerusalem', 31.7683, 35.2137, 'Asia/Jerusalem'],
   PK: ['Islamabad', 33.7294, 73.0931, 'Asia/Karachi'], BD: ['Dhaka', 23.8103, 90.4125, 'Asia/Dhaka'],
 };
-const validLatLon = (lat, lon) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))
+const validLatLon = (lat, lon) => lat !== null && lat !== '' && lat !== undefined
+  && lon !== null && lon !== '' && lon !== undefined
+  && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon))
   && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180 && !(Number(lat) === 0 && Number(lon) === 0);
 const validTimezone = (tz) => {
   const s = String(tz || '').trim();
@@ -1127,12 +1150,11 @@ function proxyGeoOf(src) {
   if (!/^[A-Z]{2}$/.test(country) || country === 'EN') return null;
   const cap = COUNTRY_CAPITAL_GEO[country];
   const hasCoords = validLatLon(src.lat, src.lon);
-  if (!hasCoords && !cap) return null;
   return {
     country,
     city: String(src.city || (cap && cap[0]) || '').trim().slice(0, 80),
-    lat: hasCoords ? Number(src.lat) : cap[1],
-    lon: hasCoords ? Number(src.lon) : cap[2],
+    lat: hasCoords ? Number(src.lat) : (cap ? cap[1] : null),
+    lon: hasCoords ? Number(src.lon) : (cap ? cap[2] : null),
     timezone: validTimezone(src.timezone) || (cap ? cap[3] : ''),
     approx: !hasCoords,
     source: 'proxy',
@@ -1422,7 +1444,10 @@ const readCookies = (id) => {
   try {
     const list = JSON.parse(fs.readFileSync(cookieFile(id), 'utf8'));
     return (Array.isArray(list) ? list : []).map((c) => (c && typeof c.value === 'string' ? { ...c, value: decryptValue(c.value) } : c));
-  } catch (e) { return []; }
+  } catch (e) {
+    if (fs.existsSync(cookieFile(id))) quarantineCorrupt(cookieFile(id), e);
+    return [];
+  }
 };
 const writeCookies = (id, list) => writeFileAtomic(cookieFile(id), JSON.stringify(
   (Array.isArray(list) ? list : []).map((c) => (c && typeof c.value === 'string' ? { ...c, value: encryptValue(c.value) } : c)), null, 2));
@@ -1593,7 +1618,9 @@ const applyZoomToPage = async (pg, z) => {
   } catch (e) {}
 };
 
+const launchCancel = new Map(); // id -> token; Stop saat launch membatalkan Start
 async function launch(profile, opts = {}) {
+  const cancelToken = launchCancel.get(profile.id) || 0;
   assertProxyAllowed(profile); // wajib proxy + proxy kosong -> jangan buka browser sama sekali
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
   // Profil terkunci tidak boleh diam-diam fallback ke browser lain.
@@ -1762,7 +1789,7 @@ async function launch(profile, opts = {}) {
       ctx.on('page', applyUA);
     }
     ctx.saveCookies = profile.saveCookies !== false;
-    if (ctx.saveCookies) {
+    { // inject cookie tersimpan selalu; saveCookies hanya mengatur simpan berkala
       const allSaved = readCookies(profile.id);
       const nowSec = Date.now() / 1000;
       // Cookie kedaluwarsa tidak di-inject: Chromium akan membuangnya
@@ -1792,7 +1819,12 @@ async function launch(profile, opts = {}) {
     await cleanup();
     throw e;
   }
+  if ((launchCancel.get(profile.id) || 0) !== cancelToken) {
+    await ctx.close().catch(() => {});
+    throw new Error('Start dibatalkan (Stop ditekan saat profil dibuka)');
+  }
   ctx.startedAt = Date.now();
+  ctx.proxyKey = `${profile.proxyServer || ''}|${profile.proxyUsername || ''}`;
   running.set(profile.id, ctx);
 
   // Simpan daftar tab terakhir & cookies secara berkala dan setiap halaman berpindah/ditutup,
@@ -2372,6 +2404,7 @@ async function clickSpotifyModeButton(page, kind) {
 // tak terbaca = catat saja, tidak menggagalkan play.
 async function ensureShuffleLoop(page, id, profileName) {
   const st = macroStateOf(id);
+  if (Date.now() < (st.shuffleCooldownUntil || 0)) return;
   let modes = await spotifyPlaybackModes(page);
   let shuffleClicks = 0;
   let shuffleStuck = false;
@@ -2467,16 +2500,19 @@ async function spotifyOpenArtist(page, artist) {
 // diklik bila labelnya persis Follow/Ikuti (atau aria-pressed=false
 // dengan label follow); label Following/Mengikuti = sudah follow.
 async function spotifyFollowArtist(page) {
-  const probe = () => page.evaluate(() => {
+  const probe = (allowClick = true) => page.evaluate((allowClick) => {
     const main = document.querySelector('main') || document;
     for (const btn of main.querySelectorAll('button')) {
       const label = String(btn.getAttribute('aria-label') || btn.textContent || '')
         .replace(/\s+/g, ' ').trim();
-      if (/^(following|mengikuti)$/i.test(label)) return 'already';
-      if (/^(follow|ikuti)$/i.test(label)) { btn.click(); return 'clicked'; }
+      if (/^(following|mengikuti|folge ich|suivi|följer|siguiendo|seguendo|volgend)$/i.test(label)) return 'already';
+      if (/^(follow|ikuti|folgen|suivre|följ|seguir|segui|volgen)$/i.test(label)) {
+        if (allowClick) { btn.click(); return 'clicked'; }
+        return 'not-yet';
+      }
     }
     return 'not-found';
-  }).catch(() => 'not-found');
+  }, allowClick).catch(() => 'not-found');
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt) await macroSleep(1500);
     await dismissSpotifyOverlays(page);
@@ -2484,7 +2520,7 @@ async function spotifyFollowArtist(page) {
     if (r === 'already') return 'already';
     if (r === 'clicked') {
       await macroSleep(1200);
-      const after = await probe();
+      const after = await probe(false); // verifikasi baca-saja, jangan klik lagi (unfollow)
       return after === 'already' ? 'followed' : 'followed-unverified';
     }
   }
@@ -2495,8 +2531,8 @@ async function spotifyFollowArtist(page) {
 // dari label Add to Liked Songs / Save to Your Library dan padanan
 // Indonesianya. Tombol generik "Add to playlist" sengaja tidak diklik
 // (membuka menu playlist, bukan like).
-const SPOTIFY_SAVED_RE = /(remove from (liked songs|your library)|hapus dari (lagu yang disukai|koleksi))/i;
-const SPOTIFY_ADD_RE = /(add to liked songs|save to your library|tambahkan ke lagu yang disukai|simpan ke koleksi)/i;
+const SPOTIFY_SAVED_RE = /(remove from (liked songs|your library)|hapus dari (lagu yang disukai|koleksi)|aus (lieblingssongs|deiner bibliothek) entfernen|retirer (des titres likés|de votre bibliothèque)|ta bort från (gillade låtar|ditt bibliotek)|eliminar de (tus me gusta|tu biblioteca))/i;
+const SPOTIFY_ADD_RE = /(add to liked songs|save to your library|tambahkan ke lagu yang disukai|simpan ke koleksi|zu lieblingssongs hinzufügen|in deiner bibliothek speichern|ajouter aux titres likés|enregistrer dans votre bibliothèque|lägg till i gillade låtar|spara i ditt bibliotek|añadir a tus me gusta|guardar en tu biblioteca)/i;
 async function spotifyRowLikeState(page, rowIndex, allowClick = true) {
   return page.evaluate(({ idx, savedSrc, addSrc, allowClick }) => {
     const savedRe = new RegExp(savedSrc, 'i'), addRe = new RegExp(addSrc, 'i');
@@ -2872,8 +2908,9 @@ async function runSpotifyMacro(id, reason) {
     && (listMode || !scanDone);
   const wantLikedPlay = cfg.searchTitle && (cfg.artists.length > 0 || cfg.likeSongs.length > 0)
     && (!fromRam || cfg.autoPlayRam);
-  const shouldEnsurePlay = cfg.nonPause || cfg.searchTitle || cfg.shuffleLoop
-    || (fromRam && cfg.autoPlayRam);
+  const shouldEnsurePlay = fromRam
+    ? (cfg.autoPlayRam || cfg.nonPause)
+    : (cfg.nonPause || cfg.searchTitle || cfg.shuffleLoop);
   if (!wantArtistFlow && !wantLikedPlay && !shouldEnsurePlay) return;
   st.busy = true;
   try {
@@ -3024,7 +3061,7 @@ async function runSpotifyMacro(id, reason) {
       + (fromRam && !wantArtistFlow ? 'Auto play habis clean RAM: ' : '');
     const played = await ensureSpotifyPlaying(page, id, {
       liked: wantLikedPlay,
-      fallbackLiked: true,
+      fallbackLiked: wantLikedPlay || cfg.searchTitle,
       prefix,
       profileName: profile.name,
       shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
@@ -3517,6 +3554,10 @@ function randomFingerprint(os, browser) {
 }
 
 const app = express();
+// Routing case-sensitive + strict: tanpa ini /API/BACKUP (huruf kapital)
+// lolos middleware sesi/kunci yang case-sensitive tapi tetap cocok route.
+app.set('case sensitive routing', true);
+app.set('strict routing', true);
 // Tolak Host asing (cegah DNS rebinding mencuri cookies/password lewat API lokal)
 app.use((req, res, next) => {
   if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return res.status(403).end();
@@ -3565,8 +3606,17 @@ const UNLOCK_MS = 15 * 60 * 1000;
 const unlockSessions = new Map(); // token -> kedaluwarsa (ms)
 let lockFails = 0, lockBlockedUntil = 0;
 function loadLock() {
-  try { const j = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); if (j && j.salt && j.hash) return j; } catch (e) {}
-  return null;
+  if (!fs.existsSync(LOCK_FILE)) return null;
+  try {
+    const j = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+    if (j && j.salt && j.hash) return j;
+    throw new Error('format tidak dikenal');
+  } catch (e) {
+    // File kunci ada tapi rusak: fail-closed (tetap terkunci), jangan
+    // diam-diam membuka semua aksi. Pulihkan manual: hapus file itu.
+    console.error('dashboard-lock.json rusak, dashboard tetap terkunci:', e.message);
+    return { corrupt: true, salt: '', hash: '' };
+  }
 }
 const lockEnabled = () => !!loadLock();
 function hashPassword(pw, salt) {
@@ -3654,8 +3704,8 @@ app.use((req, res, next) => {
 });
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
-require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 48;
+require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
+const SERVER_VERSION = 49;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3923,7 +3973,10 @@ function loadPool() {
   try {
     const list = JSON.parse(fs.readFileSync(POOL_FILE, 'utf8'));
     return dedupePool(Array.isArray(list) ? list : []);
-  } catch (e) { return []; }
+  } catch (e) {
+    if (fs.existsSync(POOL_FILE)) quarantineCorrupt(POOL_FILE, e);
+    return [];
+  }
 }
 function savePool(list) { writeFileAtomic(POOL_FILE, JSON.stringify(dedupePool(list), null, 2)); }
 const poolGroupOf = (x) => (x.type === 'DC' ? 'DC' : (x.type === 'ISP' || x.type === 'MOBILE') ? 'ISP' : 'Belum dicek');
@@ -3946,12 +3999,19 @@ function poolUsage() {
     if (!byHostPort.has(hp)) byHostPort.set(hp, []);
     byHostPort.get(hp).push({ name, user: n.proxyUsername || '' });
   }
+  const poolHpCount = new Map();
+  for (const x of loadPool()) {
+    const hp = `${String(x.host).toLowerCase()}:${x.port}`;
+    poolHpCount.set(hp, (poolHpCount.get(hp) || 0) + 1);
+  }
   return (x) => {
     const user = decryptValue(x.username || '');
     const exact = byKey.get(poolKey(x.host, x.port, user));
     if (exact && exact.length) return exact.slice();
-    if (!user) return (byHostPort.get(`${String(x.host).toLowerCase()}:${x.port}`) || []).map((e) => e.name);
-    return (byHostPort.get(`${String(x.host).toLowerCase()}:${x.port}`) || []).filter((e) => !e.user).map((e) => e.name);
+    const hp = `${String(x.host).toLowerCase()}:${x.port}`;
+    if ((poolHpCount.get(hp) || 0) !== 1) return [];
+    if (!user) return (byHostPort.get(hp) || []).map((e) => e.name);
+    return (byHostPort.get(hp) || []).filter((e) => !e.user).map((e) => e.name);
   };
 }
 function poolPublic(x, usageOf) {
@@ -4015,10 +4075,10 @@ function syncPoolFromProfile(profile, check) {
     if (!profile || !String(profile.proxyServer || '').trim()) return null;
     const norm = normalizeProxyFields(profile);
     if (!norm.host || !norm.port) return null;
-    const geo = profile.proxyGeo || {};
+    const geo = (!check || check.ok !== false) ? (profile.proxyGeo || {}) : {};
     const info = {
       type: (check && (check.ipType || check.type)) || '',
-      country: (check && check.country) || geo.country || profile.country || '',
+      country: (check && check.country) || geo.country || '',
       city: (check && check.city) || geo.city || '',
       lat: check && check.lat != null ? check.lat : geo.lat,
       lon: check && check.lon != null ? check.lon : geo.lon,
@@ -4141,14 +4201,22 @@ app.post('/api/proxy/pool', (req, res) => {
 // Endpoint POST agar kena gerbang password dashboard.
 app.post('/api/proxy/pool/load', (req, res) => {
   const group = String((req.body && req.body.group) || 'semua');
+  const metaOnly = !!(req.body && req.body.metaOnly);
+  const profId = req.body && req.body.profileId;
+  const prof = profId ? load().find((x) => x.id === profId) : null;
+  let profKey = '';
+  if (prof && prof.proxyServer) {
+    try { const n = normalizeProxyFields(prof); profKey = poolKey(n.host, n.port, n.proxyUsername || ''); } catch (e) {}
+  }
   const usageOf = poolUsage();
   const items = loadPool()
     .filter((x) => group === 'semua' || poolGroupOf(x) === group)
     .map((x) => {
       const user = decryptValue(x.username || ''), pass = decryptValue(x.password || '');
-      const line = `${x.host}:${x.port}` + (user ? `:${user}:${pass}` : '');
+      const line = metaOnly ? `${x.host}:${x.port}` : `${x.host}:${x.port}` + (user ? `:${user}:${pass}` : '');
       return {
         ...poolPublic(x, usageOf), line,
+        matchesProfile: !!profKey && poolKey(x.host, x.port, user) === profKey,
         result: x.health === 'dead'
           ? { ok: false, error: x.lastError || 'Proxy mati (cek terakhir gagal)', ipType: x.type || '', country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null, timezone: x.timezone || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true }
           : x.type ? { ok: true, ipType: x.type, country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null, timezone: x.timezone || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
@@ -4165,6 +4233,15 @@ function applyPoolChoice(target, body) {
   const found = poolEntryById(String(body.proxyPoolId));
   if (!found) return 'Proxy tersimpan tidak ditemukan (mungkin sudah dihapus dari daftar)';
   Object.assign(target, found.fields);
+  const chk = body.proxyCheck;
+  if (chk && chk.ok) {
+    if (chk.swapped) {
+      const t = target.proxyUsername;
+      target.proxyUsername = target.proxyPassword;
+      target.proxyPassword = t;
+    }
+    if (chk.protocol) target.proxyProtocol = normProxyProtocol(chk.protocol, target.proxyProtocol);
+  }
   applyProxyGeo(target, found.entry);
   return null;
 }
@@ -4251,6 +4328,10 @@ const withStatus = (p) => {
   const guard = effectiveRamGuard(p);
   return {
     ...p,
+    // Password proxy tidak pernah dikirim ke dashboard; form Edit
+    // menampilkan placeholder dan server mempertahankan yang lama.
+    proxyPassword: '',
+    hasProxyPassword: !!p.proxyPassword,
     // Field makro yang dikirim ke dashboard = makro EFEKTIF (global
     // untuk pengikut global), supaya ceklis baris & form Edit Profil
     // menampilkan yang benar-benar jalan. Data tersimpan tidak diubah.
@@ -4270,6 +4351,7 @@ const withStatus = (p) => {
     ytmLogin: loginStatusOut(p, 'ytmLogin'),
     startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
     cookieCount: readCookies(p.id).length,
+    lastCheck: p.lastCheck ? { ...p.lastCheck, username: undefined } : p.lastCheck,
     ram: {
       bytes: running.has(p.id) && st ? st.bytes : null,
       peakBytes: st ? st.peakBytes : null,
@@ -4346,22 +4428,25 @@ app.get('/api/ram', (req, res) => {
 const idsOf = (req) => (Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
 
 app.post('/api/profiles/clone', (req, res) => {
-  const list = load(), made = [];
+  const list = load(), made = [], cloneWarnings = [];
   for (const id of idsOf(req)) {
     const src = list.find((x) => x.id === id);
     if (!src) continue;
     const nid = crypto.randomUUID();
-    const { lastCheck, lastGeo, running: _r, cookieCount: _c, macroDone: _md, spotifyLogin: _sl, ytLogin: _yt, ytmLogin: _ytm, ...rest } = src; // clone tidak mewarisi state selesai makro / status login
-    made.push({ ...rest, requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
+    const { lastCheck, lastGeo, lastUrls: _lu, running: _r, cookieCount: _c, macroDone: _md, spotifyLogin: _sl, ytLogin: _yt, ytmLogin: _ytm, ...rest } = src;
+    if (running.has(id)) cloneWarnings.push(`${src.name} (sedang berjalan: data browser tidak disalin, hanya cookie tersimpan)`); // clone tidak mewarisi state selesai makro / status login
+    made.push({ ...rest, seed: 1000001 + Math.floor(Math.random() * 2000000000), requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
     if (!running.has(id) && fs.existsSync(from)) {
-      try { fs.cpSync(from, path.join(PROFILES_DIR, nid), { recursive: true, filter: (s) => !/^(Singleton|lockfile)/.test(path.basename(s)) }); } catch (e) {}
+      try { fs.cpSync(from, path.join(PROFILES_DIR, nid), { recursive: true, filter: (s) => !/^(Singleton|lockfile)/.test(path.basename(s)) }); }
+      catch (e) { console.error('Clone folder profil gagal:', e.message); cloneWarnings.push(src.name); }
     }
     const ck = readCookies(id);
     if (ck.length) writeCookies(nid, ck);
   }
   save(list.concat(made));
-  res.json({ cloned: made.length });
+  for (const m of made) if (m.proxyServer) syncPoolFromProfile(m, null);
+  res.json({ cloned: made.length, warnings: cloneWarnings });
 });
 
 app.post('/api/profiles/randomize', (req, res) => {
@@ -4577,6 +4662,7 @@ app.post('/api/profiles/proxy', (req, res) => {
     if (geo && from !== geo.country) countryChanges.push({ name: list[i].name, from: from || '?', to: geo.country });
     if (geo) geoChanges.push({ name: list[i].name, city: geo.city, country: geo.country, timezone: geo.timezone, locale: geo.locale, approx: geo.approx, running: running.has(list[i].id) });
     delete list[i].lastCheck;
+    if (!norm.proxyServer) delete list[i].proxyGeo;
   };
   try {
     if (req.body.direct) {
@@ -4618,7 +4704,7 @@ app.post('/api/profiles/proxy', (req, res) => {
       if (i >= 0) syncPoolFromProfile(list[i], {
         ipType: (p && (p.type || p.ipType)) || '', country: p && p.country,
         city: p && p.city, lat: p && p.lat, lon: p && p.lon, timezone: p && p.timezone,
-        ms: p && p.ms, protocol: list[i].proxyProtocol,
+        ms: p && p.ms, protocol: list[i].proxyProtocol, ok: true,
       });
     }
     res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges, geoChanges });
@@ -4651,6 +4737,17 @@ const COUNTRY_ALIASES = {
   denmark: 'DK', ireland: 'IE', irlandia: 'IE', portugal: 'PT',
   czech: 'CZ', 'czech republic': 'CZ', ceko: 'CZ', hungary: 'HU', hongaria: 'HU',
   romania: 'RO', rumania: 'RO', greece: 'GR', yunani: 'GR',
+  china: 'CN', taiwan: 'TW', 'hong kong': 'HK', hongkong: 'HK',
+  'united arab emirates': 'AE', uae: 'AE', emirat: 'AE',
+  'saudi arabia': 'SA', 'arab saudi': 'SA', ukraine: 'UA', ukraina: 'UA',
+  'united states of america': 'US', espana: 'ES', turkiye: 'TR',
+  deu: 'DE', fra: 'FR', gbr: 'GB', sgp: 'SG', swe: 'SE', idn: 'ID',
+  nld: 'NL', jpn: 'JP', kor: 'KR', mys: 'MY', aus: 'AU', can: 'CA',
+  che: 'CH', ita: 'IT', esp: 'ES', pol: 'PL', nor: 'NO', fin: 'FI',
+  nzl: 'NZ', usa3: 'US', tha: 'TH', vnm: 'VN', phl: 'PH', ind: 'IN',
+  bra: 'BR', rus: 'RU', tur: 'TR', aut: 'AT', bel: 'BE', dnk: 'DK',
+  irl: 'IE', prt: 'PT', cze: 'CZ', hun: 'HU', rou: 'RO', grc: 'GR',
+  chn: 'CN', twn: 'TW', hkg: 'HK', are: 'AE', sau: 'SA', ukr: 'UA',
 };
 const normCountry = (v) => {
   const s = String(v || '').trim();
@@ -4660,7 +4757,8 @@ const normCountry = (v) => {
   const loc = s.match(/^[a-z]{2,3}[-_]([a-z]{2})$/i);
   if (loc) return COUNTRY_ALIASES[loc[1].toLowerCase()] || loc[1].toUpperCase();
   if (/^[a-z]{2}$/i.test(s)) return COUNTRY_ALIASES[s.toLowerCase()] || s.toUpperCase();
-  return COUNTRY_ALIASES[s.toLowerCase()] || s;
+  const key = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return COUNTRY_ALIASES[key] || COUNTRY_ALIASES[s.toLowerCase()] || s;
 };
 // Samakan country (+ lastCheck/lastGeo) semua profil ke kode ISO.
 const normalizeCountries = (list) => {
@@ -4793,6 +4891,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
   applyMacroFields(patch, patch);
   if (['randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
+  if (patch.proxyPassword === '••••••') patch.proxyPassword = list[i].proxyPassword || '';
   if ('proxyServer' in patch || 'proxyUsername' in patch || 'proxyPassword' in patch || 'proxyProtocol' in patch) {
     try {
       const norm = normalizeProxyFields({ ...list[i], ...patch });
@@ -4813,6 +4912,9 @@ app.put('/api/profiles/:id', (req, res) => {
   const poolErr = applyPoolChoice(patch, req.body);
   if (poolErr) return res.status(400).json({ error: poolErr });
   list[i] = { ...list[i], ...patch };
+  if ('proxyServer' in patch && !String(patch.proxyServer || '').trim()) {
+    delete list[i].lastCheck; delete list[i].proxyGeo;
+  }
   if ('zoom' in patch && running.has(req.params.id)) {
     const ctx = running.get(req.params.id);
     ctx.zoom = list[i].zoom;
@@ -4980,7 +5082,7 @@ app.post('/api/profiles/:id/clear-history', (req, res) => {
 function clearProfileFiles(p, cacheOnly) {
   const profilesRoot = path.resolve(PROFILES_DIR);
   const profileDir = path.resolve(profilesRoot, p.id);
-  if (profileDir !== profilesRoot && !profileDir.startsWith(profilesRoot + path.sep)) {
+  if (!profileDir.startsWith(profilesRoot + path.sep)) {
     return { code: 400, body: { error: 'Folder profil tidak valid.' } };
   }
   if (!fs.existsSync(profileDir)) {
@@ -4990,7 +5092,7 @@ function clearProfileFiles(p, cacheOnly) {
   try {
     const realRoot = fs.realpathSync(profilesRoot);
     const realDir = fs.realpathSync(profileDir);
-    if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) {
+    if (!realDir.startsWith(realRoot + path.sep)) {
       return { code: 400, body: { error: 'Folder profil menunjuk ke luar folder data; penghapusan dibatalkan demi keamanan.' } };
     }
   } catch (e) {
@@ -5054,8 +5156,6 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
 
   const profileDir = path.join(PROFILES_DIR, p.id);
   fs.mkdirSync(profileDir, { recursive: true });
-  // Hapus cache cookie JSON lama agar saat Start berikutnya Profile Manager membaca cookie login baru dari browser.
-  fs.rmSync(cookieFile(p.id), { force: true });
 
   let proxyServer = null;
   let cleanup = async () => {};
@@ -5088,7 +5188,13 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
         const geo = await detectGeo(rp2.proxy, !!p.proxyServer);
         manualLocale = COUNTRY_LOCALE[geo.country] || manualLocale || 'en-US';
       } finally { await rp2.cleanup(); }
-    } catch (e) { /* geo gagal: pakai locale profil, login tetap bisa jalan */ }
+    } catch (e) {
+      if (p.proxyServer) {
+        await cleanup().catch(() => {});
+        return res.status(409).json({ error: `Login Manual diblokir: proxy profil "${p.name}" tidak bisa konek (mungkin mati/expired). Isi/perpanjang proxy dulu. Detail: ${String(e.message || e).split('\n')[0]}` });
+      }
+      /* direct geo gagal: pakai locale profil */
+    }
     const manualUA = buildUA(loginBrowser, osKey, p.deviceModel, versionInfoFor(loginBrowser, exe)).userAgent;
     // Tanpa flag blink-features/automation apa pun: Login Manual bebas
     // infobar unsupported dan navigator.webdriver native false.
@@ -5114,6 +5220,11 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
     args.push('https://accounts.google.com');
 
     const proc = spawn(exe, args, { stdio: 'ignore', detached: false });
+    // Spawn berhasil: baru hapus cache cookie JSON lama agar Start
+    // berikutnya membaca cookie login baru dari browser. Bila proxy/
+    // spawn gagal di atas, cookie tersimpan tidak hilang.
+    try { fs.renameSync(cookieFile(p.id), cookieFile(p.id) + '.pre-manual'); } catch (e) {}
+    resetAccountState(p.id);
     manualRunning.set(p.id, { proc, cleanup, startedAt: Date.now() });
     proc.on('exit', () => {
       manualRunning.delete(p.id);
@@ -5139,11 +5250,12 @@ async function doStartProfile(p) {
   if (ctx.geo) {
     const list = load();
     const i = list.findIndex((x) => x.id === p.id);
-    if (i >= 0) { list[i].lastGeo = ctx.geo; save(list); }
+    if (i >= 0) { list[i].lastGeo = ctx.geo; applyProxyGeo(list[i], ctx.geo); save(list); }
   }
   return ctx.geo || null;
 }
 async function doStopProfile(id) {
+  launchCancel.set(id, (launchCancel.get(id) || 0) + 1);
   timers.delete(id);
   { const ms = macroState.get(id); if (ms && ms.timer) { clearTimeout(ms.timer); ms.timer = null; } }
   { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
@@ -5180,13 +5292,13 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
   const deadProxy = new Map(); // id -> alasan
   if (action === 'start') {
     const cand = idsOf(req).map((id) => list.find((x) => x.id === id))
-      .filter((prof) => prof && !running.has(prof.id) && !manualRunning.has(prof.id) && requireProxyOf(prof) && prof.proxyServer);
+      .filter((prof) => prof && !running.has(prof.id) && !manualRunning.has(prof.id) && prof.proxyServer);
     let ci = 0;
     async function preWorker() {
       while (ci < cand.length) {
         const prof = cand[ci++];
         try {
-          await Promise.race([checkProxy(prof), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
+          await Promise.race([checkProxy(prof, true, true), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
         } catch (e) {
           deadProxy.set(prof.id, `Start diblokir: proxy profil "${prof.name}" tidak bisa konek (mungkin mati/habis masa aktif). Isi/perpanjang proxy dulu. Detail: ${String(e.message || e).split('\n')[0]}`);
         }
@@ -5197,7 +5309,11 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
   for (const id of idsOf(req)) {
     const prof = list.find((x) => x.id === id);
     if (!prof) { skipped++; continue; }
-    if (action === 'start' && (running.has(id) || manualRunning.has(id))) { skipped++; continue; }
+    if (action === 'start' && (running.has(id) || manualRunning.has(id))) {
+      const pend = pendingActions.get(id);
+      if (pend && pend.action === 'stop') pendingActions.delete(id);
+      skipped++; continue;
+    }
     if (action === 'start' && proxyGuardBlocked(prof)) { skipped++; blocked.push({ id, name: prof.name, reason: 'proxy kosong' }); proxyBlockState.set(id, { at: Date.now(), reason: proxyGuardError(prof).message }); continue; }
     if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
     if (action === 'start' && deadProxy.has(id)) {
@@ -5269,6 +5385,18 @@ app.get('/api/profiles/:id/cookies', async (req, res) => {
   res.json(cookies);
 });
 
+// Cookie diganti/dihapus = akun bisa berganti: state selesai makro
+// dan badge login akun lama tidak boleh terbawa.
+function resetAccountState(id) {
+  const list = load(); const i = list.findIndex((x) => x.id === id);
+  if (i >= 0) {
+    delete list[i].macroDone;
+    delete list[i].spotifyLogin; delete list[i].ytLogin; delete list[i].ytmLogin;
+    save(list);
+  }
+  const st = macroState.get(id);
+  if (st) { st.loginSeen = null; st.loginStableSince = 0; st.loginAttempts = 0; }
+}
 app.post('/api/profiles/:id/cookies', async (req, res) => {
   const { id } = req.params;
   if (!profileExists(id)) return res.status(404).json({ error: 'Not found' });
@@ -5289,6 +5417,8 @@ app.post('/api/profiles/:id/cookies', async (req, res) => {
       active.forEach((c) => map.set(cookieKey(c), c));
       writeCookies(id, [...map.values()]);
     }
+    resetAccountState(id);
+    if (ctx) scheduleSpotifyMacro(id, 'settings', 1500);
     res.json({
       imported: active.length - skipped,
       expired,
@@ -5305,8 +5435,9 @@ app.delete('/api/profiles/:id/cookies', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
   const ctx = running.get(id);
-  if (ctx) await ctx.clearCookies().catch(() => {});
+  if (ctx) { await ctx.clearCookies().catch(() => {}); ctx.preserveCookies = []; }
   fs.rmSync(cookieFile(id), { force: true });
+  resetAccountState(id);
   res.status(204).end();
 });
 
@@ -5330,6 +5461,7 @@ app.post('/api/profiles/:id/cookies/copy', async (req, res) => {
       src.forEach((c) => map.set(cookieKey(c), c));
       writeCookies(t, [...map.values()]);
     }
+    resetAccountState(t);
     done.push(t);
   }
   res.json({ copied: src.length, targets: done.length });
@@ -5348,9 +5480,20 @@ app.post('/api/profiles/:id/check', async (req, res) => {
   const i = list.findIndex((x) => x.id === p.id);
   if (i >= 0) {
     // Simpan urutan user/pass & protokol yang terbukti berhasil.
+    const oldUser = list[i].proxyUsername || '';
     if (result.ok && result.swapped) { const t = list[i].proxyUsername; list[i].proxyUsername = list[i].proxyPassword; list[i].proxyPassword = t; }
     if (result.ok && result.protocol) list[i].proxyProtocol = result.protocol;
+    if (result.ok && result.country) applyProxyGeo(list[i], result);
     list[i].lastCheck = result; save(list);
+    if (result.ok && result.swapped && oldUser && oldUser !== list[i].proxyUsername) {
+      // Entri pool urutan lama diperbarui, bukan duplikat urutan baru.
+      const pool = loadPool();
+      let n; try { n = normalizeProxyFields(list[i]); } catch (e) { n = null; }
+      if (n) {
+        const entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(n.host, n.port, oldUser));
+        if (entry) { entry.username = encryptValue(list[i].proxyUsername || ''); entry.password = encryptValue(list[i].proxyPassword || ''); savePool(pool); }
+      }
+    }
     // Hasil cek ikut sinkron ke daftar proxy tersimpan.
     if (list[i].proxyServer) syncPoolFromProfile(list[i], result);
   }
@@ -5366,7 +5509,8 @@ app.get('/api/backup', async (req, res) => {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   res.setHeader('Content-Disposition', `attachment; filename="profile-manager-backup-${stamp}.json"`);
   ensureMacroGlobal(); // makro global ikut ter-backup lewat settings
-  const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings() };
+  const proxyPool = loadPool().map((x) => ({ ...x, username: decryptValue(x.username || ''), password: decryptValue(x.password || '') }));
+  const out = { app: 'profile-manager', version: 1, exportedAt: new Date().toISOString(), profiles, cookies, settings: loadSettings(), proxyPool };
   // ?ext=1: sertakan folder ekstensi dashboard + storage ekstensi per
   // profil (akun/wallet/2FA). File backup jadi SANGAT sensitif.
   if (req.query.ext === '1' && extensionArgs.collectExtBackup) {
@@ -5392,6 +5536,14 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     applyMacroFields(prof, prof); // normalisasi makro; backup lama tetap terbaca
     prof.requireProxy = prof.requireProxy !== false; // backup lama tanpa field ini -> wajib proxy ON (aman dari bocor IP)
     prof.country = normCountry(prof.country); // restore: varian nama negara -> kode ISO, langsung menyatu
+    if ('zoom' in prof) prof.zoom = normZoom(prof.zoom);
+    if ('startUrl' in prof) prof.startUrl = normStartUrls(prof.startUrl);
+    prof.ramGuard = normRamGuardField(prof.ramGuard);
+    prof.ramLimitMB = normRamLimitMB(prof.ramLimitMB, 0);
+    prof.ramMode = normRamMode(prof.ramMode, '');
+    try { Object.assign(prof, normalizeProxyFields(prof)); } catch (e) { skipped++; continue; }
+    delete prof.ambiguous; delete prof.host; delete prof.port;
+    if (prof.proxyGeo) { const g = proxyGeoOf(prof.proxyGeo); if (g) { prof.proxyGeo = g; prof.country = g.country; } else delete prof.proxyGeo; }
     const i = list.findIndex((x) => x.id === prof.id);
     if (i >= 0) {
       // Update profil yang sudah ada: pilihan ikut-global lama tetap
@@ -5407,6 +5559,11 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
       list.push(prof); added++;
     }
     const ck = b.cookies && b.cookies[prof.id];
+    if (!Array.isArray(ck) || !ck.length) {
+      // Backup tidak membawa cookie profil ini: jangan pakai sisa
+      // cookie lama di mesin tujuan (sesi profil lain/lama).
+      fs.rmSync(cookieFile(prof.id), { force: true });
+    }
     if (Array.isArray(ck) && ck.length) {
       // Normalisasi format cookie restore (domain/path/secure/
       // sameSite/expires) agar siap inject saat Start; format tak
@@ -5426,7 +5583,21 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (normBrowser(b.settings.defaultBrowser)) patch.defaultBrowser = b.settings.defaultBrowser;
     if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
     if (normMacroGlobal(b.settings.macroGlobal)) patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal);
+    if (b.settings.ramGuard) patch.ramGuard = normRamGuardSettings(b.settings.ramGuard);
     if (Object.keys(patch).length) saveSettings(patch);
+  }
+  // Daftar proxy tersimpan ikut restore; backup lama tanpa pool:
+  // sinkronkan dari proxy profil agar daftar tidak kosong.
+  if (Array.isArray(b.proxyPool)) {
+    const pool = loadPool();
+    for (const x of b.proxyPool) {
+      if (!x || !x.host || !x.port) continue;
+      upsertPoolEntry(pool, { host: x.host, port: x.port, proxyUsername: x.username || '', proxyPassword: x.password || '', proxyProtocol: x.protocol || '' },
+        { type: x.type, country: x.country, city: x.city, lat: x.lat, lon: x.lon, timezone: x.timezone, ms: x.ms, protocol: x.protocol });
+    }
+    savePool(pool);
+  } else {
+    for (const p of list) if (p.proxyServer) syncPoolFromProfile(p, null);
   }
   res.json({ added, updated, skipped, total: list.length, extRestored });
 });
@@ -5880,12 +6051,16 @@ async function killSwitchTick() {
     killState.set(id, st);
     if (st.busy) continue;
     st.busy = true;
+    const ctxAtCheck = running.get(id);
     (async () => {
       let err = null;
       try {
         await Promise.race([checkProxy(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), KILL_TIMEOUT))]);
       } catch (e) { err = String(e.message || e).split('\n')[0]; }
       st.busy = false;
+      if (running.get(id) !== ctxAtCheck) { st.fails = 0; return; } // sesi berganti selama cek
+      const cur = load().find((x) => x.id === id);
+      if (!cur || `${cur.proxyServer || ''}|${cur.proxyUsername || ''}` !== (ctxAtCheck && ctxAtCheck.proxyKey)) { st.fails = 0; return; } // proxy diganti, berlaku Start berikut
       if (!err) { st.fails = 0; return; }
       if (++st.fails < KILL_FAILS || !running.has(id)) return;
       console.error(`[kill-switch] proxy mati, menghentikan profil "${p.name}": ${err}`);
@@ -5917,7 +6092,7 @@ if (require.main === module) {
           for (const id of ids) {
             const p = load().find((x) => x.id === id);
             if (!p || running.has(id)) continue;
-            try { await launch(p); } catch (e) { console.error('[update] gagal membuka lagi profil', p.name, e.message); }
+            try { await doStartProfile(p); } catch (e) { console.error('[update] gagal membuka lagi profil', p.name, e.message); }
             await new Promise((r) => setTimeout(r, 1500));
           }
         })();

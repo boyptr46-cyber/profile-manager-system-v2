@@ -20,7 +20,7 @@ const SHA_FILE = path.join(DATA_DIR, '.last_commit');
 const PREV_SHA_FILE = path.join(DATA_DIR, '.prev_commit');
 const BACKUP_ROOT = path.join(DATA_DIR, 'update-backup');
 const BACKUP_KEEP = 3;
-const SKIP_TOP = new Set(['data', 'node_modules', '.git', 'run.bat']);
+const SKIP_TOP = new Set(['data', 'node_modules', '.git', 'run.bat', '.node']);
 
 function readText(p) {
   try { return fs.readFileSync(p, 'utf8'); } catch (e) { return ''; }
@@ -31,7 +31,7 @@ function stopOldServer() {
   try {
     spawnSync('powershell', [
       '-NoProfile', '-Command',
-      "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*server.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+      `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*${path.join(ROOT, 'server.js').replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
     ], { stdio: 'ignore', timeout: 8000 });
   } catch (e) {}
 }
@@ -47,6 +47,7 @@ function copyTree(src, dst, isRoot) {
     if (isRoot && SKIP_TOP.has(ent.name)) continue;
     const s = path.join(src, ent.name);
     const d = path.join(dst, ent.name);
+    if (ent.isSymbolicLink()) continue; // jangan ikuti symlink (siklus/bocor keluar folder)
     if (ent.isDirectory()) copyTree(s, d, false);
     else fs.copyFileSync(s, d);
   }
@@ -89,9 +90,9 @@ function backupCurrentVersion() {
 function rollback() {
   if (hasGit() && fs.existsSync(PREV_SHA_FILE)) {
     const prev = readText(PREV_SHA_FILE).trim();
-    if (prev) {
+    if (/^[0-9a-f]{7,40}$/i.test(prev)) {
       stopOldServer();
-      execSync(`git reset --hard ${prev}`, { cwd: ROOT, stdio: 'inherit', timeout: 20000 });
+      spawnSync('git', ['reset', '--hard', prev], { cwd: ROOT, stdio: 'inherit', timeout: 20000 });
       fs.writeFileSync(SHA_FILE, prev + '\n');
       console.log(`[Rollback] Kembali ke commit ${prev.slice(0, 7)}.`);
       return 0;
@@ -140,7 +141,8 @@ async function updateViaZip() {
   }
 
   console.log(`[Update] Mengunduh pembaruan terbaru (${latestSha.slice(0, 7)})...`);
-  const zipUrl = `https://github.com/${REPO}/archive/refs/heads/${BRANCH}.zip`;
+  if (!/^[0-9a-f]{40}$/i.test(latestSha)) throw new Error('Commit SHA tidak valid');
+  const zipUrl = `https://github.com/${REPO}/archive/${latestSha}.zip`;
   const zr = await fetch(zipUrl, {
     headers: { 'User-Agent': 'profile-manager-updater' },
     signal: AbortSignal.timeout(30000),
@@ -200,6 +202,12 @@ async function main() {
         console.log(`[Update] Sudah versi terbaru (${head.slice(0, 7)}).`);
         return 0;
       }
+      // Hanya update bila remote benar-benar di depan lokal (fast-forward).
+      try { execSync(`git merge-base --is-ancestor ${head} ${remote}`, { cwd: ROOT, stdio: 'ignore', timeout: 10000 }); }
+      catch (e) {
+        console.log('[Update] Versi lokal lebih baru/berbeda dari GitHub; update dilewati agar tidak mundur.');
+        return 0;
+      }
       if (!(await confirmUpdate(remote))) {
         console.log('[Update] Update dibatalkan, lanjutkan dengan versi lokal.');
         return 0;
@@ -211,6 +219,7 @@ async function main() {
       backupCurrentVersion();
       stopOldServer();
       execSync(`git pull --ff-only origin ${BRANCH}`, { cwd: ROOT, stdio: 'inherit', timeout: 20000 });
+      fs.writeFileSync(SHA_FILE, remote + '\n');
       const newPkg = readText(path.join(ROOT, 'package.json'));
       console.log(`[Update] Berhasil diperbarui ke ${remote.slice(0, 7)}. Rollback: node update.js --rollback`);
       return oldPkg !== newPkg ? 10 : 0;
@@ -240,14 +249,19 @@ async function dashboardRestart() {
   // profil, lalu file ditimpa saat server lama masih jalan.
   const net = require('net');
   const port = Number(process.env.PORT || 3000);
+  let portBusy = true;
   for (let i = 0; i < 40; i++) {
-    const busy = await new Promise((resolve) => {
+    portBusy = await new Promise((resolve) => {
       const s = net.connect(port, '127.0.0.1');
       s.once('connect', () => { s.destroy(); resolve(true); });
       s.once('error', () => resolve(false));
     });
-    if (!busy) break;
+    if (!portBusy) break;
     await new Promise((r) => setTimeout(r, 500));
+  }
+  if (portBusy) {
+    console.log('[Update] Server lama masih jalan (port belum bebas); update dibatalkan agar file tidak ditimpa saat server aktif. Tutup aplikasi lalu coba lagi.');
+    return 1;
   }
   let code = 0;
   try { code = await main(); } catch (e) { console.log('[Update] ' + e.message); }
@@ -255,7 +269,8 @@ async function dashboardRestart() {
     try {
       const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
       console.log('[Update] package.json berubah, npm install...');
-      spawnSync(npmCmd, ['install', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', timeout: 300000, shell: process.platform === 'win32' });
+      const r = spawnSync(npmCmd, ['install', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit', timeout: 300000, shell: process.platform === 'win32' });
+      if (r.error || r.status !== 0) console.log('[Update] npm install TIDAK berhasil (status ' + (r.status ?? r.error.message) + '); server tetap dinyalakan, cek log bila gagal start.');
     } catch (e) { console.log('[Update] npm install gagal: ' + e.message); }
   }
   fs.mkdirSync(DATA_DIR, { recursive: true });

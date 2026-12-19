@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-module.exports = function initRotation({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry }) {
+module.exports = function initRotation({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry, startProfile, stopProfile }) {
   const ROT_FILE = path.join(DATA_DIR, 'rotation.json');
 
   const nc = typeof normCountry === 'function' ? normCountry : (v) => String(v || '').trim().toUpperCase();
@@ -59,6 +59,7 @@ module.exports = function initRotation({ app, load, launch, running, timers, sav
   async function stopProfileList(ids) {
     for (const id of ids) {
       timers.delete(id);
+      if (stopProfile) { await stopProfile(id).catch(() => {}); continue; }
       const ctx = running.get(id);
       if (ctx) {
         await saveCookiesNow(id).catch(() => {});
@@ -82,7 +83,7 @@ module.exports = function initRotation({ app, load, launch, running, timers, sav
       timers.delete(p.id); // rotasi mengambil alih jadwal hidup/mati profil
       if (running.has(p.id)) { started++; continue; }
       try {
-        await launch(p);
+        if (startProfile) await startProfile(p); else await launch(p);
         started++;
       } catch (e) {
         const msg = String(e.message || e).split('\n')[0];
