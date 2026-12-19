@@ -5,6 +5,26 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Patokan makro: isi Liked Songs sebenarnya
+- Mode daftar lagu spesifik kini membaca **Liked Songs**
+  (`/collection/tracks`, termasuk virtual scroll secukupnya) sebagai
+  patokan, bukan cuma ingatan aplikasi: lengkap = langsung play tanpa
+  scan like; kurang = lengkapi judul yang belum ada saja; kosong =
+  isi sesuai daftar perintah. Lagu ekstra dibiarkan, tidak pernah
+  unlike.
+- State persisten tetap melewati follow artis bila setting sama dan
+  tetap jadi patokan mode top-N; tapi bila Liked Songs ternyata
+  kurang (mis. unlike manual), yang kurang dilengkapi juga.
+- Liked Songs gagal dibaca (belum login/halaman tidak termuat) tidak
+  dianggap kosong: scan like dilewati, tidak ditandai selesai.
+- Login manual di profil berjalan kini terdeteksi otomatis: sesudah
+  halaman Spotify stabil ~6 detik, alur makro penuh jalan sendiri di
+  sesi yang sama (follow, lengkapi Liked Songs, play) — tidak perlu
+  Stop lalu Start lagi. Sekali per transisi login; gagal = cooldown
+  2 menit, maks 3x. Mengaktifkan/mengubah setting makro saat profil
+  berjalan juga langsung menjalankan alur. Makro OFF = tidak jalan.
+- SERVER_VERSION 36.
+
 ### Makro tidak scan like berulang
 - Scan follow+like makro Spotify kini ditandai selesai secara
   **persisten per profil** (signature setting: mode like, daftar
