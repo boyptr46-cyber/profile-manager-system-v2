@@ -112,6 +112,8 @@
   .spbadge { display:inline-flex; align-items:center; font-size:10.5px; font-weight:600; padding:1px 7px; margin-left:6px; border-radius:999px; border:1px solid var(--line); color:var(--mut); white-space:nowrap; vertical-align:1px; }
   .spbadge.in { color:color-mix(in srgb,var(--ok) 78%,var(--txt)); border-color:color-mix(in srgb,var(--ok) 40%,transparent); background:color-mix(in srgb,var(--ok) 10%,transparent); }
   .spbadge.out { color:color-mix(in srgb,var(--warn) 82%,var(--txt)); border-color:color-mix(in srgb,var(--warn) 42%,transparent); background:color-mix(in srgb,var(--warn) 10%,transparent); }
+  .spbadge.playing { color:color-mix(in srgb,var(--ok) 85%,var(--txt)); border-color:color-mix(in srgb,var(--ok) 50%,transparent); background:color-mix(in srgb,var(--ok) 14%,transparent); }
+  .spbadge.paused { color:var(--bad); border-color:color-mix(in srgb,var(--bad) 50%,transparent); background:color-mix(in srgb,var(--bad) 12%,transparent); }
   [data-theme="light"] .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,#000); }
   .cpill .cdot { width:7px; height:7px; border-radius:50%; background:var(--mut); opacity:.45; flex:none; }
   .cpill.has-active:not(.active) { border-color:color-mix(in srgb,var(--cc) 40%,transparent); color:color-mix(in srgb,var(--cc) 72%,var(--txt)); font-weight:600; }
@@ -1090,8 +1092,10 @@ let problemOnly = false;
 // Profil bermasalah play: berjalan + Auto ON + Auto Play ON, tapi status
 // tegas gagal play / belum login. Berhenti, makro OFF, iklan/retrying
 // (mencoba play) tidak ditandai.
-const playProblem = (p) => !!(p.running && p.macroAutoOn && (p.macroNonPause || p.macroAutoPlayRam)
+const spotifyProblem = (p) => !!(p.running && p.macroAutoOn && (p.macroNonPause || p.macroAutoPlayRam)
   && p.macro && (p.macro.playStatus === 'failed' || p.macro.playStatus === 'logged-out'));
+const ytProblem = (p) => !!(p.running && p.playStates && ((p.playStates.youtube && p.playStates.youtube.state === 'paused') || (p.playStates.ytmusic && p.playStates.ytmusic.state === 'paused')));
+const playProblem = (p) => spotifyProblem(p) || ytProblem(p);
 function toggleProblemOnly() { problemOnly = !problemOnly; renderDashboard(); }
 function renderStats() {
   const el = $('#statsBar'); if (!el) return;
@@ -1115,10 +1119,12 @@ function renderStats() {
     return { inn, out, unknown: profiles.length - inn - out };
   };
   const sp = loginCounts('spotifyLogin'), yt = loginCounts('ytLogin'), ytm = loginCounts('ytmLogin');
-  const problems = profiles.filter(playProblem).length;
+  const spProblems = profiles.filter(spotifyProblem).length;
+  const ytProblems = profiles.filter(ytProblem).length;
+  const problems = spProblems + ytProblems;
   if (!problems) problemOnly = false;
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
-    (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil yang tidak play saja'}">🔴 ${problems} profil tidak play${problemOnly ? ' ✕' : ''}</button>` : '') +
+    (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil yang tidak play saja'}">🔴 ${[spProblems ? spProblems + ' Spotify tidak play' : '', ytProblems ? ytProblems + ' YouTube pause' : ''].filter(Boolean).join(' · ')}${problemOnly ? ' ✕' : ''}</button>` : '') +
     `<span title="Akun terdeteksi login/belum — Spotify: ${sp.inn}/${sp.out}${sp.unknown ? ` (${sp.unknown} belum diketahui)` : ''} · YouTube: ${yt.inn}/${yt.out}${yt.unknown ? ` (${yt.unknown} belum diketahui)` : ''} · YouTube Music: ${ytm.inn}/${ytm.out}${ytm.unknown ? ` (${ytm.unknown} belum diketahui)` : ''}">🎧 <b>${sp.inn}</b>/<b>${sp.out}</b> ▶ <b>${yt.inn}</b>/<b>${yt.out}</b> ♪ <b>${ytm.inn}</b>/<b>${ytm.out}</b></span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
     `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
@@ -1281,6 +1287,17 @@ function loginBadge(p, field, label, service, unknownHint) {
   if (sl && !sl.loggedIn) return `<span class="spbadge out" title="Akun ${service} terdeteksi belum login di profil ini${checked}">${label} -</span>`;
   return `<span class="spbadge" title="Status login ${service} profil ini belum diketahui — ${unknownHint}">${label} ?</span>`;
 }
+function playBadges(p) {
+  if (!p.running || !p.playStates) return '';
+  const one = (key, label) => {
+    const v = p.playStates[key]; if (!v) return '';
+    if (v.state === 'playing') return `<span class="spbadge playing" title="${label} sedang play">${label} ▶</span>`;
+    if (v.state === 'paused') return `<span class="spbadge paused" title="${label} tab terbuka tapi pause/tidak play">${label} ⏸</span>`;
+    if (v.state === 'ad') return `<span class="spbadge" title="${label} iklan jalan">${label} iklan</span>`;
+    return '';
+  };
+  return one('spotify', 'Spotify') + one('youtube', 'YouTube') + one('ytmusic', 'YT Music');
+}
 function accountLoginBadges(p) {
   return loginBadge(p, 'spotifyLogin', 'Spotify', 'Spotify', 'Start profilnya sekali agar terdeteksi')
     + loginBadge(p, 'ytLogin', 'YouTube', 'YouTube', 'buka tab YouTube di profil ini sekali agar terdeteksi')
@@ -1299,7 +1316,7 @@ function profileRow(p) {
   return `<tr class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${playBadges(p)}${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>

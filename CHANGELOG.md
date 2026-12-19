@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Status play dibedakan Spotify vs YouTube
+- Di sebelah nama profil tampil badge ringkas per layanan yang tab-nya
+  terbuka: Spotify ▶/⏸, YouTube ▶/⏸, YT Music ▶/⏸ (deteksi dari
+  tab yang sudah ada, tidak membuka tab baru).
+- Notif header dibedakan hitungannya: "X Spotify tidak play ·
+  Y YouTube pause", klik untuk lihat profil bermasalah saja.
+
 ### Notif profil tidak play di dashboard
 - Header dashboard menampilkan indikator ringkas "🔴 X profil tidak
   play" hanya bila ada profil berjalan (Auto ON + Auto Play ON) yang
