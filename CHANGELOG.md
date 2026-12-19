@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Bar statistik di tengah + banner update kuning
+- Bar **Profil aktif • CPU • RAM** + chip negara sekarang **di tengah**,
+  tepat di bawah judul/header (tetap kecil, warna lembut, ikut sticky,
+  wrap tetap rata tengah di layar sempit).
+- Banner **Update tersedia** sekarang **kuning lembut** (teks gelap,
+  mudah dibaca); tombol **⬆ Update aplikasi** ikut kuning selama ada
+  versi baru. Tidak ada update tetap tanpa notifikasi.
+- SERVER_VERSION 21.
+
 ### Pool ISP/DC, proxy sesuai negara, 1 proxy untuk X profil, tombol update
 - **Daftar proxy tersimpan (pool)**: panel 📦 di dialog Set proxy massal,
   terpisah grup **ISP / DC / Belum dicek**, simpan terpilih/semua, muat per

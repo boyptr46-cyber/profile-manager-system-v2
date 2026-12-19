@@ -68,10 +68,13 @@
   #toast { position:fixed; bottom:22px; right:22px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok); padding:12px 16px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.4); z-index:99; display:none; max-width:360px; white-space:pre-line; }
   .cbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
   /* Bar statistik kecil + warna negara aktif */
-  #statsBar { grid-column:1 / -1; display:flex; gap:4px 12px; align-items:center; flex-wrap:wrap; font-size:11.5px; color:var(--mut); padding-top:6px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); font-variant-numeric:tabular-nums; }
+  #statsBar { grid-column:1 / -1; display:flex; gap:4px 12px; align-items:center; justify-content:center; text-align:center; flex-wrap:wrap; font-size:11.5px; color:var(--mut); padding-top:6px; border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent); font-variant-numeric:tabular-nums; }
   #statsBar b { color:var(--txt); font-weight:600; }
   #statsBar .hot { color:var(--warn); font-weight:700; }
-  #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  #statsBar .ccounts { display:inline-flex; gap:5px; flex-wrap:wrap; align-items:center; justify-content:center; }
+  /* Banner + tombol update kuning lembut saat ada versi baru */
+  #appUpdateBtn.has-update { background:#f2c94c; border-color:#d9a514; color:#3a2e00; font-weight:700; }
+  #appUpdateBtn.has-update:hover { background:#f7d774; }
   .cbadge { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--mut); background:transparent; white-space:nowrap; }
   .cbadge .cdot { width:6px; height:6px; border-radius:50%; background:var(--mut); opacity:.4; flex:none; }
   .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,var(--txt)); border-color:color-mix(in srgb,var(--cc) 38%,transparent); background:color-mix(in srgb,var(--cc) 9%,transparent); }
@@ -272,10 +275,10 @@
 <body>
 <div id="toast"></div>
 <div id="oldSrv" style="display:none;background:#b42318;color:#fff;padding:10px 24px;font-weight:600">⚠ Server lama masih berjalan di latar belakang (versi tidak cocok), jadi fitur baru/acak tidak bekerja. Tutup aplikasi, buka Task Manager → akhiri semua "Node.js JavaScript Runtime" &amp; "chrome/chromium", lalu jalankan run.bat lagi.</div>
-<div id="appUpdateBanner" style="display:none;background:#1d4ed8;color:#fff;padding:10px 24px;font-weight:600;align-items:center;gap:12px;flex-wrap:wrap">
+<div id="appUpdateBanner" style="display:none;background:#f7d774;color:#3a2e00;padding:10px 24px;font-weight:600;align-items:center;justify-content:center;text-align:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #d9a514">
   <span id="appUpdateBannerText"></span>
-  <button type="button" id="appUpdateNowBtn" style="background:#fff;color:#1d4ed8;border:0;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer">Update sekarang</button>
-  <button type="button" id="appUpdateLaterBtn" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);padding:6px 14px;border-radius:6px;cursor:pointer">Nanti</button>
+  <button type="button" id="appUpdateNowBtn" style="background:#3a2e00;color:#f7d774;border:0;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer">Update sekarang</button>
+  <button type="button" id="appUpdateLaterBtn" style="background:transparent;color:#3a2e00;border:1px solid rgba(58,46,0,.55);padding:6px 14px;border-radius:6px;cursor:pointer">Nanti</button>
 </div>
 <header>
   <div class="brand">
@@ -2209,6 +2212,7 @@ async function appUpdateCheck(manual) {
   const c = await api('/api/app/update/check');
   appUpdateInfo = c;
   const banner = $('#appUpdateBanner');
+  $('#appUpdateBtn').classList.toggle('has-update', !!c.updateAvailable);
   if (!c.updateAvailable) { banner.style.display = 'none'; return c; }
   const snoozed = localStorage.getItem('pmUpdateSnooze');
   if (manual || snoozed !== String(c.remoteVersion || c.latestSha)) {

@@ -39,7 +39,7 @@ log server ada di `data\server.log`.
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
      dibuka + tiap 45 menit): **tidak ada update = tidak ada notifikasi**;
-     ada update = banner `⬆ Update tersedia ke versi X` dengan tombol
+     ada update = banner **kuning** `⬆ Update tersedia ke versi X` dengan tombol
      **[Update sekarang] [Nanti]** (Nanti menyembunyikan banner untuk versi
      itu, muncul lagi bila ada versi lebih baru). Klik manual tombolnya
      memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
@@ -121,7 +121,7 @@ Edge/browser lain:
 
 ## Statistik dashboard & warna negara aktif
 
-- Tepat di bawah header ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
+- Tepat di bawah judul/header, **di tengah**, ada bar kecil: **Profil aktif: 12/91 • CPU 45% •
   RAM 62% (12,4/20,0 GB)**, diikuti chip jumlah profil aktif per negara
   (mis. `DE 5`, `FR 3`, titik warna kecil — tanpa emoji bendera yang di
   Windows tampil sebagai huruf dobel). CPU/RAM adalah beban seluruh
