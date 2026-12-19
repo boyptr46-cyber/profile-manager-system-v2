@@ -5,7 +5,7 @@ Dashboard kini berbranding **Profile Manager Versi 2** dengan header terkelompok
 dan toolbar aksi massal yang rapi. Semua opsi tampilan lama tetap ada dan bisa dikombinasikan:
 8 tema warna (Dark, Light, Ocean, Purple, Forest, Sunset, Midnight, Rose) dan
 5 tata letak (Tabel Klasik, Ringkas/Compact, Kartu Grid, Sidebar Negara, Minimalis)
-lewat tombol 🎨 Tampilan. Di dialog yang sama ada **✏️ Edit Tata Letak Header**: posisi bar statistik (kiri/tengah), 1 atau 2 baris, ukuran huruf statistik, tampil/sembunyi chip negara & tombol Update, dan warna banner update (hijau/kuning) — langsung berlaku, tersimpan di browser ini, ada tombol Reset.
+lewat tombol 🎨 Tampilan. Di dialog yang sama ada **✏️ Edit Tata Letak Header**: posisi bar statistik (kiri/tengah), 1 atau 2 baris, ukuran huruf statistik, tampil/sembunyi chip negara — langsung berlaku, tersimpan di browser ini, ada tombol Reset. Tombol Update di header selalu tampil.
 Dialog Edit Profil/Profil Baru memakai **5 tab** di atas: Umum, Browser & Fingerprint,
 Proxy & Jaringan, Ekstensi & Data, dan Timer & Lainnya. Semua field lama ada di salah
 satu tab; tombol Simpan/Batal selalu terlihat di footer dan Simpan membaca semua tab.
@@ -38,14 +38,11 @@ log server ada di `data\server.log`.
      ke versi sebelum update terakhir (data profil/cookies tidak berubah).
    - **Tombol ⬆ Update aplikasi di dashboard** (header): cek versi terbaru
      GitHub tanpa tutup-buka aplikasi. Cek berkala diam-diam (saat dashboard
-     dibuka + tiap 45 menit): **tidak ada update = tidak ada notifikasi**;
-     tombolnya **abu-abu** bila sudah terbaru; ada update = banner satu baris
-     **hijau lembut** `⬆ Update tersedia ke versi X` dengan tombol
-     **[Update sekarang] [Nanti]** dan tombol header disembunyikan selama
-     banner tampil (cukup banner saja). Update hanya dianggap ada bila versi
-     remote lebih tinggi — commit berbeda dengan versi sama tidak memunculkan
-     banner. (Nanti menyembunyikan banner untuk versi
-     itu, muncul lagi bila ada versi lebih baru). Klik manual tombolnya
+     dibuka + tiap 45 menit): **tidak ada banner**; tombol header selalu
+     tampil — **abu-abu** "⬆ Update aplikasi" bila sudah terbaru, dan
+     **kuning terang bertitik** "⬆ Update tersedia (versi X)" bila ada
+     versi baru. Update hanya dianggap ada bila versi remote lebih tinggi
+     — commit berbeda dengan versi sama tidak dianggap update. Klik manual tombolnya
      memberi tahu bila sudah terbaru. Bila ada update, muncul konfirmasi
      dulu (tidak pernah update diam-diam),
      lalu update diterapkan dengan backup yang sama, server **restart
@@ -268,7 +265,12 @@ tersimpan tampil langsung di dialog sebagai **daftar ceklis terpisah grup
 🏠 ISP / 🖥 DC / ❔ Belum dicek** (tiap baris: ceklis, negara, ms,
 host:port — username/password tidak ditampilkan). Tinggal **ceklis proxy
 yang mau dipakai lalu klik Terapkan**; ada tombol cepat **Pilih semua ISP /
-Pilih semua DC / Kosongkan** dan pencarian host/negara. Proxy baru ditempel
+Pilih semua DC / 🟢 Pilih yang belum dipakai / Kosongkan** dan pencarian
+host/negara/nama profil. Tiap proxy tersimpan ada tanda pemakaiannya:
+**🟠 Dipakai X profil** (+ nama profilnya, baris agak redup) atau
+**🟢 Belum dipakai**, dengan hitungan dipakai/belum per grup — jadi tidak
+dobel tanpa sadar, tapi proxy yang sudah dipakai tetap bisa diceklis kalau
+memang mau dipakai bareng lagi. Proxy baru ditempel
 di bagian **➕ Tempel proxy baru** di bawahnya: tiap baris bisa diceklis,
 **Cek ms** mengecek HTTP+SOCKS5 sekaligus, dan dengan ceklis **Simpan
 otomatis ke daftar setelah Cek ms** (bawaan ON) proxy baru yang berhasil

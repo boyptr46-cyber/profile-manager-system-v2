@@ -78,25 +78,15 @@
   #statsBar[data-rows="1"] { flex-direction:row; flex-wrap:wrap; gap:3px 14px; }
   #statsBar[data-size="medium"] { font-size:13px; }
   #statsBar[data-size="medium"] .cbadge { font-size:11.5px; }
-  /* Banner update: satu baris ringkas, hijau lembut (atau kuning via Edit tata letak) */
-  #appUpdateBanner { display:none; padding:6px 16px; font-size:13px; font-weight:600; align-items:center; justify-content:center; text-align:center; gap:10px; flex-wrap:nowrap; }
-  #appUpdateBanner.green { background:#bfe8cc; color:#123d22; border-bottom:1px solid #6fbf8a; }
-  #appUpdateBanner.yellow { background:#f7d774; color:#3a2e00; border-bottom:1px solid #d9a514; }
-  #appUpdateBannerText { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #appUpdateBanner button { flex:none; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12.5px; }
-  #appUpdateNowBtn { border:0; font-weight:700; }
-  #appUpdateBanner.green #appUpdateNowBtn { background:#14532d; color:#d9f7e3; }
-  #appUpdateBanner.yellow #appUpdateNowBtn { background:#3a2e00; color:#f7d774; }
-  #appUpdateLaterBtn { background:transparent; border:1px solid currentColor; color:inherit; }
   .lay-edit { display:grid; grid-template-columns:1fr 1fr; gap:8px 14px; margin-top:8px; }
   .lay-edit label { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; color:var(--txt); font-size:12.5px; }
   .lay-edit select { padding:4px 8px; font-size:12.5px; }
   @media (max-width:560px) { .lay-edit { grid-template-columns:1fr; } }
-  /* Banner + tombol update kuning lembut saat ada versi baru */
+  /* Tombol update: abu-abu bila terbaru, kuning terang + titik bila ada update (tanpa banner) */
   #appUpdateBtn:not(.has-update) { background:transparent; border-color:var(--line); color:var(--mut); }
-  #appUpdateBtn.has-update { background:#f2c94c; border-color:#d9a514; color:#3a2e00; font-weight:700; }
-  #appUpdateBtn.has-update::after { content:' ●'; color:#b45309; }
-  #appUpdateBtn.has-update:hover { background:#f7d774; }
+  #appUpdateBtn.has-update { background:#ffd21f; border-color:#b8860b; color:#231a00; font-weight:800; box-shadow:0 0 0 2px rgba(255,210,31,.45); }
+  #appUpdateBtn.has-update::after { content:' ●'; color:#c2410c; font-size:14px; }
+  #appUpdateBtn.has-update:hover { background:#ffe14d; }
   .cbadge { display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; border:1px solid var(--line); color:var(--mut); background:transparent; white-space:nowrap; }
   .cbadge .cdot { width:6px; height:6px; border-radius:50%; background:var(--mut); opacity:.4; flex:none; }
   .cbadge.on { color:color-mix(in srgb,var(--cc) 72%,var(--txt)); border-color:color-mix(in srgb,var(--cc) 38%,transparent); background:color-mix(in srgb,var(--cc) 9%,transparent); }
@@ -197,7 +187,12 @@
   .pool-grp-hdr { display:flex; gap:6px; align-items:center; font-weight:600; color:var(--mut); font-size:11.5px; padding:2px 0; }
   .pool-grp-hdr .px-tool { margin-left:auto; }
   .pool-list { max-height:132px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
-  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(0,1fr) 58px 26px; cursor:pointer; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) minmax(130px,auto) 58px 26px; cursor:pointer; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pool-use { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+  .pool-use.free { color:var(--ok); }
+  .pool-use.used { color:#f59e0b; }
+  .pool-row.pool-used { opacity:.58; }
+  .pool-row.pool-used.px-sel { opacity:1; }
   .pool-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
   .pool-row .px-host { font-family:Consolas,monospace; font-size:11.5px; color:var(--mut); overflow:hidden; text-overflow:ellipsis; }
   .pool-del { padding:1px 6px; font-size:11px; }
@@ -322,11 +317,6 @@
 <body>
 <div id="toast"></div>
 <div id="oldSrv" style="display:none;background:#b42318;color:#fff;padding:10px 24px;font-weight:600">⚠ Server lama masih berjalan di latar belakang (versi tidak cocok), jadi fitur baru/acak tidak bekerja. Tutup aplikasi, buka Task Manager → akhiri semua "Node.js JavaScript Runtime" &amp; "chrome/chromium", lalu jalankan run.bat lagi.</div>
-<div id="appUpdateBanner" class="green">
-  <span id="appUpdateBannerText"></span>
-  <button type="button" id="appUpdateNowBtn">Update sekarang</button>
-  <button type="button" id="appUpdateLaterBtn">Nanti</button>
-</div>
 <header>
   <div class="brand">
     <div class="brand-mark">🧭</div>
@@ -812,25 +802,20 @@ function applyLook(theme, layout) {
 applyLook(curTheme, curLayout);
 
 // ---- Edit tata letak header (diatur sendiri, tersimpan di browser ini) ----
-const HEADER_LAYOUT_DEFAULTS = { statsAlign:'left', statsRows:2, showChips:true, showUpdateBtn:true, statsSize:'small', bannerColor:'green' };
+const HEADER_LAYOUT_DEFAULTS = { statsAlign:'left', statsRows:2, showChips:true, statsSize:'small' };
 let headerLayout = { ...HEADER_LAYOUT_DEFAULTS };
 try { Object.assign(headerLayout, JSON.parse(localStorage.getItem('pm-header-layout') || '{}')); } catch (e) {}
 if (!['left','center'].includes(headerLayout.statsAlign)) headerLayout.statsAlign = 'left';
 headerLayout.statsRows = Number(headerLayout.statsRows) === 1 ? 1 : 2;
 if (!['small','medium'].includes(headerLayout.statsSize)) headerLayout.statsSize = 'small';
-if (!['green','yellow'].includes(headerLayout.bannerColor)) headerLayout.bannerColor = 'green';
-let appUpdateBannerVisible = false;
 function syncUpdateBtnVisibility() {
   const b = $('#appUpdateBtn'); if (!b) return;
-  // Ada banner update = tombol header disembunyikan, cukup banner saja.
-  b.style.display = (appUpdateBannerVisible || !headerLayout.showUpdateBtn) ? 'none' : '';
+  b.style.display = ''; // tombol Update selalu tampil (tidak ada banner lagi)
 }
 function applyHeaderLayout() {
   localStorage.setItem('pm-header-layout', JSON.stringify(headerLayout));
   const bar = $('#statsBar');
   if (bar) { bar.dataset.align = headerLayout.statsAlign; bar.dataset.rows = headerLayout.statsRows; bar.dataset.size = headerLayout.statsSize; }
-  const banner = $('#appUpdateBanner');
-  if (banner) { banner.classList.toggle('green', headerLayout.bannerColor === 'green'); banner.classList.toggle('yellow', headerLayout.bannerColor === 'yellow'); }
   syncUpdateBtnVisibility();
   if (typeof renderStats === 'function') renderStats();
 }
@@ -856,9 +841,7 @@ function openLookDlg() {
         <label>Posisi bar statistik <select data-hl="statsAlign"><option value="left"${headerLayout.statsAlign==='left'?' selected':''}>Kiri</option><option value="center"${headerLayout.statsAlign==='center'?' selected':''}>Tengah</option></select></label>
         <label>Bar statistik <select data-hl="statsRows"><option value="2"${headerLayout.statsRows===2?' selected':''}>2 baris</option><option value="1"${headerLayout.statsRows===1?' selected':''}>1 baris</option></select></label>
         <label>Ukuran huruf statistik <select data-hl="statsSize"><option value="small"${headerLayout.statsSize==='small'?' selected':''}>Kecil</option><option value="medium"${headerLayout.statsSize==='medium'?' selected':''}>Sedang</option></select></label>
-        <label>Warna banner update <select data-hl="bannerColor"><option value="green"${headerLayout.bannerColor==='green'?' selected':''}>Hijau</option><option value="yellow"${headerLayout.bannerColor==='yellow'?' selected':''}>Kuning</option></select></label>
         <label>Tampilkan chip negara <input type="checkbox" data-hl="showChips"${headerLayout.showChips?' checked':''}></label>
-        <label>Tampilkan tombol Update <input type="checkbox" data-hl="showUpdateBtn"${headerLayout.showUpdateBtn?' checked':''}></label>
       </div>
       <div class="mut" style="font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-top:14px">🔐 Password Dashboard</div>
       <div class="note" style="margin-top:6px">${lockState.enabled
@@ -2318,6 +2301,7 @@ async function pxPoolRefresh() {
       return {
         key: 'pool:' + x.id, poolId: x.id, group: x.group, line: x.line, parsed,
         parseError: '', result: x.result, selected: !!prevSel.get(x.id), fromPool: true,
+        usedBy: Array.isArray(x.usedBy) ? x.usedBy : [], usedCount: x.usedCount || 0,
       };
     }).filter(Boolean);
     if (!pxPoolRows.length && pxMode === 'assign') $('#pxPasteWrap').open = true;
@@ -2331,24 +2315,32 @@ function renderPxPool() {
   if (!box) return;
   const groups = ['ISP', 'DC', 'Belum dicek'];
   const q = pxPoolFilter.q;
-  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + r.group).toLowerCase().includes(q));
+  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + r.group + ' ' + (r.usedBy || []).join(' ')).toLowerCase().includes(q));
   const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
   const selCount = pxPoolRows.filter((r) => r.selected).length;
+  const useLabel = (r) => {
+    if (!r.usedCount) return `<span class="pool-use free">🟢 Belum dipakai</span>`;
+    const names = r.usedBy.slice(0, 2).join(', ') + (r.usedBy.length > 2 ? ` +${r.usedBy.length - 2}` : '');
+    return `<span class="pool-use used" title="Dipakai oleh: ${esc(r.usedBy.join(', '))}">🟠 Dipakai ${r.usedCount} profil (${esc(names)})</span>`;
+  };
   const grpHtml = groups.filter((g) => byGroup(g).length).map((g) => {
     const rows = byGroup(g).map((r) => {
       const x = r.result;
       const cc = x && x.country ? String(x.country).toUpperCase() : '';
       const ms = x && x.ms ? x.ms + ' ms' : '—';
-      return `<label class="pool-row${r.selected ? '' : ' px-off'}">`
+      return `<label class="pool-row${r.usedCount ? ' pool-used' : ''}${r.selected ? ' px-sel' : ''}">`
         + `<input type="checkbox" data-poolsel="${esc(r.poolId)}"${r.selected ? ' checked' : ''}>`
         + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
         + `<span>${esc(ms)}</span>`
         + `<span class="px-host" title="${esc(r.parsed.host + ':' + r.parsed.port)}">${esc(r.parsed.host + ':' + r.parsed.port)}</span>`
+        + useLabel(r)
         + `<span class="px-type">${esc((x && x.ipType) || g)}</span>`
         + `<button type="button" class="sec pool-del" data-pooldel="${esc(r.poolId)}" title="Hapus dari daftar">✕</button></label>`;
     }).join('');
-    return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''})</span>`
+    const gUsed = byGroupAll(g).filter((r) => r.usedCount).length;
+    const gFree = byGroupAll(g).length - gUsed;
+    return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''}) · 🟢 ${gFree} belum dipakai · 🟠 ${gUsed} dipakai</span>`
       + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button>`
       + `<button type="button" class="sec px-tool" data-poolclear="${g}">Hapus grup</button></div>`
       + `<div class="pool-list">${rows}</div></div>`;
@@ -2357,13 +2349,14 @@ function renderPxPool() {
     `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
     + `<button type="button" class="sec px-tool" data-poolpick="ISP"${byGroupAll('ISP').length ? '' : ' disabled'}>🏠 Pilih semua ISP</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="DC"${byGroupAll('DC').length ? '' : ' disabled'}>🖥 Pilih semua DC</button>`
+    + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${q ? ' (sesuai pencarian)' : ''}">🟢 Pilih yang belum dipakai</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
     + (pxMode === 'pool' && selCount ? `<button type="button" class="sec px-tool" data-pooldelsel="1">🗑 Hapus terpilih (${selCount})</button>` : '')
     + `</div>`
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}.</div>`
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount).length} sudah dipakai.</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
@@ -2376,7 +2369,10 @@ function renderPxPool() {
   });
   box.querySelectorAll('[data-poolpick]').forEach((b) => b.onclick = () => {
     const g = b.dataset.poolpick;
-    pxPoolRows.forEach((r) => { r.selected = g !== 'none' && r.group === g; pxSelManual.add(r.key); });
+    pxPoolRows.forEach((r) => {
+      r.selected = g === 'free' ? (!r.usedCount && matchPool(r)) : (g !== 'none' && r.group === g);
+      pxSelManual.add(r.key);
+    });
     renderPxPool(); renderPxRows();
   });
   box.querySelectorAll('[data-pooldel]').forEach((b) => b.onclick = async (ev) => {
@@ -2453,11 +2449,10 @@ function showVers() {
 }
 async function loadVers() { try { vers = await api('/api/versions'); hostOs = vers.hostOs; showVers(); } catch (e) {} }
 // ---- Update aplikasi dari dashboard ----
-// Cek berkala diam-diam: tidak ada update = tidak ada notifikasi sama
-// sekali. Ada update = banner "⬆ Update tersedia ke versi X" dengan
-// tombol [Update sekarang] [Nanti]; Nanti menyembunyikan banner untuk
-// versi itu (muncul lagi bila ada versi lebih baru). Klik manual tombol
-// header tetap memberi tahu bila sudah versi terbaru. Terapkan selalu
+// Cek berkala diam-diam: tidak ada banner. Tombol header selalu tampil:
+// abu-abu "⬆ Update aplikasi" bila sudah terbaru, kuning terang bertitik
+// "⬆ Update tersedia" bila ada versi baru. Klik manual tombol header
+// tetap memberi tahu bila sudah versi terbaru. Terapkan selalu
 // butuh konfirmasi eksplisit. Restart server menutup profil berjalan
 // (cookies disimpan dulu, profil dibuka lagi otomatis oleh server baru)
 // — streaming terputus sesaat, jadi diperingatkan di konfirmasi.
@@ -2465,18 +2460,16 @@ let appUpdateInfo = null;
 async function appUpdateCheck(manual) {
   const c = await api('/api/app/update/check', 'GET', null, 25000);
   appUpdateInfo = c;
-  const banner = $('#appUpdateBanner');
   // Versi sama/lebih lama tidak pernah dianggap update, walau commit beda.
   const available = !!c.updateAvailable && c.remoteVersion != null && c.remoteVersion > c.currentVersion;
-  $('#appUpdateBtn').classList.toggle('has-update', available);
-  if (!available) { banner.style.display = 'none'; appUpdateBannerVisible = false; syncUpdateBtnVisibility(); return { ...c, updateAvailable:false }; }
-  const snoozed = localStorage.getItem('pmUpdateSnooze');
-  if (manual || snoozed !== String(c.remoteVersion)) {
-    $('#appUpdateBannerText').textContent = `⬆ Update tersedia ke versi ${c.remoteVersion}`;
-    banner.style.display = 'flex'; appUpdateBannerVisible = true;
-  } else { banner.style.display = 'none'; appUpdateBannerVisible = false; }
+  const b = $('#appUpdateBtn');
+  b.classList.toggle('has-update', available);
+  b.textContent = available ? `⬆ Update tersedia (versi ${c.remoteVersion})` : '⬆ Update aplikasi';
+  b.title = available
+    ? `Ada update ke versi ${c.remoteVersion} — klik untuk menerapkan`
+    : 'Cek & terapkan update aplikasi dari GitHub, lalu server restart otomatis (tidak perlu tutup-buka manual)';
   syncUpdateBtnVisibility();
-  return { ...c, updateAvailable:true };
+  return { ...c, updateAvailable: available };
 }
 async function appUpdateFlow(manual) {
   const b = $('#appUpdateBtn'); b.disabled = true; b.textContent = '⬆ Mengecek…';
@@ -2512,14 +2505,9 @@ async function appUpdateFlow(manual) {
     if (manual) await showInfo('⚠ Update aplikasi gagal:\n' + (e.message || e) + '\n\nCek koneksi internet, lalu klik Update aplikasi lagi. Kalau tetap gagal, tutup aplikasi dan jalankan run.bat (update lewat sana).');
     else toastErr('Cek update gagal: ' + (e.message || e));
   }
-  finally { b.disabled = false; b.textContent = '⬆ Update aplikasi'; }
+  finally { b.disabled = false; b.textContent = b.classList.contains('has-update') && appUpdateInfo ? `⬆ Update tersedia (versi ${appUpdateInfo.remoteVersion})` : '⬆ Update aplikasi'; }
 }
 $('#appUpdateBtn').onclick = () => appUpdateFlow(true);
-$('#appUpdateNowBtn').onclick = () => appUpdateFlow(true);
-$('#appUpdateLaterBtn').onclick = () => {
-  if (appUpdateInfo) localStorage.setItem('pmUpdateSnooze', String(appUpdateInfo.remoteVersion || appUpdateInfo.latestSha));
-  $('#appUpdateBanner').style.display = 'none'; appUpdateBannerVisible = false; syncUpdateBtnVisibility();
-};
 applyHeaderLayout();
 // Cek diam-diam saat dashboard dibuka + tiap 45 menit; gagal/offline =
 // diam saja, tidak ada notifikasi.

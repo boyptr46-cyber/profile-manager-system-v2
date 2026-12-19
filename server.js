@@ -2828,7 +2828,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 29;
+const SERVER_VERSION = 30;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2881,7 +2881,7 @@ app.get('/api/app/update/check', async (req, res) => {
   try { localSha = fs.readFileSync(path.join(DATA_DIR, '.last_commit'), 'utf8').trim(); } catch (e) {}
   // Ada update HANYA bila versi remote lebih tinggi dari versi lokal.
   // Commit berbeda tapi versi sama/lebih lama (catatan commit lokal basi)
-  // tidak boleh memunculkan banner "versi 24 (sekarang versi 24)".
+  // tidak boleh dianggap update "versi 24 (sekarang versi 24)".
   const updateAvailable = remoteVersion != null && remoteVersion > SERVER_VERSION;
   res.json({
     currentVersion: SERVER_VERSION, remoteVersion,
@@ -3033,14 +3033,41 @@ function loadPool() {
 function savePool(list) { writeFileAtomic(POOL_FILE, JSON.stringify(list, null, 2)); }
 const poolGroupOf = (x) => (x.type === 'DC' ? 'DC' : (x.type === 'ISP' || x.type === 'MOBILE') ? 'ISP' : 'Belum dicek');
 const maskUser = (u) => (!u ? '' : u.length <= 2 ? '••' : u.slice(0, 2) + '•••');
-function poolPublic(x) {
+const poolKey = (host, port, user) => `${String(host).toLowerCase()}:${port}:${user || ''}`;
+// Pemakaian proxy tersimpan: dihitung dari setting proxy profil saat ini,
+// dicocokkan host:port+username (username kosong di salah satu sisi tetap
+// dianggap proxy yang sama). Hasilnya hanya nama profil — tanpa kredensial.
+function poolUsage() {
+  const byKey = new Map(), byHostPort = new Map();
+  for (const p of load()) {
+    if (!p || !String(p.proxyServer || '').trim()) continue;
+    let n; try { n = normalizeProxyFields(p); } catch (e) { continue; }
+    if (!n.host || !n.port) continue;
+    const name = String(p.name || p.id || 'profil');
+    const k = poolKey(n.host, n.port, n.proxyUsername || '');
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(name);
+    const hp = `${String(n.host).toLowerCase()}:${n.port}`;
+    if (!byHostPort.has(hp)) byHostPort.set(hp, []);
+    byHostPort.get(hp).push({ name, user: n.proxyUsername || '' });
+  }
+  return (x) => {
+    const user = decryptValue(x.username || '');
+    const exact = byKey.get(poolKey(x.host, x.port, user));
+    if (exact && exact.length) return exact.slice();
+    if (!user) return (byHostPort.get(`${String(x.host).toLowerCase()}:${x.port}`) || []).map((e) => e.name);
+    return (byHostPort.get(`${String(x.host).toLowerCase()}:${x.port}`) || []).filter((e) => !e.user).map((e) => e.name);
+  };
+}
+function poolPublic(x, usageOf) {
+  const usedBy = usageOf ? usageOf(x) : [];
   return {
     id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
     protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
     country: x.country || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
+    usedBy, usedCount: usedBy.length,
   };
 }
-const poolKey = (host, port, user) => `${String(host).toLowerCase()}:${port}:${user || ''}`;
 // Simpan/perbarui entri pool dari hasil cek (bila proxy-nya sudah ada di
 // daftar): tipe DC/ISP, negara, ms, protokol, waktu cek ikut ter-update,
 // jadi proxy "Belum dicek" pindah grup otomatis setelah dicek.
@@ -3068,10 +3095,12 @@ function updatePoolFromCheck(lines, protocol, results) {
   if (changed) savePool(pool);
 }
 app.get('/api/proxy/pool', (req, res) => {
-  const items = loadPool().map(poolPublic);
+  const usageOf = poolUsage();
+  const items = loadPool().map((x) => poolPublic(x, usageOf));
   const counts = { ISP: 0, DC: 0, 'Belum dicek': 0 };
-  items.forEach((x) => { counts[x.group]++; });
-  res.json({ items, counts });
+  const usage = { used: 0, unused: 0 };
+  items.forEach((x) => { counts[x.group]++; usage[x.usedCount ? 'used' : 'unused']++; });
+  res.json({ items, counts, usage });
 });
 // Simpan proxy tempelan ke daftar: {items:[{line, protocol, result}]}.
 // Dedupe host:port+user; yang sudah ada diperbarui (tipe/ms dari hasil
@@ -3110,13 +3139,14 @@ app.post('/api/proxy/pool', (req, res) => {
 // Endpoint POST agar kena gerbang password dashboard.
 app.post('/api/proxy/pool/load', (req, res) => {
   const group = String((req.body && req.body.group) || 'semua');
+  const usageOf = poolUsage();
   const items = loadPool()
     .filter((x) => group === 'semua' || poolGroupOf(x) === group)
     .map((x) => {
       const user = decryptValue(x.username || ''), pass = decryptValue(x.password || '');
       const line = `${x.host}:${x.port}` + (user ? `:${user}:${pass}` : '');
       return {
-        ...poolPublic(x), line,
+        ...poolPublic(x, usageOf), line,
         result: x.type ? { ok: true, ipType: x.type, country: x.country || '', ms: x.ms || null, protocol: x.protocol || 'auto', fromPool: true } : null,
       };
     });

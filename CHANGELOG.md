@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Tanda proxy yang sudah digunakan + banner update dihapus
+- **Banner update dihapus** sama sekali. Tombol **Update** di header kini
+  **selalu tampil**: abu-abu "⬆ Update aplikasi" bila sudah terbaru,
+  **kuning terang bertitik** "⬆ Update tersedia (versi X)" bila ada versi
+  baru. Opsi warna banner & tampil/sembunyi tombol Update di Edit Tata
+  Letak ikut dihapus.
+- Di dialog **Set proxy** dan **📦 Daftar Proxy**, tiap proxy tersimpan ada
+  label **🟠 Dipakai X profil** (+ nama profil, baris agak redup) atau
+  **🟢 Belum dipakai**, dihitung dari setting proxy profil saat ini
+  (cocok host:port+username). Hitungan dipakai/belum tampil per grup dan
+  di ringkasan dialog.
+- Tombol **🟢 Pilih yang belum dipakai** menceklis hanya proxy kosong
+  (mengikuti pencarian yang aktif). Proxy yang sudah dipakai tetap bisa
+  diceklis untuk dipakai bareng lagi.
+- SERVER_VERSION 30.
+
 ### Set proxy: pembagian otomatis merata, tanpa opsi tambahan
 - Opsi **1 proxy untuk X profil** dihapus dari dialog Set proxy. Proxy yang
   diceklis langsung dibagi **otomatis semerata mungkin** ke profil terpilih
