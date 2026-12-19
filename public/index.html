@@ -393,7 +393,7 @@
     <span class="sep"></span>
     <button class="sec" data-bulk="timer">⏱ Timer</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
-    <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + pilih makro (non-pause, artis follow+like lalu play Lagu yang Disukai, auto play habis clean RAM) untuk profil terpilih atau semua profil">🎵 Makro</button>
+    <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + 3 ceklis: Auto Play, Follow + Like list lagu, Shuffle + Looping untuk profil terpilih atau semua profil">🎵 Makro</button>
     <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
@@ -579,15 +579,18 @@
           <h3>🎵 Makro Spotify Web</h3>
           <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox" style="margin-top:3px"><span>🎵 Ikuti <b>makro global</b><div class="mut">ON = profil ini sama persis dengan 🎵 Makro Global (berlaku semua profil; field di bawah tampil sebagai nilai global). Hilangkan ceklis hanya bila profil ini mau pengaturan khusus sendiri.</div></span></label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoOn" type="checkbox"> Auto ON Makro untuk profil ini</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> Non-pause (ke-pause → play lagi)</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> Masukin artis &amp; lagu (follow + like)</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoPlayRam" type="checkbox"> Auto play habis clean RAM</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroShuffleLoop" type="checkbox"> Shuffle + Looping ON (repeat all)</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> ⏯ Auto Play (tanda pause = jalan, tanda play = ditekan)</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> 🎤 Follow + Like list lagu</label>
+          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroShuffleLoop" type="checkbox"> 🔀 Shuffle + Looping (1x saat mulai play)</label>
           <label class="full">Artis profil ini — satu atau banyak, pisah koma / baris baru<textarea name="macroSongTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu"></textarea></label>
-          <label>Jumlah lagu per artis yang di-like (1–10)<input name="macroSongsPerArtist" type="number" min="1" max="10" step="1" placeholder="5"></label>
-          <label class="full">Daftar lagu untuk di-like (opsional) — satu lagu per baris, format Judul atau Judul - Artis. Bila diisi, yang di-like lagu ini (bukan top lagu artis)<textarea name="macroLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua"></textarea></label>
-          <div class="full" style="display:flex;align-items:center;gap:8px"><button type="button" class="sec" id="macroRescanBtn" style="font-size:12px;padding:4px 10px" title="Hapus tanda scan follow+like selesai profil ini; makro scan ulang sekali (langsung bila profil berjalan, atau saat Start berikutnya)">🔄 Scan ulang makro</button><span class="mut" id="macroRescanNote" style="font-size:11px"></span></div>
-          <div class="note full">Makro artis mengunjungi tiap artis, Follow, me-like lagu teratasnya (jumlah di atas, bawaan 5), lalu play dari Lagu yang Disukai. Scan follow+like hanya jalan sekali per setting: bila sudah selesai dan artis/daftar lagu/jumlah tidak berubah, profil dibuka langsung play dari Lagu yang Disukai tanpa scan lagi. Setting berubah = scan sekali lagi. Profil harus sudah login Spotify. Ceklis <b>Auto ON Makro</b> juga ada di baris profil (klik → popup pilihan makro) dan tombol <b>🎵 Makro</b> di Aksi Massal untuk banyak profil sekaligus.</div>
+          <label class="full">Daftar lagu untuk di-like — satu lagu per baris, format Judul atau Judul - Artis. Kosong = follow artis saja<textarea name="macroLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua"></textarea></label>
+          <div class="full" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="sec macroRescanKind" data-kind="auto-play" style="font-size:12px;padding:4px 10px" title="Scan ulang Auto Play sekarang (profil berjalan, tanpa Stop-Start; sesuai setting tersimpan)">🔄 Auto Play</button>
+            <button type="button" class="sec macroRescanKind" data-kind="follow-like" style="font-size:12px;padding:4px 10px" title="Scan ulang Follow + Like list lagu sekarang (profil berjalan langsung, berhenti saat Start berikutnya)">🔄 Follow + Like</button>
+            <button type="button" class="sec macroRescanKind" data-kind="shuffle" style="font-size:12px;padding:4px 10px" title="Scan ulang Shuffle + Looping sekarang (patokan tanda pause/musik jalan)">🔄 Shuffle + Looping</button>
+            <span class="mut" id="macroRescanNote" style="font-size:11px"></span>
+          </div>
+          <div class="note full">Makro cuma 3 ceklis: <b>Auto Play</b> mengecek tombol pause/play (tanda pause = lagu jalan, dibiarkan; tanda play = berhenti, ditekan play — termasuk sesudah clean RAM), <b>Follow + Like list lagu</b> mengunjungi tiap artis, Follow, dan me-like lagu dari daftar di atas saja lalu play dari Lagu yang Disukai, <b>Shuffle + Looping</b> dicek 1x saat mulai play (plain shuffle + repeat all). Kalau ada yang error, tekan tombol 🔄 scan ulang ceklis itu. Scan follow+like hanya jalan sekali per setting; setting berubah = scan sekali lagi. Profil harus sudah login Spotify.</div>
           <h3>🧹 History</h3>
           <div class="full" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <button type="button" class="sec" id="editHistoryBtn" title="Hapus history + cache profil ini (login/cookies tetap aman)">🧹 Hapus History + Cache</button>
@@ -815,7 +818,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroAutoPlayRam: false, macroShuffleLoop: true, macroSongTitle: '', macroSongsPerArtist: 5, macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroShuffleLoop: true, macroSongTitle: '', macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1279,7 +1282,7 @@ function profileRow(p) {
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
-      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup pilihan makro (non-pause, artis follow+like, auto play habis clean RAM)"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
+      <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt);font-size:12px;cursor:pointer" title="Auto ON Makro Spotify${p.macroFollowGlobal ? ' (mengikuti makro global)' : ''}: centang untuk membuka popup 3 ceklis makro: Auto Play, Follow + Like list lagu, Shuffle + Looping"><input type="checkbox" ${p.macroAutoOn ? 'checked' : ''} onchange="toggleMacroAuto('${p.id}',this)"> Auto ON Makro${p.macroFollowGlobal ? ' 🌐' : ''}</label>
       <button class="sec" onclick="edit('${p.id}')" title="Edit profil — termasuk Timer, Makro, History, dan kunci browser">Edit</button>
     </td>
   </tr>`;
@@ -1665,37 +1668,47 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
 // Ceklis Auto ON Makro di baris profil membuka popup ini; tombol
 // 🎵 Makro di Aksi Massal membuka popup yang sama dengan pilihan
 // cakupan profil terpilih / semua profil + isian artis bersama
-// (kosong = artis tiap profil tetap) + jumlah lagu per artis.
+// (kosong = artis tiap profil tetap). Makro = 3 ceklis saja.
 const macroOf = (p) => ({
   autoOn: !!(p && p.macroAutoOn),
-  nonPause: !!(p && p.macroNonPause),
-  searchTitle: !!(p && p.macroSearchTitle),
-  autoPlayRam: !!(p && p.macroAutoPlayRam),
+  autoPlay: !!(p && (p.macroNonPause || p.macroAutoPlayRam)),
+  followLike: !!(p && p.macroSearchTitle),
   shuffleLoop: !p || p.macroShuffleLoop !== false,
   likeSongs: (p && p.macroLikeSongs) || '',
   songTitle: (p && p.macroSongTitle) || '',
-  songsPerArtist: Math.min(10, Math.max(1, Math.round(Number(p && p.macroSongsPerArtist) || 5))),
 });
+// Scan ulang manual per ceklis (sesuai setting tersimpan): profil
+// berjalan langsung jalan tanpa Stop-Start.
+const MACRO_KIND_LABEL = { 'auto-play': 'Auto Play', 'follow-like': 'Follow + Like list lagu', shuffle: 'Shuffle + Looping' };
+async function macroRescanCall(ids, kind) {
+  const r = await api('/api/profiles/macro-rescan', 'POST', { ids, kind });
+  const label = MACRO_KIND_LABEL[kind] || 'makro';
+  const parts = [];
+  if (r.live) parts.push(`${r.live} profil berjalan langsung scan ulang ${label}`);
+  if (kind === 'follow-like' && r.total - r.live - r.skippedOff > 0) parts.push('yang berhenti scan saat Start berikutnya');
+  if (r.skippedOff) parts.push(`${r.skippedOff} dilewati (ceklis ${label} / Auto ON masih OFF — simpan dulu)`);
+  if (r.skippedStopped) parts.push(`${r.skippedStopped} berhenti (Start dulu baru scan ulang)`);
+  toast(`🔄 ${parts.join('; ') || `Scan ulang ${label} diminta`}.`);
+  refresh();
+  return r;
+}
 function macroDlg(ids, bulk) {
   const targets = profiles.filter((p) => ids.includes(p.id));
   const single = !bulk && targets.length === 1 ? targets[0] : null;
   const same = (fn) => targets.length > 0 && targets.every((p) => fn(macroOf(p)) === fn(macroOf(targets[0])));
   const init = {
     autoOn: single ? macroOf(single).autoOn : true,
-    nonPause: same((m) => m.nonPause) ? macroOf(targets[0]).nonPause : true,
-    searchTitle: same((m) => m.searchTitle) ? macroOf(targets[0]).searchTitle : true,
-    autoPlayRam: same((m) => m.autoPlayRam) ? macroOf(targets[0]).autoPlayRam : true,
+    autoPlay: same((m) => m.autoPlay) ? macroOf(targets[0]).autoPlay : true,
+    followLike: same((m) => m.followLike) ? macroOf(targets[0]).followLike : true,
     shuffleLoop: same((m) => m.shuffleLoop) ? macroOf(targets[0]).shuffleLoop : true,
     likeSongs: single ? macroOf(single).likeSongs
       : (same((m) => m.likeSongs) ? macroOf(targets[0]).likeSongs : ''),
     songTitle: single ? macroOf(single).songTitle
       : (same((m) => m.songTitle) ? macroOf(targets[0]).songTitle : ''),
-    songsPerArtist: targets.length && same((m) => m.songsPerArtist)
-      ? macroOf(targets[0]).songsPerArtist : 5,
   };
   const d = document.createElement('dialog');
   d.style.width = '560px';
-  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Spotify Web${single ? ' — ' + esc(single.name) : ''}</span><span class="dlg-acts"><button class="sec" data-v="2" style="font-size:12px" title="Hapus tanda scan follow+like selesai; makro scan ulang sekali untuk profil cakupan ini">🔄 Scan ulang</button><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Spotify Web${single ? ' — ' + esc(single.name) : ''}</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan</button></span></div>
     <div class="mut" style="margin-bottom:8px;font-size:12px">Ceklis makro yang aktif. Profil harus sudah login Spotify Web.</div>
     ${bulk ? `<label style="margin-bottom:10px">Terapkan ke
       <select id="mcScope">
@@ -1704,20 +1717,16 @@ function macroDlg(ids, bulk) {
       </select></label>` : ''}
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:10px"><input type="checkbox" id="mcAutoOn" ${init.autoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
     <div id="mcChoices" class="dlg-choices">
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcNonPause" ${init.nonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcSearch" ${init.searchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcAutoPlayRam" ${init.autoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi biar musik tidak diam.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcShuffleLoop" ${init.shuffleLoop ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping ON</b><div class="mut">Makro memastikan Shuffle aktif dan Repeat = repeat all (looping, bukan repeat one), dicek ulang berkala.</div></span></label>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcNonPause" ${init.autoPlay ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Auto Play</b><div class="mut">Cek tombol pause/play: tanda pause = lagu jalan, dibiarkan; tanda play = berhenti, ditekan play. Termasuk sesudah clean RAM.</div></span></label><button type="button" class="sec" data-rescan="auto-play" style="font-size:11px;padding:3px 8px" title="Scan ulang Auto Play sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcSearch" ${init.followLike ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Follow + Like list lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu dari daftar lagu saja, lalu play dari Lagu yang Disukai.</div></span></label><button type="button" class="sec" data-rescan="follow-like" style="font-size:11px;padding:3px 8px" title="Scan ulang Follow + Like sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mcShuffleLoop" ${init.shuffleLoop ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping</b><div class="mut">Dicek 1x saat mulai play (patokan tanda pause): plain Shuffle ON dan Repeat = repeat all. Error → scan ulang manual.</div></span></label><button type="button" class="sec" data-rescan="shuffle" style="font-size:11px;padding:3px 8px" title="Scan ulang Shuffle + Looping sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
     </div>
     <label style="margin-bottom:6px">Artis — satu atau banyak, pisah koma / baris baru${bulk ? ' (kosong = artis tiap profil tetap)' : ''}
       <textarea id="mcTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu">${esc(init.songTitle)}</textarea>
     </label>
     <label style="margin-bottom:6px">Daftar lagu untuk di-like (opsional) — satu lagu per baris, Judul atau Judul - Artis${bulk ? ' (kosong = daftar tiap profil tetap)' : ''}
       <textarea id="mcLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(init.likeSongs)}</textarea>
-      <span class="mut" style="font-size:11px">Bila diisi, makro mencari &amp; me-like lagu-lagu ini (bukan top lagu per artis). Kosong = like lagu teratas per artis seperti biasa.</span>
-    </label>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
-      <input id="mcSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${init.songsPerArtist}">
+      <span class="mut" style="font-size:11px">Makro mencari &amp; me-like lagu-lagu ini saja. Kosong = follow artis saja.</span>
     </label>
     <div class="note" style="margin-top:6px">Nilai di sini sama dengan 🎵 Makro Global. Simpan cakupan <b>Semua profil</b> = ikut memperbarui Makro Global. Simpan satu/sebagian profil = khusus profil itu saja (lepas dari global), profil lain tetap ikut global.</div>`;
   const scopeSel = d.querySelector('#mcScope');
@@ -1727,18 +1736,14 @@ function macroDlg(ids, bulk) {
   autoOn.onchange = syncEnabled; syncEnabled();
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
-    const v = e.target.dataset && e.target.dataset.v;
-    if (v == null) return;
-    const scopeIds = bulk && scopeSel.value === 'all' ? profiles.map((p) => p.id) : ids;
-    if (v === '2') {
-      try {
-        const r = await api('/api/profiles/macro-rescan', 'POST', { ids: scopeIds });
-        close();
-        toast(`🔄 Scan ulang makro untuk ${r.total} profil${r.live ? ` (${r.live} berjalan langsung scan)` : ' (scan saat Start berikutnya)'}.`);
-        refresh();
-      } catch (err) { alert(err.message); }
+    const scopeIds = bulk && scopeSel && scopeSel.value === 'all' ? profiles.map((p) => p.id) : ids;
+    const rescanKind = e.target.dataset && e.target.dataset.rescan;
+    if (rescanKind) {
+      try { await macroRescanCall(scopeIds, rescanKind); } catch (err) { alert(err.message); }
       return;
     }
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
     if (v !== '1') { close(); refresh(); return; }
     const title = d.querySelector('#mcTitle').value.trim();
     const body = {
@@ -1747,15 +1752,13 @@ function macroDlg(ids, bulk) {
       macroAutoOn: autoOn.checked,
       macroNonPause: d.querySelector('#mcNonPause').checked,
       macroSearchTitle: d.querySelector('#mcSearch').checked,
-      macroAutoPlayRam: d.querySelector('#mcAutoPlayRam').checked,
       macroShuffleLoop: d.querySelector('#mcShuffleLoop').checked,
       macroLikeSongs: d.querySelector('#mcLikeSongs').value.trim(),
       applySongs: !bulk || scopeIds.length === profiles.length || d.querySelector('#mcLikeSongs').value.trim() !== '',
       macroSongTitle: title,
-      macroSongsPerArtist: Math.min(10, Math.max(1, Math.round(Number(d.querySelector('#mcSongs').value) || 5))),
       applyTitle: !bulk || scopeIds.length === profiles.length || title !== '',
     };
-    if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroAutoPlayRam && !body.macroShuffleLoop) {
+    if (body.macroAutoOn && !body.macroNonPause && !body.macroSearchTitle && !body.macroShuffleLoop) {
       alert('Ceklis minimal satu makro, atau matikan Auto ON Makro.'); return;
     }
     if (body.macroAutoOn && body.macroSearchTitle) {
@@ -1763,7 +1766,7 @@ function macroDlg(ids, bulk) {
         && !(body.applyTitle ? title : macroOf(p).songTitle)
         && !(body.applySongs ? body.macroLikeSongs : macroOf(p).likeSongs));
       if (lacking.length) {
-        alert(`Makro artis & lagu butuh daftar artis atau daftar lagu. ${lacking.length} profil belum punya keduanya — isi di popup ini.`); return;
+        alert(`Follow + Like butuh daftar artis atau daftar lagu. ${lacking.length} profil belum punya keduanya — isi di popup ini.`); return;
       }
     }
     try {
@@ -1799,20 +1802,16 @@ async function macroGlobalDlg() {
     <div class="mut" style="margin-bottom:8px;font-size:12px">Satu pengaturan untuk <b>semua ${counts.total} profil</b> — sama persis dengan sub menu 🎵 Makro dan tab Makro di Edit Profil.</div>
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:6px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
     <div id="mgChoices" class="dlg-choices">
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Non-pause</b><div class="mut">Musik ke-pause sendiri → makro tekan play lagi.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgSearch" ${g.macroSearchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Masukin artis &amp; lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu teratasnya, lalu play dari Lagu yang Disukai.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgAutoPlayRam" ${g.macroAutoPlayRam ? 'checked' : ''} style="margin-top:3px"><span>🧠 <b>Auto play habis clean RAM</b><div class="mut">Sesudah refresh tab / restart RAM guard, makro tekan play lagi.</div></span></label>
-      <label style="flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgShuffleLoop" ${g.macroShuffleLoop !== false ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping ON</b><div class="mut">Shuffle aktif dan Repeat = repeat all, dicek ulang berkala.</div></span></label>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''} style="margin-top:3px"><span>⏯ <b>Auto Play</b><div class="mut">Cek tombol pause/play: tanda pause = lagu jalan, dibiarkan; tanda play = berhenti, ditekan play. Termasuk sesudah clean RAM.</div></span></label><button type="button" class="sec" data-rescan="auto-play" style="font-size:11px;padding:3px 8px" title="Scan ulang Auto Play semua profil sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgSearch" ${g.macroSearchTitle ? 'checked' : ''} style="margin-top:3px"><span>🎤 <b>Follow + Like list lagu</b><div class="mut">Kunjungi tiap artis di bawah, Follow, like lagu dari daftar lagu saja, lalu play dari Lagu yang Disukai.</div></span></label><button type="button" class="sec" data-rescan="follow-like" style="font-size:11px;padding:3px 8px" title="Scan ulang Follow + Like semua profil sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
+      <div style="display:flex;align-items:flex-start;gap:6px"><label style="flex:1;flex-direction:row;align-items:flex-start;gap:8px;color:var(--txt)"><input type="checkbox" id="mgShuffleLoop" ${g.macroShuffleLoop !== false ? 'checked' : ''} style="margin-top:3px"><span>🔀 <b>Shuffle + Looping</b><div class="mut">Dicek 1x saat mulai play (patokan tanda pause): plain Shuffle ON dan Repeat = repeat all. Error → scan ulang manual.</div></span></label><button type="button" class="sec" data-rescan="shuffle" style="font-size:11px;padding:3px 8px" title="Scan ulang Shuffle + Looping semua profil sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
     </div>
     <label style="margin-bottom:6px">Artis — satu atau banyak, pisah koma / baris baru
       <textarea id="mgTitle" maxlength="1000" rows="2" placeholder="mis. manda mendoan, han feng tenzu">${esc(g.macroSongTitle || '')}</textarea>
     </label>
     <label style="margin-bottom:6px">Daftar lagu untuk di-like (opsional) — satu lagu per baris, Judul atau Judul - Artis
       <textarea id="mgLikeSongs" maxlength="3000" rows="3" placeholder="mis.&#10;Judul Lagu Satu - Nama Artis&#10;Judul Lagu Dua">${esc(g.macroLikeSongs || '')}</textarea>
-      <span class="mut" style="font-size:11px">Bila diisi, yang di-like lagu-lagu ini (bukan top lagu per artis).</span>
-    </label>
-    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)">Jumlah lagu per artis di-like (1–10)
-      <input id="mgSongs" type="number" min="1" max="10" step="1" style="width:64px" value="${Math.min(10, Math.max(1, Math.round(Number(g.macroSongsPerArtist) || 5)))}">
+      <span class="mut" style="font-size:11px">Yang di-like lagu-lagu ini saja. Kosong = follow artis saja.</span>
     </label>
     <div class="note" style="margin-top:6px"><b>Simpan</b> = berlaku ke semua ${counts.total} profil sekaligus, sub menu Makro langsung terisi nilai yang sama.</div>`;
   const autoOn = d.querySelector('#mgAutoOn'), choices = d.querySelector('#mgChoices');
@@ -1820,6 +1819,11 @@ async function macroGlobalDlg() {
   autoOn.onchange = syncEnabled; syncEnabled();
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
+    const rescanKind = e.target.dataset && e.target.dataset.rescan;
+    if (rescanKind) {
+      try { await macroRescanCall(profiles.map((p) => p.id), rescanKind); } catch (err) { alert(err.message); }
+      return;
+    }
     const v = e.target.dataset && e.target.dataset.v;
     if (v == null) return;
     if (v === '0') { close(); return; }
@@ -1827,17 +1831,15 @@ async function macroGlobalDlg() {
       macroAutoOn: autoOn.checked,
       macroNonPause: d.querySelector('#mgNonPause').checked,
       macroSearchTitle: d.querySelector('#mgSearch').checked,
-      macroAutoPlayRam: d.querySelector('#mgAutoPlayRam').checked,
       macroShuffleLoop: d.querySelector('#mgShuffleLoop').checked,
       macroSongTitle: d.querySelector('#mgTitle').value.trim(),
       macroLikeSongs: d.querySelector('#mgLikeSongs').value.trim(),
-      macroSongsPerArtist: Math.min(10, Math.max(1, Math.round(Number(d.querySelector('#mgSongs').value) || 5))),
     };
-    if (global.macroAutoOn && !global.macroNonPause && !global.macroSearchTitle && !global.macroAutoPlayRam && !global.macroShuffleLoop) {
+    if (global.macroAutoOn && !global.macroNonPause && !global.macroSearchTitle && !global.macroShuffleLoop) {
       alert('Ceklis minimal satu makro, atau matikan Auto ON Makro global.'); return;
     }
     if (global.macroAutoOn && global.macroSearchTitle && !global.macroSongTitle && !global.macroLikeSongs) {
-      alert('Makro artis & lagu butuh daftar artis atau daftar lagu di makro global.'); return;
+      alert('Follow + Like butuh daftar artis atau daftar lagu di makro global.'); return;
     }
     try {
       const r = await api('/api/macro-global', 'POST', { global, applyAll: true });
@@ -1865,10 +1867,10 @@ async function toggleMacroAuto(id, el) {
   try {
     await api('/api/profiles/macro', 'POST', {
       ids: [id], macroFollowGlobal: false, macroAutoOn: false,
-      macroNonPause: !!p.macroNonPause, macroSearchTitle: !!p.macroSearchTitle,
-      macroAutoPlayRam: !!p.macroAutoPlayRam, macroShuffleLoop: macroOf(p).shuffleLoop,
+      macroNonPause: macroOf(p).autoPlay, macroSearchTitle: !!p.macroSearchTitle,
+      macroShuffleLoop: macroOf(p).shuffleLoop,
       macroLikeSongs: p.macroLikeSongs || '', applySongs: true, macroSongTitle: p.macroSongTitle || '',
-      macroSongsPerArtist: macroOf(p).songsPerArtist, applyTitle: true,
+      applyTitle: true,
     });
     toast(`🎵 Makro Spotify OFF untuk ${p.name}.`);
   } catch (err) { alert(err.message); }
@@ -1876,7 +1878,7 @@ async function toggleMacroAuto(id, el) {
 }
 function macroInfo(p) {
   // Baris profil ringkas: info makro normal (ringkasan, artis, play
-  // terkonfirmasi, non-pause) tidak ditampilkan. Hanya masalah yang
+  // terkonfirmasi, Auto Play) tidak ditampilkan. Hanya masalah yang
   // perlu tindakan user yang tetap muncul.
   const rt = p.macro || {};
   const lines = [];
@@ -3198,16 +3200,17 @@ function syncGpsNote(p) {
 function syncMacroFollow() {
   const f = $('#form').elements;
   const follow = !!(f.macroFollowGlobal && f.macroFollowGlobal.checked);
-  for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop', 'macroSongTitle', 'macroSongsPerArtist', 'macroLikeSongs']) {
+  for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroShuffleLoop', 'macroSongTitle', 'macroLikeSongs']) {
     if (f[name]) f[name].disabled = follow;
   }
 }
 function syncMacroRescan(p) {
-  const btn = $('#macroRescanBtn'), note = $('#macroRescanNote');
-  if (!btn) return;
-  btn.disabled = !p;
-  btn.style.opacity = p ? '1' : '.45';
-  note.textContent = !p ? '' : (p.macroDone
+  const note = $('#macroRescanNote');
+  document.querySelectorAll('.macroRescanKind').forEach((btn) => {
+    btn.disabled = !p;
+    btn.style.opacity = p ? '1' : '.45';
+  });
+  if (note) note.textContent = !p ? 'Simpan profil dulu untuk scan ulang.' : (p.macroDone
     ? 'Scan follow+like sudah selesai untuk setting ini — buka profil langsung play.'
     : 'Scan follow+like belum ditandai selesai.');
 }
@@ -3227,16 +3230,17 @@ $('#editHistoryBtn').onclick = async () => {
   await clearHistory(editing);
   syncEditHistory(profiles.find((x) => x.id === editing) || null);
 };
-$('#macroRescanBtn').onclick = async () => {
-  if (!editing) return;
-  try {
-    const r = await api('/api/profiles/macro-rescan', 'POST', { ids: [editing] });
-    const p = profiles.find((x) => x.id === editing);
-    if (p) delete p.macroDone;
-    syncMacroRescan(p || null);
-    toast(r.live ? '🔄 Scan ulang makro jalan sekarang.' : '🔄 Tanda selesai dihapus; scan ulang saat Start berikutnya.');
-  } catch (err) { alert(err.message); }
-};
+document.querySelectorAll('.macroRescanKind').forEach((btn) => {
+  btn.onclick = async () => {
+    if (!editing) return;
+    try {
+      await macroRescanCall([editing], btn.dataset.kind);
+      const p = profiles.find((x) => x.id === editing);
+      if (p && btn.dataset.kind === 'follow-like') delete p.macroDone;
+      syncMacroRescan(p || null);
+    } catch (err) { alert(err.message); }
+  };
+});
 async function edit(id) {
   editing = id;
   $('#form').reset();
@@ -3276,12 +3280,11 @@ async function edit(id) {
     try {
       const { global } = await loadMacroGlobal();
       const f = $('#form').elements;
-      for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroAutoPlayRam', 'macroShuffleLoop']) {
+      for (const name of ['macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroShuffleLoop']) {
         if (f[name]) f[name].checked = !!global[name];
       }
       if (f.macroSongTitle) f.macroSongTitle.value = global.macroSongTitle || '';
       if (f.macroLikeSongs) f.macroLikeSongs.value = global.macroLikeSongs || '';
-      if (f.macroSongsPerArtist) f.macroSongsPerArtist.value = global.macroSongsPerArtist || 5;
       syncMacroFollow();
     } catch (e) {}
     await randomize();

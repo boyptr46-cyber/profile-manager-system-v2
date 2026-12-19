@@ -431,67 +431,53 @@ terpilih tampil di kolom Status (🎲 acak X mnt / hitung mundur
 buka-tutup acak). Setting ikut tersimpan, ter-clone, dan masuk
 Backup/Restore (backup lama tanpa field ini terbaca 0–0).
 
-### Makro Spotify Web (non-pause, artis follow+like, auto play clean RAM)
+### Makro Spotify Web (3 ceklis: Auto Play, Follow + Like, Shuffle + Looping)
 
 Tiap profil punya ceklis **Auto ON Makro** di barisnya. Mencentang
-membuka popup untuk memilih makro mana saja yang aktif; tombol 🎵 di
-baris profil membuka popup yang sama, dan tombol **🎵 Makro** di
-**Aksi Massal** menerapkannya ke profil terpilih atau semua profil
-sekaligus (isian artis di popup massal kosong = artis tiap profil
-tetap). Pilihan makronya:
+membuka popup 3 ceklis makro; tombol **🎵 Makro** di **Aksi Massal**
+dan **🎵 Makro Global** memakai pengaturan yang sama persis (simpan
+global = berlaku semua profil, sub menu/Edit Profil selalu sinkron).
+Tiap ceklis punya tombol **🔄 Scan ulang** manual di popup, Makro
+Global, dan Edit Profil — profil berjalan langsung menjalankannya
+tanpa Stop-Start (sesuai setting tersimpan), status tahap/error
+tampil di kolom Status. Pilihan makronya cuma tiga:
 
-- **Non-pause** — bila Spotify Web ke-pause, makro menekan tombol
-  play lagi (dicek berkala, ada jeda agar tidak klik beruntun).
-  Pause manual pun akan di-play lagi selama makro ini ON.
-- **Masukin artis & lagu** — isian artis bisa satu atau banyak,
-  dipisah koma / baris baru (mis. `manda mendoan, han feng tenzu`),
-  diisi di popup atau Edit Profil → Timer & Lainnya, plus **jumlah
-  lagu per artis** yang di-like (1–10, bawaan 5 lagu teratas).
-  Makro mengunjungi halaman tiap artis satu-satu, menekan **Follow**
-  bila belum follow (tidak pernah unfollow), me-like lagu teratasnya
-  (yang sudah di-like tidak di-unlike), lalu membuka **Lagu yang
-  Disukai** dan menekan Play. Alur penuh ini jalan saat Start dan
-  bila daftar artis / jumlah lagu diubah.
-- **Auto play habis clean RAM** — sesudah RAM guard me-refresh tab
-  (mode Ringan/Bertahap) atau restart bersih (Bertahap/Penuh),
-  makro langsung play dari **Lagu yang Disukai** bila daftar artis
-  tidak berubah sejak alur penuh terakhir selesai, jadi clean RAM
-  tidak mengulang kunjungan halaman artis. Bila makro artis OFF,
-  makro cukup menekan play lagi pada tab yang ada.
+- **⏯ Auto Play** — mengecek tombol pause/play: tanda **pause** =
+  lagu sedang jalan, dibiarkan (tidak di-toggle); tanda **play** =
+  berhenti, makro menekan play. Termasuk sesudah clean RAM (refresh
+  tab / restart RAM guard) — tidak ada ceklis khusus clean RAM lagi.
+  Pause manual pun akan di-play lagi selama ceklis ini ON.
+- **🎤 Follow + Like list lagu** — isian artis bisa satu atau banyak
+  (pisah koma / baris baru, mis. `manda mendoan, han feng tenzu`)
+  plus **daftar lagu untuk di-like** (satu lagu per baris, format
+  `Judul Lagu` atau `Judul Lagu - Nama Artis`). Makro mengunjungi
+  tiap artis, menekan **Follow** bila belum (tidak pernah unfollow),
+  lalu me-like lagu dari daftar saja — patokannya isi **Lagu yang
+  Disukai** sebenarnya: lengkap = langsung play, kurang = lengkapi
+  yang belum ada, kosong = isi sesuai daftar. Daftar kosong =
+  follow artis saja (tidak ada like lagu teratas/top-N dan tidak
+  ada jumlah lagu per artis lagi). Sesudah itu play dari Lagu yang
+  Disukai. Scan follow+like hanya jalan sekali per setting; error
+  atau mau paksa ulang = tombol 🔄 Scan ulang ceklis ini.
+- **🔀 Shuffle + Looping** — dicek **1x saja saat mulai play**
+  (patokan tanda pause/playing), bukan watcher berulang: plain
+  Shuffle aktif (bukan Smart Shuffle) dan Repeat = **repeat all**.
+  Bila error/tidak terbaca, statusnya jelas dan tinggal tekan
+  🔄 Scan ulang ceklis ini. Bawaan ON untuk profil makro aktif.
 
-- **Shuffle + Looping ON** — makro memastikan Shuffle aktif dan
-  Repeat = **repeat all** (looping konteks, bukan repeat one) saat
-  play dimulai, dan mengeceknya ulang berkala; bila berubah mati
-  atau jadi repeat one, makro memperbaikinya. Tombol tidak
-  ditemukan = dicatat di Status, play tetap jalan. Ceklis ini
-  **bawaan ON** untuk profil yang makronya sudah aktif; hilangkan
-  ceklisnya di popup/Edit Profil bila tidak mau.
-- **Daftar lagu untuk di-like (opsional)** — isian di popup makro
-  dan Edit Profil: satu lagu per baris, format `Judul Lagu` atau
-  `Judul Lagu - Nama Artis` (satu baris dipisah koma juga bisa).
-  Bila diisi, makro mencari tiap lagu, memilih hasil yang judulnya
-  paling cocok (dan artisnya, bila disebut), lalu Like bila belum
-  di-like — menggantikan like top lagu per artis. Bila kosong,
-  perilaku lama tetap: like lagu teratas per artis (bawaan 5).
-  Urutannya: follow artis → like daftar lagu/top-N → Lagu yang
-  Disukai → Shuffle+Looping ON → Play. Hasil per lagu (ketemu+
-  like / sudah like / tidak ketemu) tercatat di log & Status.
+Setting lama aman dimigrasi: Non-pause lama menjadi Auto Play,
+Auto play habis clean RAM lama ikut menjadi Auto Play ON, dan
+jumlah lagu per artis lama diabaikan. Backup lama tetap bisa
+di-restore. RAM guard bukan makro dan tidak berubah.
 
 Play dibuat tahan lambat: browser dibuka dengan kebijakan autoplay
 tanpa klik manual (`--autoplay-policy=no-user-gesture-required`),
-dan makro mencoba play sampai ±80 detik dengan jeda membesar
-(header Lagu yang Disukai → baris lagu pertama → tombol play bar
-bawah), mengecek ulang keadaan sesudah tiap klik agar tidak
-mem-pause yang sudah jalan, menutup banner cookie, dan me-reload
-halaman sekali bila player tidak muncul. Status per profil
-menampilkan ▶ play terkonfirmasi / ⏳ mencoba play / ⚠ gagal play
-+ alasannya, atau ⚠ Spotify belum login.
-
-Syaratnya profil sudah login Spotify Web (Login Manual tidak
-menjalankan makro). Bila belum login, artis/lagu tidak ditemukan,
-atau tombol tidak ditemukan, makro dilewati/dilaporkan dan
-alasannya tampil di kolom Status. Bawaan makro lain OFF
-(Shuffle+Looping bawaan ON seperti di atas).
+dan makro mencoba play sampai ±80 detik dengan jeda membesar,
+mengecek ulang keadaan sesudah tiap klik agar tidak mem-pause yang
+sudah jalan (anti toggle on-off), menutup banner cookie, dan
+me-reload halaman sekali bila player tidak muncul. Tiap tahap makro
+ada batas waktunya, jadi tahap yang macet dicatat lalu makro lanjut
+ke tahap berikutnya. Syaratnya profil sudah login Spotify Web.
 
 ## Ekstensi: suntik dashboard + pasang langsung
 

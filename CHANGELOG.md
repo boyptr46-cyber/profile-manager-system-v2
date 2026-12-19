@@ -5,6 +5,31 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro disederhanakan jadi 3 ceklis + scan ulang per ceklis
+- Makro Spotify sekarang cuma 3 ceklis di semua tempat (🎵 Makro
+  Global, sub menu 🎵 Makro, Edit Profil — tetap sinkron):
+  1. **⏯ Auto Play** (pengganti Non-pause): cek tombol pause/play —
+     tanda pause = lagu jalan, dibiarkan; tanda play = berhenti,
+     ditekan play. Anti toggle on-off tetap. Sesudah clean RAM,
+     Auto Play ini yang memastikan play bila ON.
+  2. **🎤 Follow + Like list lagu**: hanya follow artis + like lagu
+     dari daftar lagu (patokan isi Liked Songs tetap). Daftar
+     kosong = follow saja.
+  3. **🔀 Shuffle + Looping**: dicek 1x saja saat mulai play
+     (patokan tanda pause), plain shuffle + repeat all, tidak
+     dicek watcher berulang lagi.
+- Dihapus: ceklis **Auto play habis clean RAM** dan field **Jumlah
+  lagu per artis (1–10)** beserta like lagu teratas/top-N. RAM
+  guard tetap ada (bukan makro).
+- Tiap ceklis punya tombol **🔄 Scan ulang** manual (popup Makro,
+  Makro Global, Edit Profil): profil berjalan langsung
+  menjalankannya tanpa Stop-Start, status tahap/error jelas,
+  batas waktu tiap tahap tetap. Ceklis yang masih OFF dilewati
+  dengan keterangan (simpan dulu).
+- Migrasi setting lama aman: Non-pause lama → Auto Play, Auto play
+  habis clean RAM lama → Auto Play ON, jumlah lagu per artis lama
+  diabaikan; backup lama tetap bisa di-restore.
+
 ### Makro tidak bengong sesudah follow: tiap tahap ada batas waktu
 - Perbaikan bug makro berhenti di halaman artis sesudah follow dan
   tidak lanjut mencari list lagu. Penyebabnya satu tahap makro
