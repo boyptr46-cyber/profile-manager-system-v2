@@ -5,6 +5,16 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Label negara profil mengikuti IP proxy
+- Sesudah Terapkan proxy berhasil, label negara profil berubah
+  mengikuti negara IP proxy yang dipakai (dinormalisasi,
+  UK/English→GB), termasuk bila proxy beda negara dipasang
+  dengan persetujuan. Badge, grup, filter, dan ringkasan
+  langsung mengikuti; toast menyebut negara barunya.
+- Negara proxy tidak diketahui → label lama tetap. Bahasa,
+  timezone, dan nama profil tidak diubah.
+- SERVER_VERSION 43.
+
 ### Negara "English"/"UK" menyatu jadi GB
 - Profil/proxy yang negaranya tersimpan sebagai nama bahasa
   ("English", "UK", "Inggris", "en-GB") kini dinormalisasi jadi

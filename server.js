@@ -3214,7 +3214,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v) });
-const SERVER_VERSION = 42;
+const SERVER_VERSION = 43;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3960,10 +3960,20 @@ app.post('/api/profiles/proxy', (req, res) => {
     } catch (e) { return true; }
   });
   if (!req.body.direct && !px.length) return res.status(400).json({ error: 'Isi minimal satu proxy' });
+  const countryChanges = [];
   const applyTo = (i, p) => {
     const norm = normalizeProxyFields(p);
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
     if (typeof req.body.requireProxy === 'boolean') list[i].requireProxy = req.body.requireProxy;
+    // Label negara profil mengikuti negara IP proxy yang diterapkan
+    // (dinormalisasi, UK/English -> GB). Negara proxy tak diketahui ->
+    // label lama tetap. Bahasa/timezone/nama profil tidak diubah.
+    const pxCountry = normCountry(p && p.country);
+    if (/^[A-Z]{2}$/.test(pxCountry) && pxCountry !== 'EN') { // 'en' = bahasa, bukan negara
+      const from = normCountry(list[i].country);
+      if (from !== pxCountry) countryChanges.push({ name: list[i].name, from: from || '?', to: pxCountry });
+      list[i].country = pxCountry;
+    }
     delete list[i].lastCheck;
   };
   try {
@@ -3998,7 +4008,7 @@ app.post('/api/profiles/proxy', (req, res) => {
       if (i >= 0) applyTo(i, px[a.proxyIndex]);
     }
     if (result.assignments.length) save(list);
-    res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary });
+    res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges });
   } catch (e) { return res.status(400).json({ error: e.message }); }
 });
 

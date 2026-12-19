@@ -2402,8 +2402,9 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     }
     const skippedN = (r.skipped || []).length;
     $('#dlgProxy').close();
+    const ccLines = (r.countryChanges || []).map((x) => `🌍 ${x.name}: negara ${x.from} → ${x.to} (mengikuti IP proxy)`);
     toast(`✅ ${r.updated} profil terpasang proxy${skippedN ? ` · ${skippedN} dilewati` : ''}.\n`
-      + [...sumLines(r), ...skipLines(r)].join('\n'), skippedN ? 12000 : 7000, skippedN > 0);
+      + [...sumLines(r), ...ccLines, ...skipLines(r)].join('\n'), skippedN ? 12000 : 7000, skippedN > 0);
     refresh();
   } catch (e) {
     pxStatus('❌ ' + e.message, 'err');
