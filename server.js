@@ -137,6 +137,14 @@ const save = (list) => {
     if (p.macroAutoPlayRam) p.macroNonPause = true;
     delete p.macroAutoPlayRam;
     delete p.macroSongsPerArtist;
+    // Random buka+tutup lama -> satu Random (union range), field lama dibersihkan.
+    if (p.randomMin === undefined && p.randomMax === undefined) {
+      const los=[p.randomOpenMin,p.randomCloseMin].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+      const his=[p.randomOpenMax,p.randomCloseMax].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+      p.randomMin = los.length ? Math.min(...los) : 0;
+      p.randomMax = his.length ? Math.max(...his) : 0;
+    }
+    delete p.randomOpenMin; delete p.randomOpenMax; delete p.randomCloseMin; delete p.randomCloseMax;
   }
   rotateDbBackup();
   writeFileAtomic(DB_FILE, JSON.stringify(mapSecrets(list, encryptValue), null, 2));
@@ -244,7 +252,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'connectionMode', 'hadProxy', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroFollowGlobal', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroShuffleLoop', 'macroSongTitle', 'macroLikeSongs',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'macroFollowGlobal', 'macroAutoOn', 'macroNonPause', 'macroSearchTitle', 'macroShuffleLoop', 'macroSongTitle', 'macroLikeSongs',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -584,16 +592,25 @@ const normRandomRange = (minV, maxV) => {
 };
 function applyTimerRandomFields(target, body) {
   const merged = { ...target, ...body };
-  const [oLo, oHi] = normRandomRange(merged.randomOpenMin, merged.randomOpenMax);
-  const [cLo, cHi] = normRandomRange(merged.randomCloseMin, merged.randomCloseMax);
-  target.randomOpenMin = oLo; target.randomOpenMax = oHi;
-  target.randomCloseMin = cLo; target.randomCloseMax = cHi;
+  let loV = merged.randomMin, hiV = merged.randomMax;
+  if (loV === undefined && hiV === undefined) { // data lama
+    const los=[merged.randomOpenMin,merged.randomCloseMin].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+    const his=[merged.randomOpenMax,merged.randomCloseMax].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+    loV = los.length ? Math.min(...los) : 0; hiV = his.length ? Math.max(...his) : 0;
+  }
+  const [lo, hi] = normRandomRange(loV, hiV);
+  target.randomMin = lo; target.randomMax = hi;
+  delete target.randomOpenMin; delete target.randomOpenMax; delete target.randomCloseMin; delete target.randomCloseMax;
   return target;
 }
-const randomDelayMinutes = (profile, kind) => {
-  const [lo, hi] = kind === 'open'
-    ? normRandomRange(profile && profile.randomOpenMin, profile && profile.randomOpenMax)
-    : normRandomRange(profile && profile.randomCloseMin, profile && profile.randomCloseMax);
+const randomDelayMinutes = (profile) => {
+  let loV = profile && profile.randomMin, hiV = profile && profile.randomMax;
+  if (loV === undefined && hiV === undefined && profile) {
+    const los=[profile.randomOpenMin,profile.randomCloseMin].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+    const his=[profile.randomOpenMax,profile.randomCloseMax].map(Number).filter((n)=>Number.isFinite(n)&&n>0);
+    loV = los.length ? Math.min(...los) : 0; hiV = his.length ? Math.max(...his) : 0;
+  }
+  const [lo, hi] = normRandomRange(loV, hiV);
   if (hi <= 0) return 0;
   return Math.round((lo + Math.random() * (hi - lo)) * 100) / 100;
 };
@@ -4446,7 +4463,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 58;
+const SERVER_VERSION = 59;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5004,7 +5021,7 @@ const minutes = (v, def) => (Number(v) > 0 ? Number(v) : def) * 60000;
 const normLoops = (v) => Math.max(0, Math.floor(Number(v) || 0));
 function startTimer(p, loop = 1) {
   if (p.timerOn) {
-    const randomDelayMin = randomDelayMinutes(p, 'close');
+    const randomDelayMin = randomDelayMinutes(p);
     timers.set(p.id, {
       phase: 'on',
       until: Date.now() + minutes(p.onMinutes, 600) + randomDelayMin * 60000,
@@ -5037,7 +5054,7 @@ async function timerTick() {
           timers.delete(id);
         } else {
           t.phase = 'off';
-          t.randomDelayMin = randomDelayMinutes(p, 'open');
+          t.randomDelayMin = randomDelayMinutes(p);
           t.until = Date.now() + minutes(p.offMinutes, 300) + t.randomDelayMin * 60000;
           t.maxLoops = maxLoops;
         }
@@ -5227,7 +5244,7 @@ app.post('/api/profiles/timer', (req, res) => {
     if (ramState.get(p.id)?.restarting) continue;
     if (!p.timerOn) timers.delete(p.id);
     else if (running.has(p.id)) startTimer(p, (t && t.loop) || 1); // langsung berlaku
-    else if (t) { const rd = randomDelayMinutes(p, 'open'); timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: p.loopCount }); }
+    else if (t) { const rd = randomDelayMinutes(p); timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: p.loopCount }); }
   }
   res.json({ updated: chosen.length });
 });
@@ -5657,7 +5674,7 @@ app.put('/api/profiles/:id', (req, res) => {
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
   applyMacroFields(patch, patch);
-  if (['randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
+  if (['randomMin','randomMax','randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
   if (patch.proxyPassword === '••••••') patch.proxyPassword = list[i].proxyPassword || '';
   if ('proxyServer' in patch || 'proxyUsername' in patch || 'proxyPassword' in patch || 'proxyProtocol' in patch) {
     try {
@@ -6103,7 +6120,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       proxyBlockState.set(id, { at: Date.now(), reason: deadProxy.get(id) });
       continue;
     }
-    const delayMin = randomDelayMinutes(prof, action === 'start' ? 'open' : 'close');
+    const delayMin = randomDelayMinutes(prof);
     const entry = { action, delayMin, until: Date.now() + delayMin * 60000, token: crypto.randomUUID() };
     pendingActions.set(id, entry);
     scheduled.push({ id, name: prof.name, delayMin, until: entry.until, token: entry.token });
@@ -6439,7 +6456,7 @@ function mergeRestoreProfile(existing, incoming) {
   const timerSet = (p) => !!(p.timerOn || Number(p.onMinutes) > 0 || Number(p.offMinutes) > 0);
   if (!timerSet(existing) && timerSet(incoming)) {
     for (const k of ['timerOn', 'onMinutes', 'offMinutes', 'loopCount',
-      'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax']) {
+      'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax']) {
       if (incoming[k] !== undefined) { existing[k] = incoming[k]; }
     }
     filledFields.push('timer');

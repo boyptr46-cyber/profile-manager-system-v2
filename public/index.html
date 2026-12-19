@@ -552,11 +552,8 @@
           <label>Nyala (menit)<input name="onMinutes" type="number" min="1" value="600"></label>
           <label>Jeda (menit)<input name="offMinutes" type="number" min="1" value="300"></label>
           <label class="full">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input name="loopCount" type="number" min="0" value="0"></label>
-          <label>🎲 Random buka dari (menit)<input name="randomOpenMin" type="number" min="0" max="1440" step="0.1" value="0"></label>
-          <label>🎲 Random buka sampai (menit)<input name="randomOpenMax" type="number" min="0" max="1440" step="0.1" value="0"></label>
-          <label>🎲 Random tutup dari (menit)<input name="randomCloseMin" type="number" min="0" max="1440" step="0.1" value="0"></label>
-          <label>🎲 Random tutup sampai (menit)<input name="randomCloseMax" type="number" min="0" max="1440" step="0.1" value="0"></label>
-          <div class="note full">Jeda acak dalam <b>menit</b> (boleh desimal, mis. 0.5; 0–0 = mati) ditambahkan ke timer: profil nyala lagi sesudah Jeda + acak buka, dan ditutup sesudah Nyala + acak tutup — tiap profil dapat angka acak sendiri, jadi buka/tutup tidak serentak. Range yang sama dipakai Start/Stop <b>massal</b> sebagai jeda sebelum aksi. Start/Stop manual satu profil tetap langsung (sekaligus membatalkan jeda massal yang pending).</div>
+          <label>🎲 Random dari (menit)<input name="randomMin" type="number" min="0" max="1440" step="0.1" value="0"></label>
+          <label>🎲 Random sampai (menit)<input name="randomMax" type="number" min="0" max="1440" step="0.1" value="0"></label>
           <h3>🧠 Monitor RAM &amp; Auto-Restart</h3>
           <label>Auto-restart bila RAM membengkak
             <select name="ramGuard">
@@ -715,27 +712,35 @@ function askConfirm(msg) {
     document.body.appendChild(d); d.showModal();
   });
 }
+const timerRandomOf = (p) => {
+  if (!p) return [0, 0];
+  if (p.randomMin !== undefined || p.randomMax !== undefined) return [Number(p.randomMin) || 0, Number(p.randomMax) || 0];
+  const los = [p.randomOpenMin, p.randomCloseMin].map(Number).filter((n) => n > 0);
+  const his = [p.randomOpenMax, p.randomCloseMax].map(Number).filter((n) => n > 0);
+  return [los.length ? Math.min(...los) : 0, his.length ? Math.max(...his) : 0];
+};
 function timerDlg(ids) {
-  const p = ids.length === 1 ? profiles.find((x) => x.id === ids[0]) : null;
+  const sel = profiles.filter((x) => ids.includes(x.id));
+  const p = sel.length === 1 ? sel[0] : null;
+  const common = (fn) => { const vs = sel.map(fn); return vs.length && vs.every((v) => v === vs[0]) ? vs[0] : null; };
+  const cOn = common((x) => !!x.timerOn), cOnM = common((x) => Number(x.onMinutes) || 600),
+    cOffM = common((x) => Number(x.offMinutes) || 300), cLoop = common((x) => Number(x.loopCount) || 0),
+    cRMin = common((x) => timerRandomOf(x)[0]), cRMax = common((x) => timerRandomOf(x)[1]);
+  const mixed = [cOn, cOnM, cOffM, cLoop, cRMin, cRMax].some((v) => v === null);
   const d = document.createElement('dialog');
   d.style.width = '420px';
   d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">⏱ Timer — ${p ? esc(p.name) : ids.length + ' profil'}</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></span></div>
-    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${!p || p.timerOn ? 'checked' : ''}> Aktifkan timer</label>
+    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" ${cOn ? 'checked' : ''}> Aktifkan timer</label>
     <div style="display:flex;gap:8px;margin-top:10px">
-      <label style="width:50%">Nyala (menit)<input type="number" min="1" value="${esc((p && p.onMinutes) || 600)}"></label>
-      <label style="width:50%">Jeda (menit)<input type="number" min="1" value="${esc((p && p.offMinutes) || 300)}"></label>
+      <label style="width:50%">Nyala (menit)<input type="number" min="1" value="${esc(cOnM === null ? 600 : cOnM)}"></label>
+      <label style="width:50%">Jeda (menit)<input type="number" min="1" value="${esc(cOffM === null ? 300 : cOffM)}"></label>
     </div>
-    <label style="margin-top:10px">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input type="number" min="0" value="${esc((p && p.loopCount) || 0)}"></label>
+    <label style="margin-top:10px">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input type="number" min="0" value="${esc(cLoop === null ? 0 : cLoop)}"></label>
     <div style="display:flex;gap:8px;margin-top:10px">
-      <label style="width:50%">🎲 Random buka dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomOpenMin) || 0)}"></label>
-      <label style="width:50%">🎲 Random buka sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomOpenMax) || 0)}"></label>
-    </div>
-    <div style="display:flex;gap:8px;margin-top:10px">
-      <label style="width:50%">🎲 Random tutup dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMin) || 0)}"></label>
-      <label style="width:50%">🎲 Random tutup sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc((p && p.randomCloseMax) || 0)}"></label>
-    </div>
-    <div class="note" style="margin-top:8px"><b>Nyala</b> = play berapa menit, <b>Jeda</b> = mati berapa menit, lalu berulang. Contoh play 12 jam mati 3 jam: Nyala 720, Jeda 180. Random = tambahan acak per profil biar tidak buka/tutup serentak (0–0 = mati).</div>`;
-  const [on, onM, offM, loops, rOpenMin, rOpenMax, rCloseMin, rCloseMax] = d.querySelectorAll('input');
+      <label style="width:50%">🎲 Random dari (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc(cRMin === null ? 0 : cRMin)}"></label>
+      <label style="width:50%">🎲 Random sampai (menit)<input type="number" min="0" max="1440" step="0.1" value="${esc(cRMax === null ? 0 : cRMax)}"></label>
+    </div>${mixed ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda</div>' : ''}`;
+  const [on, onM, offM, loops, rMin, rMax] = d.querySelectorAll('input');
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const v = e.target.dataset.v;
@@ -743,7 +748,7 @@ function timerDlg(ids) {
     close();
     if (v !== '1') return;
     try {
-      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value, randomOpenMin: rOpenMin.value, randomOpenMax: rOpenMax.value, randomCloseMin: rCloseMin.value, randomCloseMax: rCloseMax.value });
+      await api('/api/profiles/timer', 'POST', { ids, timerOn: on.checked, onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value, randomMin: rMin.value, randomMax: rMax.value });
       toast(on.checked ? '✅ Timer disimpan. Profil yang belum jalan: klik Start.' : '✅ Timer dimatikan.');
     } catch (err) { alert(err.message); }
     refresh();
@@ -817,7 +822,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomOpenMin: 0, randomOpenMax: 0, randomCloseMin: 0, randomCloseMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroShuffleLoop: true, macroSongTitle: '', macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomMin: 0, randomMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroShuffleLoop: true, macroSongTitle: '', macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1118,6 +1123,7 @@ let activeCountry = localStorage.getItem('pm-country-filter') || 'ALL';
 let pendingCountry = null;
 
 function setCountryFilter(code) {
+  if (code !== activeCountry) selected.clear(); // ceklis negara lain tidak ikut aksi massal
   activeCountry = code;
   localStorage.setItem('pm-country-filter', code);
   if (code !== 'ALL') { collapsedGroups.delete(code); saveCollapsed(); }
@@ -1620,7 +1626,7 @@ function manualLoginDlg(id) {
 
 // ---- Aksi massal ----
 document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => {
-  const ids = [...selected], kind = b.dataset.bulk;
+  const ids = visibleProfiles().filter((p) => selected.has(p.id)).map((p) => p.id), kind = b.dataset.bulk;
   if (!ids.length) return;
   try {
     if (kind === 'country') { countryDlg(ids); return; }
@@ -3250,7 +3256,7 @@ async function edit(id) {
     fillCountrySelect(p.country || '');
     for (const el of $('#form').elements) {
       if (!el.name || el.name === 'proxyProtoUi') continue;
-      const v = p[el.name] ?? DEFAULTS[el.name];
+      let v = p[el.name] ?? DEFAULTS[el.name]; if (el.name === 'randomMin') v = timerRandomOf(p)[0]; if (el.name === 'randomMax') v = timerRandomOf(p)[1];
       if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
     }
     fpExtra = pickExtra(p);

@@ -3,6 +3,16 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-20
+
+### Timer per negara + Random tunggal
+- Ganti filter negara melepas ceklis lama; aksi massal hanya kena
+  profil terlihat yang terpilih, tidak bocor ke negara lain.
+- Dialog Timer membuka nilai tersimpan profil terpilih; bila
+  berbeda-beda ditandai.
+- Random buka + Random tutup jadi satu Random dari-sampai untuk
+  buka dan tutup; data lama dimigrasi.
+
 ## 2026-12-19
 
 ### Dialog makro simple, tanpa pembahasan
