@@ -5,6 +5,25 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Makro tidak lagi oprek on-off saat lagu sudah jalan
+- Satu bukti lagu jalan saja cukup untuk makro berhenti mengklik:
+  label Pause (semua bahasa locale profil, mis. Pausa/Pausar),
+  mediaSession playing, progress/posisi bergerak, atau judul tab
+  memuat lagu yang sedang termuat. Label Pause dengan progress
+  beku tidak lagi memicu klik/reload.
+- Klik play hanya sesudah paused terkonfirmasi 2 bacaan konsisten
+  berjarak (player kosong juga 2 bacaan untuk tombol header/baris
+  pertama). Status tidak jelas = tunggu dan baca lagi, tidak klik
+  tebak. Klik dicek ulang atomik di elemen tombol sesaat sebelum
+  klik, jadi label yang berubah jadi Pause tidak ikut terklik.
+- Satu klik per percobaan + cooldown 12 detik sesudah klik sebelum
+  klik berikutnya. Pola play/pause bolak-balik dalam waktu singkat
+  terdeteksi sebagai toggle: makro berhenti mengklik profil itu
+  5 menit dengan status jelas, bukan terus oprek.
+- Shuffle/looping: sudah plain shuffle + repeat all = tidak klik;
+  status mode tidak terbaca (unknown) = tidak klik + cooldown,
+  dihormati di semua jalur termasuk watcher.
+
 ### Privasi IP: pilihan Proxy/Direct eksplisit, backup per negara, restore tidak menimpa
 - Mode koneksi profil kini pilihan eksplisit di Edit Profil:
   **🛡 Proxy** (bawaan, aman) vs **⚠ Direct — IP asli PC/RDP
