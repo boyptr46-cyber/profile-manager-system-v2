@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-19
 
+### Dialog makro simple, tanpa pembahasan
+- Semua teks penjelasan di Makro Global, sub menu Makro, dan tab
+  Makro Edit Profil dihapus: intro, deskripsi di bawah Auto Play /
+  Follow + Like list lagu / Shuffle + Looping, hint Artis dan
+  Daftar lagu, serta catatan simpan di bawah.
+- Yang tersisa simple: judul, tombol Batal/Simpan di atas,
+  Auto ON Makro, 3 ceklis + tombol Scan ulang, label Artis, dan
+  label Daftar lagu untuk di-like dengan textarea-nya. Dialog jadi
+  pendek dan rapi tanpa scroll. Perilaku makro dan sinkronisasi
+  tidak berubah.
+
 ### Play/pause on-off dihentikan keras: satu perintah play per profil
 - Penyebab rebutan yang ditemukan: watcher Auto Play bisa mengklik
   bersamaan dengan alur makro (simpan/scan ulang/clean RAM/login),
