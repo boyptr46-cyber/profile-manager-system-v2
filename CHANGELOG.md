@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Makro jalan di profil berjalan tanpa Stop-Start + ringan di RDP (v67)
+- Antrian makro per profil: perintah Simpan/Sinkron per perintah/
+  scan ulang tidak lagi saling menimpa timer; dedupe per perintah,
+  prioritas Simpan/Sinkron. Maks 3 makro penuh jalan bersamaan,
+  sisanya antre dengan status jelas — RDP CPU tua tidak dihantam
+  semua profil sekaligus.
+- Watcher lebih ringan (3 paralel, profil yang play dicek 10 detik,
+  badge YouTube 15 detik) dan timeout tahap diperpanjang untuk
+  proxy/RDP lambat; evaluate klik/shuffle/YouTube kini berbatas
+  waktu agar makro tidak macet selamanya.
+- Identitas jendela: judul tab [nama profil] bawaan ON, favicon tab
+  berwarna + inisial profil, tombol View menampilkan badge nama
+  profil besar 4 detik. Ikon taskbar Windows tetap ikon Chrome
+  (Chromium tidak mendukung ikon jendela per profil secara andal).
+
+## 2026-12-20
+
 ### Status play dashboard sinkron live tanpa refresh (v66)
 - Badge play Spotify/YouTube/YT Music + login + status makro kini
   diperbarui sendiri tiap 2 detik in-place, tanpa refresh manual,
