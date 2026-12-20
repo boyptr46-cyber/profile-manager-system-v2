@@ -5,6 +5,19 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Sinkron Makro ceklis perintah + cakupan (v70)
+- Tombol per perintah di menu global diganti satu tombol
+  **🔄 Sinkron Makro**: ceklis perintah (⏯ Auto Play /
+  🎤 Follow + Like / 🔀 Shuffle + Looping, bisa lebih dari satu),
+  pilih cakupan (Negara ini / Profil tampil / Profil tercekis /
+  Semua profil, lengkap dengan jumlahnya), lalu pencet **Sinkron**.
+- Negara berisi 7 profil tidak perlu diceklis satu-satu: cakupan
+  Negara ini / Profil tampil langsung mengambil semuanya, ada juga
+  tombol **☑ Pilih semua negara ini**.
+- Field perintah tercekis dari Makro Global ditulis ke profil
+  cakupan saja; profil berjalan antre menjalankannya dengan status
+  antrian terlihat, perintah OFF di Makro Global dilaporkan.
+
 ### Judul tab kembali normal + penjaga shuffle/liked/play (v69)
 - Tanda ▶/⏸ [nama profil] di judul tab dan favicon inisial
   hijau/abu dihapus; tab Spotify normal lagi, ikon speaker Chrome

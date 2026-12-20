@@ -378,12 +378,7 @@
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
-      <span title="Sinkron Makro per perintah: terapkan perintah itu dari Makro Global tersimpan ke semua profil dan jalankan di profil berjalan" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--mut)">🔄 Sinkron
-        <button class="sec" data-macro-sync="auto-play" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan ⏯ Auto Play ke semua profil">⏯ Auto Play</button>
-        <button class="sec" data-macro-sync="follow-like" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan 🎤 Follow + Like ke semua profil">🎤 Follow + Like</button>
-        <button class="sec" data-macro-sync="shuffle" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan 🔀 Shuffle + Looping ke semua profil">🔀 Shuffle</button>
-        <button class="sec" data-macro-sync="all" style="font-size:11px;padding:3px 7px" title="Sinkron semua perintah Makro Global ke semua profil dan jalankan makro">Semua</button>
-      </span>
+      <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -1943,30 +1938,92 @@ async function macroGlobalDlg() {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroGlobalBtn').onclick = () => macroGlobalDlg();
-document.querySelectorAll('[data-macro-sync]').forEach((btn) => {
-  btn.onclick = async () => {
-    const kind = btn.dataset.macroSync, label = btn.textContent;
-    const all = [...document.querySelectorAll('[data-macro-sync]')];
-    all.forEach((b) => { b.disabled = true; });
-    btn.textContent = '⏳ Sinkron…';
-    try {
-      const r = await api('/api/macro-global/sync', 'POST', { kind });
-      macroGlobalCfg = r.global;
-      const name = kind === 'all' ? 'Semua makro' : (MACRO_KIND_LABEL[kind] || label);
-      if (kind !== 'all' && !r.commandOn) {
-        toast(`🔄 ${name} tersinkron ke ${r.total} profil, tapi perintahnya OFF di Makro Global jadi tidak dijalankan.`);
-      } else {
-        const parts = [`${name} tersinkron ke ${r.total} profil`];
-        if (r.live) parts.push(`${r.live} berjalan menjalankannya`);
-        if (kind === 'follow-like' && r.total - r.live > 0) parts.push('yang berhenti jalan saat Start berikutnya');
-        if (r.skippedStopped) parts.push(`${r.skippedStopped} berhenti`);
-        toast(`🔄 ${parts.join(', ')}.`);
-      }
-      refresh();
-    } catch (err) { toastErr(err.message); }
-    finally { all.forEach((b) => { b.disabled = false; }); btn.textContent = label; }
+// Sinkron Makro: ceklis perintah + cakupan, lalu pencet Sinkron.
+// Negara 7 profil tidak perlu diceklis satu-satu: cakupan Negara ini /
+// Profil tampil langsung mengambil semuanya, ada juga tombol
+// "Pilih semua negara ini".
+function macroSyncDlg() {
+  const countryProfiles = activeCountry !== 'ALL'
+    ? (getGroupedProfiles().map.get(activeCountry) || []) : [];
+  const visible = visibleProfiles();
+  const checkedProfiles = profiles.filter((p) => selected.has(p.id));
+  const defScope = countryProfiles.length ? 'country' : (checkedProfiles.length ? 'selected' : 'all');
+  const d = document.createElement('dialog');
+  d.style.width = '420px';
+  const scopeRow = (v, label, n, dis) => `<label style="flex-direction:row;align-items:center;gap:8px;${dis ? 'opacity:.45' : ''}"><input type="radio" name="msScope" value="${v}" ${defScope === v ? 'checked' : ''} ${dis ? 'disabled' : ''}> ${label} <span class="mut">(${n} profil)</span></label>`;
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <b style="font-size:15px">🔄 Sinkron Makro</b>
+      <span style="display:flex;gap:6px"><button type="button" class="sec" data-v="0" style="padding:6px 12px">Batal</button><button type="button" data-v="1" id="msGo" style="padding:6px 14px">Sinkron</button></span>
+    </div>
+    <div class="mut" style="font-size:12px;margin-bottom:4px">Perintah</div>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="msAutoPlay" checked> ⏯ Auto Play</label>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="msFollowLike" checked> 🎤 Follow + Like list lagu</label>
+    <label style="flex-direction:row;align-items:center;gap:8px;margin-bottom:10px"><input type="checkbox" id="msShuffle" checked> 🔀 Shuffle + Looping</label>
+    <div class="mut" style="font-size:12px;margin-bottom:4px">Cakupan</div>
+    ${scopeRow('country', 'Negara ini' + (activeCountry !== 'ALL' ? ' — ' + esc(countryName(activeCountry)) : ''), countryProfiles.length, !countryProfiles.length)}
+    ${scopeRow('visible', 'Profil tampil', visible.length, !visible.length)}
+    <span id="msSelRow">${scopeRow('selected', 'Profil tercekis', checkedProfiles.length, !checkedProfiles.length)}</span>
+    ${scopeRow('all', 'Semua profil', profiles.length, !profiles.length)}
+    ${countryProfiles.length ? `<button type="button" class="sec" id="msPickCountry" style="margin-top:10px">☑ Pilih semua negara ini (${countryProfiles.length})</button>` : ''}
+    <div id="msStatus" class="mut" style="font-size:12px;margin-top:10px"></div>`;
+  const close = () => { d.close(); d.remove(); };
+  const kindsOf = () => [
+    ...(d.querySelector('#msAutoPlay').checked ? ['auto-play'] : []),
+    ...(d.querySelector('#msFollowLike').checked ? ['follow-like'] : []),
+    ...(d.querySelector('#msShuffle').checked ? ['shuffle'] : []),
+  ];
+  const scopeOf = () => (d.querySelector('input[name="msScope"]:checked') || {}).value || 'all';
+  const idsOfScope = () => {
+    const sc = scopeOf();
+    if (sc === 'country') return countryProfiles.map((p) => p.id);
+    if (sc === 'visible') return visible.map((p) => p.id);
+    if (sc === 'selected') return profiles.filter((p) => selected.has(p.id)).map((p) => p.id);
+    return null; // semua
   };
-});
+  const syncBtn = () => {
+    const ids = idsOfScope();
+    d.querySelector('#msGo').disabled = !kindsOf().length || (ids !== null && !ids.length);
+    d.querySelector('#msStatus').textContent = kindsOf().length
+      ? `${kindsOf().map((k) => MACRO_KIND_LABEL[k]).join(' + ')} → ${ids === null ? profiles.length : ids.length} profil`
+      : 'Ceklis minimal satu perintah.';
+  };
+  d.querySelectorAll('input').forEach((i) => { i.onchange = syncBtn; });
+  const pick = d.querySelector('#msPickCountry');
+  if (pick) pick.onclick = () => {
+    selected.clear();
+    countryProfiles.forEach((p) => selected.add(p.id));
+    updateSel(); refresh();
+    const selRadio = d.querySelector('input[name="msScope"][value="selected"]');
+    selRadio.disabled = false; selRadio.checked = true;
+    d.querySelector('#msSelRow').innerHTML = scopeRow('selected', 'Profil tercekis', countryProfiles.length, false);
+    const r2 = d.querySelector('input[name="msScope"][value="selected"]');
+    r2.checked = true; r2.onchange = syncBtn;
+    syncBtn();
+  };
+  syncBtn();
+  d.onclick = async (e) => {
+    const v = e.target.dataset && e.target.dataset.v;
+    if (v == null) return;
+    if (v === '0') { close(); return; }
+    const kinds = kindsOf(), ids = idsOfScope(), go = d.querySelector('#msGo');
+    go.disabled = true; go.textContent = '⏳ Sinkron…';
+    try {
+      const r = await api('/api/macro-global/sync', 'POST', { kinds, ids, scope: scopeOf() });
+      macroGlobalCfg = r.global;
+      close();
+      const names = kinds.map((k) => MACRO_KIND_LABEL[k]).join(' + ');
+      const parts = [`${names} tersinkron ke ${r.total} profil`];
+      if (r.live) parts.push(`${r.live} berjalan antre menjalankannya`);
+      if (r.skippedStopped) parts.push(`${r.skippedStopped} berhenti`);
+      if (r.offKinds && r.offKinds.length) parts.push(`${r.offKinds.map((k) => MACRO_KIND_LABEL[k]).join(', ')} OFF di Makro Global, tidak dijalankan`);
+      toast(`🔄 ${parts.join(', ')}.`);
+      refresh();
+    } catch (err) { toastErr(err.message); go.disabled = false; go.textContent = 'Sinkron'; }
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
+$('#macroSyncBtn').onclick = () => macroSyncDlg();
 function macroInfo(p) {
   // Baris profil ringkas: info makro normal (ringkasan, artis, play
   // terkonfirmasi, Auto Play) tidak ditampilkan. Hanya masalah yang
