@@ -5,6 +5,34 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Judul tab kembali normal + penjaga shuffle/liked/play (v69)
+- Tanda ▶/⏸ [nama profil] di judul tab dan favicon inisial
+  hijau/abu dihapus; tab Spotify normal lagi, ikon speaker Chrome
+  jadi penanda jalan/tidak. Antrian makro maks 3 paralel, watcher
+  ringan, timeout RDP, dan badge nama profil tombol View tetap.
+- Penjaga konteks: lagu play di luar daftar like (Smart Shuffle/
+  rekomendasi keluar) ditarik kembali meniru alur manual — ke artis
+  daftar dulu (follow tetap), lalu Liked Songs, play dari sana,
+  shuffle biasa + repeat all. Lagu benar tidak diganggu, cooldown
+  5 menit. Repeat mati/repeat-one dan shuffle smart/off dicek
+  berkala (60 dtk) dan dinyalakan lagi tanpa klik berulang.
+- Tahap artis timeout keras (cari 45 dtk, follow 20 dtk per artis):
+  stuck = dilewati, lanjut Liked Songs/list lagu/play, status tahap
+  jelas. Daftar lagu hanya ditandai selesai sesudah verifikasi
+  ulang Liked Songs lengkap; yang kurang dicari+like+cek ulang,
+  status per lagu kurang. Akhir alur selalu verifikasi progress
+  bergerak dari Liked Songs (3 putaran, anti-toggle) dan tahap
+  Shuffle + Looping selalu dijalankan+diverifikasi sesudah play,
+  gagal = coba lagi terbatas + status jelas. Parser status
+  shuffle/repeat diperbaiki (aria-pressed/label semua bahasa/warna
+  hijau/badge 1, sinyal bertentangan = ragu): sudah shuffle biasa
+  + repeat all (termasuk dinyalakan manual) tidak diklik sama
+  sekali, dibaca ulang sesaat sebelum klik. Status antrian terlihat
+  per profil (antre nomor berapa, perintah + tahap apa, antre
+  berikutnya, selesai/gagal), perintah manual/Sinkron prioritas,
+  perintah tidak hilang dan tidak menunggu tanpa status; maks 3
+  makro paralel tetap agar RDP ringan.
+
 ### Status play di judul tab (v68)
 - Judul tab: ▶ [nama profil] lagu... bila jalan, ⏸ [nama profil]
   bila belum jalan/off, berubah live tiap 2 detik. Favicon tab

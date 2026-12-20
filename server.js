@@ -417,6 +417,38 @@ function splitLikedSongs(wanted, rows) {
   }
   return { present, missing };
 }
+// Penjaga konteks shuffle: lagu yang sedang play harus dari daftar
+// like. Smart Shuffle/rekomendasi/autoplay bisa menyisipkan lagu luar;
+// lagu benar tidak diganggu. Vonis "keluar" butuh 2 bacaan lagu luar
+// yang sama berjarak >=8 detik (watcher profil play cek tiap ~10 dtk)
+// agar transisi lagu/iklan tidak memicu tarik-kembali. Cooldown
+// tarik-kembali 5 menit per profil agar tidak oprek berulang di RDP.
+const CONTEXT_PULL_COOLDOWN_MS = 5 * 60 * 1000;
+function trackInLikeList(likeSongs, title, artists) {
+  if (!title || !Array.isArray(likeSongs) || !likeSongs.length) return false;
+  const row = { title, artists: Array.isArray(artists) ? artists : [] };
+  return likeSongs.some((song) => likedRowMatchesSong(song, row));
+}
+function observeContextGuard(st, cfg, state, now = Date.now()) {
+  const reset = () => { st.contextOutsideKey = ''; st.contextOutsideHits = 0; st.contextOutsideSince = 0; };
+  if (!cfg || !cfg.shuffleLoop || !cfg.likeSongs || !cfg.likeSongs.length
+    || !state || !state.evidencePlaying || state.adPlaying || !state.currentTitle) {
+    reset(); return { action: 'none', outside: false };
+  }
+  if (trackInLikeList(cfg.likeSongs, state.currentTitle, state.currentArtists)) {
+    reset(); return { action: 'none', outside: false };
+  }
+  const key = normMatchKey(state.currentTitle) + '|'
+    + (state.currentArtists || []).map(normMatchKey).join(',');
+  if (st.contextOutsideKey !== key) {
+    st.contextOutsideKey = key; st.contextOutsideHits = 1; st.contextOutsideSince = now;
+  } else st.contextOutsideHits++;
+  if (st.contextOutsideHits < 2 || now - st.contextOutsideSince < 8000) {
+    return { action: 'wait', outside: true, key };
+  }
+  if (now < (st.contextPullCooldownUntil || 0)) return { action: 'cooldown', outside: true, key };
+  return { action: 'pull', outside: true, key };
+}
 // Bentuk tersimpan pengaturan makro (field macro* yang sama di profil
 // maupun makro global), ternormalisasi.
 const macroFieldsOf = (src) => ({
@@ -629,7 +661,7 @@ const randomDelayMinutes = (profile) => {
 const macroState = new Map(); // id -> { busy, pendingReason, timer, lastPlayClickAt, lastAction, lastError, lastAt, playing, playStatus, initialEnsureFor }
 const macroStateOf = (id) => {
   let st = macroState.get(id);
-  if (!st) { st = { busy: false, pendingReason: '', pendingOpts: null, shuffleEnsuredFor: 0, timer: null, timerReason: '', lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '', playClickInFlight: false, ensurePlayActive: false, playClickTimes: [], playBudgetResetAt: 0, queue: [], lastWatcherSpotifyAt: 0 }; macroState.set(id, st); }
+  if (!st) { st = { busy: false, pendingReason: '', pendingOpts: null, shuffleEnsuredFor: 0, timer: null, timerReason: '', lastPlayClickAt: 0, lastAction: '', lastError: '', lastAt: 0, playing: null, playStatus: '', initialEnsureFor: 0, loginSeen: null, loginStableSince: 0, loginAttempts: 0, loginRetryAfter: 0, lastLoginCheckAt: 0, loginOutHits: 0, loginOutSince: 0, playObs: null, pausedHits: 0, pausedSince: 0, noTrackHits: 0, noTrackSince: 0, playClickCooldownUntil: 0, playToggleCooldownUntil: 0, playTransitions: [], lastPlayVerdict: '', playClickInFlight: false, ensurePlayActive: false, playClickTimes: [], playBudgetResetAt: 0, queue: [], lastWatcherSpotifyAt: 0, contextOutsideKey: '', contextOutsideHits: 0, contextOutsideSince: 0, contextPullCooldownUntil: 0, lastModeGuardAt: 0 }; macroState.set(id, st); }
   return st;
 };
 const ramStateOf = (id) => {
@@ -1113,65 +1145,7 @@ function fpMain(cfg) {
       patchRectProto(window.Range && Range.prototype);
     } catch (e) {}
   }
-  if (cfg.titlePrefix && cfg.name && window === window.top) {
-    // Judul tab: ▶ [nama profil] lagu... = jalan, ⏸ [nama profil] =
-    // belum jalan/off. Favicon tab inisial profil: hijau = jalan,
-    // abu = off. Ikon taskbar Windows tetap ikon Chrome (dari exe,
-    // Chromium tidak mendukung ikon jendela per profil secara andal).
-    let h = 0; for (const c of String(cfg.name)) h = (h * 31 + c.charCodeAt(0)) % 360;
-    const initials = String(cfg.name).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ')
-      .map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
-    const iconFor = (playing) => 'data:image/svg+xml,' + encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-      + '<rect width="64" height="64" rx="14" fill="' + (playing ? '#1a9e4b' : 'hsl(' + h + ',25%,42%)') + '"/>'
-      + '<text x="32" y="42" font-family="Arial,sans-serif" font-size="26" font-weight="700" fill="#fff" text-anchor="middle">'
-      + initials + '</text></svg>');
-    const isPlaying = () => {
-      try {
-        if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') return true;
-        const v = document.querySelector('video');
-        if (v && !v.paused && !v.ended && v.readyState > 2) return true;
-        const btn = document.querySelector('[data-testid="control-button-playpause"]');
-        const label = btn ? String(btn.getAttribute('aria-label') || btn.title || '') : '';
-        return /^(pause|jeda|pausa|pausar|pauze|anhalten|pausieren|mettre en pause)\b/i.test(label);
-      } catch (e) { return false; }
-    };
-    let fixing = false, lastFix = 0, fixTimer = null;
-    const fix = () => {
-      if (fixing) return;
-      const now = Date.now();
-      if (now - lastFix < 700) { if (!fixTimer) fixTimer = setTimeout(() => { fixTimer = null; fix(); }, 700); return; }
-      lastFix = now; fixing = true;
-      try {
-        const playing = isPlaying();
-        const pre = (playing ? '\u25B6 [' : '\u23F8 [') + cfg.name + '] ';
-        const base = String(document.title || '')
-          .replace(/^[\u25B6\u23F8\u23F9]\s*\[[^\]]+\]\s*/, '')
-          .replace(/^\[[^\]]+\]\s*/, '');
-        const want = pre + base;
-        if (document.title !== want) document.title = want;
-        const head = document.head || document.documentElement;
-        let link = head.querySelector('link[data-pm-profile-icon]');
-        if (!link) {
-          link = document.createElement('link');
-          link.rel = 'icon'; link.type = 'image/svg+xml';
-          link.setAttribute('data-pm-profile-icon', '1');
-          head.appendChild(link);
-        }
-        const href = iconFor(playing);
-        if (link.getAttribute('href') !== href) link.setAttribute('href', href);
-      } catch (e) {}
-      fixing = false;
-    };
-    const go = () => {
-      fix();
-      new MutationObserver(fix).observe(document.head || document.documentElement,
-        { subtree: true, childList: true, characterData: true });
-      setInterval(fix, 2000); // status play berubah tanpa mutasi judul
-    };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
-  }
-  // WebGL:  // WebGL: vendor/renderer + parameter mengikuti kelas GPU yang diakui
+  // WebGL: vendor/renderer + parameter mengikuti kelas GPU yang diakui
   if (cfg.webglVendor || cfg.webglRenderer) {
     const hi = cfg.gpuClass === 'high';
     const mid = cfg.gpuClass === 'mid';
@@ -1363,8 +1337,6 @@ function fingerprintScript(p) {
     dpr: isMob ? (Number(p.deviceScaleFactor) || 0) : 1,
     winW: Number(p.winWidth) || 0,
     winH: Number(p.winHeight) || 0,
-    titlePrefix: p.titlePrefix !== false,
-    name: p.name || '',
     videoInputs: p.videoInputs != null ? Number(p.videoInputs) || 0 : null,
     audioInputs: p.audioInputs != null ? Number(p.audioInputs) || 0 : null,
     audioOutputs: p.audioOutputs != null ? Number(p.audioOutputs) || 0 : null,
@@ -2363,8 +2335,11 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
   const prevSec = prev ? parsePlaybackSeconds(prev.positionText) : null;
   const curSec = parsePlaybackSeconds(s.positionText);
   const positionMoved = !!(freshPrev && prevSec != null && curSec != null && curSec > prevSec);
-  const evidencePlaying = !!(s.playing || s.mediaState === 'playing'
-    || progressMoved || positionMoved || s.titleHasTrack);
+  // Judul tab memuat lagu BUKAN bukti play: lagu paused pun judulnya
+  // tampil di tab. Bukti jalan hanya label Pause, mediaSession
+  // playing, atau progress/posisi yang benar-benar bergerak.
+  const evidencePlaying = !s.paused && !!(s.playing || s.mediaState === 'playing'
+    || progressMoved || positionMoved);
   let verdict = 'unknown';
   if (evidencePlaying) {
     verdict = 'playing';
@@ -2533,6 +2508,13 @@ async function spotifyPageState(page) {
       const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
       const metaTitle = (navigator.mediaSession && navigator.mediaSession.metadata
         && navigator.mediaSession.metadata.title) || '';
+      const metaArtist = (navigator.mediaSession && navigator.mediaSession.metadata
+        && navigator.mediaSession.metadata.artist) || '';
+      const artistLinks = [...document.querySelectorAll(
+        '[data-testid="context-item-info-artist"] a, [data-testid="now-playing-widget"] a[href*="/artist/"], footer a[href*="/artist/"]')]
+        .map((a) => String(a.textContent || '').trim()).filter(Boolean);
+      const currentArtists = [...new Set(artistLinks.length ? artistLinks
+        : String(metaArtist).split(',').map((s) => s.trim()).filter(Boolean))];
       const prog = document.querySelector('[data-testid="playback-progressbar"] [role="slider"], [data-testid="playback-progressbar"] input, footer [role="slider"][aria-valuenow]');
       const progress = prog ? Number(prog.getAttribute('aria-valuenow') || prog.value) : NaN;
       const posEl = document.querySelector('[data-testid="playback-position"]');
@@ -2598,6 +2580,7 @@ async function spotifyPageState(page) {
         hasPlayer: !!btn,
         playDisabled: !!(btn && (btn.disabled || btn.getAttribute('aria-disabled') === 'true')),
         currentTitle: cur ? String(cur.textContent || '').trim() : String(metaTitle || '').trim(),
+        currentArtists,
         progress: Number.isFinite(progress) ? progress : null,
         positionText: posEl ? String(posEl.textContent || '').trim() : '',
         onAccountsPage: /accounts\.spotify\.com|\/login\b/i.test(location.href),
@@ -2617,7 +2600,7 @@ async function spotifyPageState(page) {
     const loggedIn = classifySpotifyLogin(raw);
     return { ...raw, loggedIn, loggedOut: loggedIn === false };
   } catch (e) {
-    return { url: page.url(), playLabel: '', documentTitle: '', titleHasTrack: false, playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasProfileLink: false, onCollectionPage: false, hasLikedSongsHeading: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false, adPlaying: false, dialogKind: '', hasDialog: false, toastText: '', countryMismatchText: false, playbackErrorText: false, likedEmpty: false, rowCount: 0, hasHeaderPlay: false, durationText: '', visibility: '', hasFocus: null };
+    return { url: page.url(), playLabel: '', documentTitle: '', titleHasTrack: false, playing: false, paused: false, mediaState: 'none', hasPlayer: false, playDisabled: false, currentTitle: '', currentArtists: [], progress: null, positionText: '', loggedOut: false, loggedIn: null, onAccountsPage: /accounts\.spotify\.com/i.test(page.url() || ''), hasLoginButton: false, hasUserWidget: false, hasProfileLink: false, onCollectionPage: false, hasLikedSongsHeading: false, hasConsent: false, pageReady: false, hasSearchInput: false, hasTrackRows: false, adPlaying: false, dialogKind: '', hasDialog: false, toastText: '', countryMismatchText: false, playbackErrorText: false, likedEmpty: false, rowCount: 0, hasHeaderPlay: false, durationText: '', visibility: '', hasFocus: null };
   }
 }
 // Badge akun YouTube / YouTube Music: deteksi HANYA dari tab yang
@@ -2986,23 +2969,60 @@ async function clickSpotifyFirstTrackLocked(page, id) {
 // membedakan smart dulu sebelum kata shuffle/acak biasa, supaya
 // "Disable Smart Shuffle" tidak terbaca shuffle biasa. Fungsi ini
 // murni (tanpa closure) agar bisa dikirim ke page.evaluate dan dites.
-const parseShuffleState = (label, checked, pressed, activeClass) => {
+const parseShuffleState = (label, checked, pressed, activeClass, activeColor) => {
   const text = String(label || '').trim().toLowerCase();
-  const smart = /smart\s*shuffle|acak\s*pintar|shuffle\s*pintar|smart\s*acak/.test(text);
-  const disableVerb = /^(disable|turn off|nonaktifkan|matikan|hentikan)\b/.test(text);
-  const enableVerb = /^(enable|turn on|aktifkan|hidupkan|nyalakan)\b/.test(text);
-  const active = checked === 'true' || pressed === 'true' || !!activeClass;
+  const smart = /smart|pintar|intelligent|inteligente|intelligente/.test(text);
+  // Label = aksi berikutnya (enable/disable) di banyak bahasa,
+  // termasuk bentuk "turn shuffle off", "shuffle enabled", DE/FR/SE.
+  const disableVerb = /^(disable|turn off|nonaktifkan|matikan|hentikan|deaktivieren|ausschalten|désactiver|desactiver|stäng av|stang av|desactivar|disattiva|uitschakelen)\b/.test(text)
+    || /\b(turn|switch|set)\b.*\boff\b/.test(text) || /\boff$/.test(text) && /shuffle|acak/.test(text);
+  const enableVerb = /^(enable|turn on|aktifkan|hidupkan|nyalakan|aktivieren|einschalten|activer|slå på|sla pa|activar|attiva|inschakelen)\b/.test(text)
+    || /\b(turn|switch|set)\b.*\bon\b/.test(text);
+  const enabledWord = /\b(enabled|is on|aktif|aktiviert|activé|active|på|encendido|attivo|aan)\b/.test(text) && !enableVerb;
+  const active = checked === 'true' || pressed === 'true' || !!activeClass || !!activeColor;
   const inactive = checked === 'false' || pressed === 'false';
+  // Sinyal bertentangan (label bilang disable tapi aria bilang mati,
+  // dsb) = ragu -> unknown, makro tidak boleh klik.
+  if (disableVerb && inactive && !active) return 'unknown';
+  if (enableVerb && active && !smart) return 'unknown';
   if (disableVerb) return smart ? 'smart' : 'on';
   if (enableVerb) return smart ? 'on' : 'off';
-  if (active) return smart ? 'smart' : 'on';
+  if (enabledWord || active) return smart ? 'smart' : 'on';
+  if (inactive) return 'off';
+  return 'unknown';
+};
+// Repeat 3-state, label = aksi berikutnya: "Enable repeat" = OFF,
+// "Enable repeat one" = ALL, "Disable repeat" = ONE. Bentuk polos
+// "Repeat"/"Repeat one" + aria-pressed/warna hijau/badge 1 dibaca
+// dari sinyal aktifnya. Ragu/bertentangan = unknown (jangan klik).
+const parseRepeatState = (label, checked, pressed, activeClass, textContent, activeColor) => {
+  const text = String(label || '').trim().toLowerCase();
+  const oneWord = /repeat one|ulangi satu|ulangi lagu ini|einen titel wiederholen|titel wiederholen|répéter (le|un) titre|repeter (le|un) titre|upprepa (en|låten)|repetir una|ripeti (uno|brano)/.test(text);
+  const allWord = /repeat all|ulangi semua|alle wiederholen|répéter tout|upprepa alla|repetir todo/.test(text);
+  const disableVerb = /^(disable|turn off|nonaktifkan|matikan|hentikan|deaktivieren|ausschalten|désactiver|desactiver|stäng av|stang av|desactivar|disattiva|uitschakelen)\b/.test(text)
+    || /\b(turn|switch|set)\b.*\boff\b/.test(text);
+  const enableVerb = /^(enable|turn on|aktifkan|hidupkan|nyalakan|aktivieren|einschalten|activer|slå på|sla pa|activar|attiva|inschakelen)\b/.test(text)
+    || /\b(turn|switch|set)\b.*\bon\b/.test(text);
+  const active = checked === 'true' || pressed === 'true' || !!activeClass || !!activeColor;
+  const inactive = checked === 'false' || pressed === 'false';
+  const badgeOne = String(textContent || '').trim() === '1';
+  if (disableVerb && inactive && !active) return 'unknown';
+  if (disableVerb) return 'one';
+  if (enableVerb && oneWord) return 'all';
+  if (enableVerb && allWord) return 'one';
+  if (enableVerb) return active ? 'unknown' : 'off';
+  if (badgeOne && active) return 'one';
+  if (oneWord && active) return 'one';
+  if (allWord && active) return 'all';
+  if (active) return badgeOne ? 'one' : 'all';
   if (inactive) return 'off';
   return 'unknown';
 };
 async function spotifyPlaybackModes(page) {
   try {
-    const stg = await macroStage(page.evaluate((parseShuffleSrc) => {
-      const parseShuffle = eval('(' + parseShuffleSrc + ')');
+    const stg = await macroStage(page.evaluate((srcs) => {
+      const parseShuffle = eval('(' + srcs.shuffle + ')');
+      const parseRepeat = eval('(' + srcs.repeat + ')');
       const find = (testid, re) => document.querySelector(`[data-testid="${testid}"]`)
         || [...document.querySelectorAll('footer button, [data-testid="now-playing-bar"] button')]
           .find((b) => re.test(String(b.getAttribute('aria-label') || '')));
@@ -3011,24 +3031,23 @@ async function spotifyPlaybackModes(page) {
         checked: btn.getAttribute('aria-checked'),
         pressed: btn.getAttribute('aria-pressed'),
         activeClass: /(^|\s)(active|is-active)(\s|$)/i.test(String(btn.className || '')),
+        activeColor: (() => { try {
+          const c = getComputedStyle(btn).color || '';
+          const svg = btn.querySelector('svg');
+          const f = svg ? (getComputedStyle(svg).fill || '') : '';
+          return /rgb\(\s*(29|30)\s*,\s*(185|215)\s*,\s*(84|96)\s*\)/.test(c + ' ' + f);
+        } catch (e) { return false; } })(),
         text: String(btn.textContent || '').trim(),
         disabled: !!(btn.disabled || btn.getAttribute('aria-disabled') === 'true'),
       } : null;
       const sh = info(find('control-button-shuffle', /shuffle|acak/i));
       const rp = info(find('control-button-repeat', /repeat|ulangi|loop/i));
-      const shuffle = sh ? parseShuffle(sh.label, sh.checked, sh.pressed, sh.activeClass) : 'unknown';
-      let repeat = 'unknown';
-      if (rp) {
-        if (/^(disable|turn off|nonaktifkan|matikan)/i.test(rp.label)) repeat = 'one';
-        else if (/repeat one|ulangi satu|ulangi lagu ini/i.test(rp.label)) repeat = 'all';
-        else if (/^(enable|turn on|aktifkan|hidupkan)/i.test(rp.label)) repeat = 'off';
-        else if (rp.checked === 'true' || rp.pressed === 'true' || rp.activeClass) repeat = rp.text === '1' ? 'one' : 'all';
-        else if (rp.checked === 'false' || rp.pressed === 'false') repeat = 'off';
-      }
+      const shuffle = sh ? parseShuffle(sh.label, sh.checked, sh.pressed, sh.activeClass, sh.activeColor) : 'unknown';
+      const repeat = rp ? parseRepeat(rp.label, rp.checked, rp.pressed, rp.activeClass, rp.text, rp.activeColor) : 'unknown';
       return { shuffle, repeat, shuffleFound: !!sh, repeatFound: !!rp,
-        shuffleLabel: sh ? sh.label : '',
+        shuffleLabel: sh ? sh.label : '', repeatLabel: rp ? rp.label : '',
         shuffleDisabled: !!(sh && sh.disabled), repeatDisabled: !!(rp && rp.disabled) };
-    }, parseShuffleState.toString()), 10000);
+    }, { shuffle: parseShuffleState.toString(), repeat: parseRepeatState.toString() }), 10000);
     if (!stg.ok) throw new Error('cek shuffle timeout');
     return stg.value;
   } catch (e) {
@@ -3051,6 +3070,96 @@ async function clickSpotifyModeButton(page, kind) {
     }, kind), 10000);
     return stg.ok && !!stg.value;
   } catch (e) { return false; }
+}
+// Play dari konteks Liked Songs saat lagu luar sedang jalan (penjaga
+// konteks): klik HANYA tombol Play header/baris pertama di halaman
+// /collection/tracks. Label Pause = konteks Liked Songs yang sedang
+// jalan, tidak diklik (anti toggle). Dicek atomik di halaman dan
+// lagu saat ini dibaca ulang dulu: sudah masuk daftar = batal.
+async function clickSpotifyLikedContextPlay(page, id, cfg) {
+  if (!claimPlayClick(id)) return false;
+  try {
+    await dismissSpotifyOverlays(page);
+    const state = observeSpotifyPlayState(macroStateOf(id), await spotifyPageState(page));
+    if (state.adPlaying || state.loggedOut) return false;
+    if (state.currentTitle && trackInLikeList(cfg.likeSongs, state.currentTitle, state.currentArtists)) return false;
+    const clickedStage = await macroStage(page.evaluate(() => {
+      const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      if (adEl || !/\/collection\/tracks\b/i.test(location.pathname)) return false;
+      const pauseRe = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i;
+      const playRe = /^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i;
+      const header = document.querySelector('main [data-testid="action-bar-row"] button[data-testid="play-button"]')
+        || document.querySelector('main button[data-testid="play-button"]');
+      if (header && !header.disabled && header.getAttribute('aria-disabled') !== 'true') {
+        const label = String(header.getAttribute('aria-label') || header.title || '');
+        if (pauseRe.test(label)) return false; // Liked Songs sudah konteks yang jalan
+        if (playRe.test(label) || !label) { header.click(); return true; }
+      }
+      const row = document.querySelector('main [data-testid="tracklist-row"]');
+      if (row) {
+        for (const el of row.querySelectorAll('button')) {
+          const label = String(el.getAttribute('aria-label') || '');
+          if (pauseRe.test(label)) return false;
+          if (playRe.test(label)) { el.click(); return true; }
+        }
+      }
+      return false;
+    }), 10000);
+    const clicked = clickedStage.ok && !!clickedStage.value;
+    if (clicked) noteMacroPlayClick(macroStateOf(id));
+    return clicked;
+  } catch (e) { return false; } finally { releasePlayClick(id); }
+}
+// Tarik kembali konteks yang keluar daftar like, meniru alur manual
+// user: ke artis dari daftar dulu (follow tetap, tidak unfollow),
+// lalu ke Liked Songs/koleksi, play dari sana, shuffle biasa +
+// repeat all. Gagal di artis tidak menghentikan langkah Liked Songs.
+async function pullBackToLikedSongs(page, id, profile, cfg) {
+  const st = macroStateOf(id);
+  st.contextPullCooldownUntil = Date.now() + CONTEXT_PULL_COOLDOWN_MS;
+  st.contextOutsideKey = ''; st.contextOutsideHits = 0; st.contextOutsideSince = 0;
+  const artist = (cfg.artists || [])[0] || '';
+  if (artist) {
+    macroPlayNote(id, 'retrying', `Penjaga shuffle: lagu keluar daftar like, ke artis "${artist}" dulu…`, '');
+    const openStage = await macroStage(spotifyOpenArtist(page, artist, 30000), 35000);
+    if (openStage.ok && openStage.value === 'ok') {
+      await macroStage(spotifyFollowArtist(page, 15000), 20000).catch(() => {});
+    } else {
+      console.log(`[makro] profil "${profile.name}": penjaga konteks gagal buka artis "${artist}", lanjut Liked Songs.`);
+    }
+  }
+  macroPlayNote(id, 'retrying', 'Penjaga shuffle: menarik kembali ke Liked Songs…', '');
+  await spotifyGoto(page, 'https://open.spotify.com/collection/tracks').catch(() => {});
+  let played = false;
+  for (let attempt = 0; attempt < 3 && running.has(id) && !page.isClosed(); attempt++) {
+    if (attempt) await macroSleep(2500);
+    const before = observeSpotifyPlayState(st, await spotifyPageState(page));
+    if (before.adPlaying) { await macroSleep(5000); continue; }
+    if (before.evidencePlaying
+      && trackInLikeList(cfg.likeSongs, before.currentTitle, before.currentArtists)) { played = true; break; }
+    if (await clickSpotifyLikedContextPlay(page, id, cfg)) {
+      await macroSleep(2500);
+      const after = observeSpotifyPlayState(st, await spotifyPageState(page));
+      st.playing = after.playing;
+      if (after.evidencePlaying
+        && trackInLikeList(cfg.likeSongs, after.currentTitle, after.currentArtists)) { played = true; break; }
+      if (after.evidencePlaying && !after.currentTitle) { played = true; break; }
+    }
+  }
+  const modes = await ensureShuffleLoop(page, id, profile.name)
+    .catch(() => ({ ok: false, shuffle: 'error', repeat: 'error' }));
+  st.shuffleEnsuredFor = (running.get(id) || {}).startedAt || 1;
+  if (played) {
+    macroPlayNote(id, 'playing',
+      'Penjaga shuffle: sudah kembali ke Liked Songs. '
+      + (modes.ok ? 'Shuffle ON, Looping (repeat all) ON.'
+        : `Shuffle=${modes.shuffle}, Looping/repeat=${modes.repeat} (dicek lagi berkala).`), '');
+  } else {
+    macroPlayNote(id, 'retrying',
+      'Penjaga shuffle: belum berhasil menarik ke Liked Songs, dicoba lagi sesudah jeda 5 menit.', '');
+  }
+  console.log(`[makro] profil "${profile.name}": penjaga konteks tarik ke Liked Songs -> played=${played}, shuffle=${modes.shuffle}, repeat=${modes.repeat}.`);
+  return played;
 }
 // Pastikan Shuffle BIASA aktif (bukan Smart Shuffle) dan Repeat =
 // repeat ALL (looping konteks, bukan repeat one). Siklus tombol
@@ -3091,6 +3200,15 @@ async function ensureShuffleLoop(page, id, profileName) {
       break;
     }
     let clicked = false;
+    // Baca ulang sesaat sebelum klik: user bisa saja baru menyalakan
+    // manual — sudah shuffle biasa + repeat all = jangan klik sama
+    // sekali (klik berikutnya justru mematikan).
+    modes = await spotifyPlaybackModes(page);
+    if (modes.shuffle === 'on' && modes.repeat === 'all') break;
+    if (modes.shuffle === 'unknown' || modes.repeat === 'unknown') {
+      st.shuffleCooldownUntil = Date.now() + 60000;
+      break;
+    }
     if ((modes.shuffle === 'off' || modes.shuffle === 'smart')
       && !modes.shuffleDisabled && shuffleClicks < 4) {
       const before = modes.shuffle;
@@ -3108,6 +3226,9 @@ async function ensureShuffleLoop(page, id, profileName) {
     }
     if ((modes.repeat === 'off' || modes.repeat === 'one') && !modes.repeatDisabled
       && modes.shuffle !== 'unknown' && modes.repeat !== 'unknown') {
+      const freshModes = await spotifyPlaybackModes(page);
+      if (freshModes.repeat === 'all' || freshModes.repeat === 'unknown') { modes = freshModes; break; }
+      modes = freshModes;
       const beforeRepeat = modes.repeat;
       if (await clickSpotifyModeButton(page, 'repeat')) {
         clicked = true;
@@ -3134,8 +3255,8 @@ const macroPlayNote = (id, playStatus, action, error) => {
 };
 const normNameKey = (v) => String(v || '').toLowerCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-async function spotifyGoto(page, url) {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+async function spotifyGoto(page, url, timeoutMs = 45000) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: Math.max(3000, timeoutMs) });
   await macroSleep(1600);
   await dismissSpotifyOverlays(page);
 }
@@ -3143,20 +3264,25 @@ async function spotifyGoto(page, url) {
 // khusus artis dulu, fallback pencarian umum. Kartu hasil dipilih yang
 // namanya paling cocok (sama persis > mengandung), bukan asal klik
 // hasil pertama bila ada artis lain yang mirip.
-async function spotifyOpenArtist(page, artist) {
+async function spotifyOpenArtist(page, artist, budgetMs = 45000) {
+  const deadline = Date.now() + budgetMs;
+  const left = () => deadline - Date.now();
   const wanted = normNameKey(artist);
   const routes = [
     'https://open.spotify.com/search/' + encodeURIComponent(artist) + '/artists',
     'https://open.spotify.com/search/' + encodeURIComponent(artist),
   ];
   for (const url of routes) {
-    await spotifyGoto(page, url);
+    if (left() <= 3000) return 'timeout';
+    await spotifyGoto(page, url, left());
+    if (left() <= 0) return 'timeout';
     const state = await spotifyPageState(page);
     if (state.loggedOut) return 'logged-out';
     let href = '';
     for (let attempt = 0; attempt < 4 && !href; attempt++) {
+      if (left() <= 0) return 'timeout';
       if (attempt) await macroSleep(1500);
-      href = await page.evaluate((w) => {
+      const hrefStage = await macroStage(page.evaluate((w) => {
         const norm = (v) => String(v || '').toLowerCase().normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
         let best = '', bestScore = 0;
@@ -3168,20 +3294,24 @@ async function spotifyOpenArtist(page, artist) {
           if (score > bestScore) { bestScore = score; best = a.href; }
         }
         return bestScore ? best : '';
-      }, wanted).catch(() => '');
+      }, wanted), Math.min(8000, Math.max(1000, left())));
+      href = hrefStage.ok ? hrefStage.value : '';
     }
     if (href) {
-      await spotifyGoto(page, href);
+      if (left() <= 3000) return 'timeout';
+      await spotifyGoto(page, href, left());
       if (/\/artist\//.test(new URL(page.url()).pathname)) return 'ok';
     }
   }
-  return 'not-found';
+  return left() <= 0 ? 'timeout' : 'not-found';
 }
 // Follow artis bila belum follow; tidak pernah unfollow. Tombol hanya
 // diklik bila labelnya persis Follow/Ikuti (atau aria-pressed=false
 // dengan label follow); label Following/Mengikuti = sudah follow.
-async function spotifyFollowArtist(page) {
-  const probe = (allowClick = true) => page.evaluate((allowClick) => {
+async function spotifyFollowArtist(page, budgetMs = 20000) {
+  const deadline = Date.now() + budgetMs;
+  const probe = async (allowClick = true) => {
+    const stage = await macroStage(page.evaluate((allowClick) => {
     const main = document.querySelector('main') || document;
     for (const btn of main.querySelectorAll('button')) {
       const label = String(btn.getAttribute('aria-label') || btn.textContent || '')
@@ -3193,8 +3323,11 @@ async function spotifyFollowArtist(page) {
       }
     }
     return 'not-found';
-  }, allowClick).catch(() => 'not-found');
+    }, allowClick), Math.min(8000, Math.max(1000, deadline - Date.now())));
+    return stage.ok ? stage.value : 'not-found';
+  };
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (Date.now() >= deadline) return 'timeout';
     if (attempt) await macroSleep(1500);
     await dismissSpotifyOverlays(page);
     const r = await probe();
@@ -3215,7 +3348,7 @@ async function spotifyFollowArtist(page) {
 const SPOTIFY_SAVED_RE = /(remove from (liked songs|your library)|hapus dari (lagu yang disukai|koleksi)|aus (lieblingssongs|deiner bibliothek) entfernen|retirer (des titres likés|de votre bibliothèque)|ta bort från (gillade låtar|ditt bibliotek)|eliminar de (tus me gusta|tu biblioteca))/i;
 const SPOTIFY_ADD_RE = /(add to liked songs|save to your library|tambahkan ke lagu yang disukai|simpan ke koleksi|zu lieblingssongs hinzufügen|in deiner bibliothek speichern|ajouter aux titres likés|enregistrer dans votre bibliothèque|lägg till i gillade låtar|spara i ditt bibliotek|añadir a tus me gusta|guardar en tu biblioteca)/i;
 async function spotifyRowLikeState(page, rowIndex, allowClick = true) {
-  return page.evaluate(({ idx, savedSrc, addSrc, allowClick }) => {
+  const stage = await macroStage(page.evaluate(({ idx, savedSrc, addSrc, allowClick }) => {
     const savedRe = new RegExp(savedSrc, 'i'), addRe = new RegExp(addSrc, 'i');
     const rows = document.querySelectorAll('main [data-testid="tracklist-row"]');
     const row = rows[idx];
@@ -3226,8 +3359,8 @@ async function spotifyRowLikeState(page, rowIndex, allowClick = true) {
       if (addRe.test(label)) { if (allowClick) btn.click(); return allowClick ? 'clicked' : 'not-saved'; }
     }
     return 'no-button';
-  }, { idx: rowIndex, savedSrc: SPOTIFY_SAVED_RE.source, addSrc: SPOTIFY_ADD_RE.source, allowClick })
-    .catch(() => 'no-button');
+  }, { idx: rowIndex, savedSrc: SPOTIFY_SAVED_RE.source, addSrc: SPOTIFY_ADD_RE.source, allowClick }), 8000);
+  return stage.ok ? stage.value : 'no-button';
 }
 async function spotifyLikeViaMenu(page, rowIndex) {
   // Fallback: menu "..." baris lagu -> item Add to Liked Songs.
@@ -3256,7 +3389,9 @@ async function spotifyLikeViaMenu(page, rowIndex) {
 // tanda baca); bila input menyebut artis, baris yang artisnya tidak
 // cocok dilewati. Tidak pernah unlike. Kembalikan:
 // 'liked' | 'already' | 'not-found' | 'logged-out'
-async function spotifyLikeSpecificSong(page, song) {
+async function spotifyLikeSpecificSong(page, song, budgetMs = 60000) {
+  const deadline = Date.now() + budgetMs;
+  const left = () => deadline - Date.now();
   const query = song.artist ? `${song.title} ${song.artist}` : song.title;
   const routes = [
     'https://open.spotify.com/search/' + encodeURIComponent(query) + '/tracks',
@@ -3265,13 +3400,16 @@ async function spotifyLikeSpecificSong(page, song) {
   const wantedTitle = normNameKey(song.title);
   const wantedArtist = normNameKey(song.artist);
   for (const url of routes) {
-    await spotifyGoto(page, url);
+    if (left() <= 3000) return 'timeout';
+    await spotifyGoto(page, url, left());
+    if (left() <= 0) return 'timeout';
     const state = await spotifyPageState(page);
     if (state.loggedOut && !state.hasPlayer) return 'logged-out';
     let rowIndex = -1;
     for (let attempt = 0; attempt < 4 && rowIndex < 0; attempt++) {
+      if (left() <= 0) return 'timeout';
       if (attempt) await macroSleep(1500);
-      rowIndex = await page.evaluate(({ wt, wa }) => {
+      const rowStage = await macroStage(page.evaluate(({ wt, wa }) => {
         const norm = (v) => String(v || '').toLowerCase().normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
         let best = -1, bestScore = 0;
@@ -3293,7 +3431,8 @@ async function spotifyLikeSpecificSong(page, song) {
           if (score > bestScore) { bestScore = score; best = idx; }
         });
         return best;
-      }, { wt: wantedTitle, wa: wantedArtist }).catch(() => -1);
+      }, { wt: wantedTitle, wa: wantedArtist }), Math.min(8000, Math.max(1000, left())));
+      rowIndex = rowStage.ok ? rowStage.value : -1;
     }
     if (rowIndex < 0) continue;
     const row = page.locator('main [data-testid="tracklist-row"]').nth(rowIndex);
@@ -3304,9 +3443,12 @@ async function spotifyLikeSpecificSong(page, song) {
     if (likeState === 'no-button') likeState = (await spotifyLikeViaMenu(page, rowIndex)) || 'no-button';
     if (likeState === 'already') return 'already';
     if (likeState === 'clicked') {
-      await macroSleep(600);
-      await spotifyRowLikeState(page, rowIndex, false); // verifikasi baca-saja
-      return 'liked';
+      // Verifikasi baca-saja: klik saja belum bukti masuk Liked Songs.
+      for (let v = 0; v < 3; v++) {
+        await macroSleep(800);
+        if (await spotifyRowLikeState(page, rowIndex, false) === 'already') return 'liked';
+      }
+      return 'unverified';
     }
     return 'not-found'; // ketemu tapi tombol like tidak terbaca
   }
@@ -3326,7 +3468,8 @@ async function spotifyLikeSpecificSong(page, song) {
 // termuat): gagal baca TIDAK boleh dianggap kosong.
 async function spotifyReadLikedSongs(page, wanted) {
   await spotifyGoto(page, 'https://open.spotify.com/collection/tracks');
-  const snapshot = () => page.evaluate(() => {
+  const snapshot = async () => {
+    const stage = await macroStage(page.evaluate(() => {
     const main = document.querySelector('main') || document;
     const rows = [...main.querySelectorAll('[data-testid="tracklist-row"]')].map((row) => {
       const titleEl = row.querySelector('a[href*="/track/"]');
@@ -3340,7 +3483,9 @@ async function spotifyReadLikedSongs(page, wanted) {
     const heading = /(liked songs|lagu yang disukai)/i.test(text.slice(0, 2000));
     const emptyText = /(songs you like will live here|find songs you like|lagu yang kamu sukai akan|temukan lagu yang kamu sukai|belum ada lagu)/i.test(text);
     return { rows, heading, emptyText, url: location.href };
-  }).catch(() => null);
+    }), 10000);
+    return stage.ok ? stage.value : null;
+  };
   const collected = new Map();
   let readable = false, empty = false, staleScrolls = 0;
   for (let step = 0; step < 45; step++) {
@@ -3370,7 +3515,7 @@ async function spotifyReadLikedSongs(page, wanted) {
       }
     }
     // Scroll wadah daftar (overlay scrollbars Spotify) / halaman.
-    await page.evaluate(() => {
+    await macroStage(page.evaluate(() => {
       const row = document.querySelector('main [data-testid="tracklist-row"]:last-of-type');
       const scrollers = [
         document.querySelector('main [data-overlayscrollbars-viewport]'),
@@ -3387,7 +3532,7 @@ async function spotifyReadLikedSongs(page, wanted) {
       }
       if (!scrolled && row) row.scrollIntoView({ block: 'end' });
       window.scrollBy(0, Math.max(400, window.innerHeight * 0.9));
-    }).catch(() => {});
+    }), 8000);
     await macroSleep(readable ? 700 : 1500);
   }
   if (readable) return { ok: true, rows: [...collected.values()], empty: !collected.size };
@@ -3595,6 +3740,29 @@ async function ensureSpotifyPlayingLocked(page, id, opts = {}) {
   console.log(`[makro] profil "${opts.profileName || id}": gagal play — ${lastReason}.`);
   return 'not-playing';
 }
+// Verifikasi akhir play: progress/posisi harus benar-benar bergerak
+// (ikon speaker jalan), bukan cuma label Pause/judul tab. Baca dua
+// kali berjarak ~3,5 dtk; iklan = belum terverifikasi (ditunggu
+// jalur ensure/watcher, tidak diklik).
+async function verifyPlayProgress(page, id) {
+  const st = macroStateOf(id);
+  const first = observeSpotifyPlayState(st, await spotifyPageState(page));
+  if (first.adPlaying) return { verified: false, ad: true, state: first };
+  if (!first.evidencePlaying) return { verified: false, ad: false, state: first };
+  await macroSleep(3500);
+  if (page.isClosed()) return { verified: false, ad: false, state: first };
+  const second = observeSpotifyPlayState(st, await spotifyPageState(page));
+  const p1 = parsePlaybackSeconds(first.positionText);
+  const p2 = parsePlaybackSeconds(second.positionText);
+  const moved = (p1 != null && p2 != null && p2 > p1)
+    || (first.progress != null && second.progress != null && second.progress > first.progress);
+  // Posisi tidak terbaca tapi mediaSession+label Pause konsisten =
+  // terverifikasi; posisi terbaca tapi diam = buffering/stuck.
+  const verified = moved || (p1 == null && p2 == null
+    && first.progress == null && second.progress == null
+    && second.evidencePlaying && second.mediaState === 'playing');
+  return { verified, ad: !!second.adPlaying, state: second };
+}
 async function runSpotifyMacroInner(id, reason, opts = {}) {
   const st = macroStateOf(id);
   const profile = load().find((x) => x.id === id);
@@ -3618,26 +3786,29 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
   // sama sudah pernah tuntas (follow/like idempoten).
   const forceSettings = reason === 'settings' || reason === 'rescan';
   // Scan ulang per ceklis: 'auto-play' | 'follow-like' | 'shuffle'.
-  const only = ['auto-play', 'follow-like', 'shuffle'].includes(opts.only) ? opts.only : '';
+  const only = ['auto-play', 'follow-like', 'shuffle', 'context'].includes(opts.only) ? opts.only : '';
   const followLikeContent = cfg.followLike && (cfg.artists.length > 0 || cfg.likeSongs.length > 0);
   const wantArtistFlow = followLikeContent && !fromRam
     && (!only || only === 'follow-like')
     && (forceSettings || listMode || !scanDone);
-  const wantLikedPlay = followLikeContent && !fromRam && only !== 'shuffle';
+  const wantLikedPlay = followLikeContent && !fromRam && only !== 'shuffle' && only !== 'context';
   // Auto Play yang memastikan play (termasuk sesudah clean RAM).
   // Ceklis Follow + Like / Shuffle saja juga butuh play saat mulai
   // (play dari Liked Songs / patokan tanda pause), kecuali habis
   // clean RAM: di sana hanya Auto Play yang menekan play.
-  const shouldEnsurePlay = only === 'follow-like' ? cfg.autoPlay
+  const shouldEnsurePlay = only === 'context' ? false
+    : only === 'follow-like' ? cfg.autoPlay
     : only === 'shuffle' ? cfg.autoPlay
     : only === 'auto-play' ? cfg.autoPlay
     : fromRam ? cfg.autoPlay
     : (cfg.autoPlay || followLikeContent || cfg.shuffleLoop);
-  if (!wantArtistFlow && !wantLikedPlay && !shouldEnsurePlay && only !== 'shuffle') return;
+  if (!wantArtistFlow && !wantLikedPlay && !shouldEnsurePlay && only !== 'shuffle' && only !== 'context') return;
   if (reason === 'settings') macroPlayNote(id, 'running', 'Makro menjalankan perintah setting baru…', '');
   if (reason === 'rescan') {
     const label = { 'auto-play': 'Auto Play', 'follow-like': 'Follow + Like list lagu', shuffle: 'Shuffle + Looping' }[only] || 'makro';
-    macroPlayNote(id, 'running', `Scan ulang ${label} jalan…`, '');
+    macroPlayNote(id, 'running', opts.guard === 'mode'
+      ? 'Penjaga Shuffle + Looping: mengecek shuffle biasa + repeat all…'
+      : `Scan ulang ${label} jalan…`, '');
   }
   try {
     let page = ctx.pages().find((pg) => SPOTIFY_URL_RE.test(pg.url() || ''));
@@ -3687,6 +3858,19 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
     }
     st.playing = initial.playing;
     if (initial.loggedIn === true) { st.loginSeen = true; noteSpotifyLoginFromState(id, initial); }
+    if (only === 'context') {
+      // Penjaga konteks: vonis ulang di sini; sudah benar = jangan paksa.
+      const freshCfg = macroSettings(load().find((x) => x.id === id) || {});
+      if (!freshCfg.autoOn || !freshCfg.shuffleLoop || !freshCfg.likeSongs.length) return;
+      if (initial.adPlaying) return;
+      if (initial.evidencePlaying
+        && trackInLikeList(freshCfg.likeSongs, initial.currentTitle, initial.currentArtists)) {
+        macroPlayNote(id, 'playing', 'Penjaga shuffle: lagu sudah dari daftar like, dibiarkan.', '');
+        return;
+      }
+      await pullBackToLikedSongs(page, id, profile, freshCfg);
+      return;
+    }
     let summary = '';
     if (wantArtistFlow) {
       let followed = 0, alreadyFollow = 0;
@@ -3697,12 +3881,13 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
       for (const artist of ((scanDone && !forceSettings) ? [] : cfg.artists)) {
         if (!running.has(id) || page.isClosed()) return;
         if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
-        macroNote(id, `Makro: membuka artis "${artist}" untuk follow…`, '');
-        const openStage = await macroStage(spotifyOpenArtist(page, artist), 120000);
+        macroNote(id, `Makro tahap artis: mencari/membuka "${artist}" (maks 45 dtk, stuck = dilewati ke Liked Songs)…`, '');
+        const openStage = await macroStage(spotifyOpenArtist(page, artist, 45000), 50000);
         const opened = openStage.ok ? openStage.value : 'error';
-        if (!openStage.ok) {
+        if (!openStage.ok || opened === 'timeout') {
           scanFatal = true;
-          problems.push(`artis "${artist}" ${openStage.timedOut ? 'timeout dibuka' : 'gagal dibuka'}, lanjut tahap berikutnya`);
+          macroNote(id, `Makro tahap artis: "${artist}" stuck/timeout, dilewati — lanjut Liked Songs/list lagu/play…`, '');
+          problems.push(`artis "${artist}" ${openStage.timedOut || opened === 'timeout' ? 'timeout dibuka' : 'gagal dibuka'}, dilewati lanjut Liked Songs`);
           console.log(`[makro] profil "${profile.name}": artis "${artist}" ${openStage.timedOut ? 'timeout' : 'error'} saat dibuka, lanjut.`);
           continue;
         }
@@ -3711,8 +3896,9 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
           macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
           return;
         }
-        if (opened !== 'ok') { scanFatal = true; problems.push(`artis "${artist}" tidak ditemukan`); continue; }
-        const followStage = await macroStage(spotifyFollowArtist(page), 45000);
+        if (opened !== 'ok') { scanFatal = true; problems.push(`artis "${artist}" tidak ditemukan, dilewati lanjut Liked Songs`); continue; }
+        macroNote(id, `Makro tahap artis: follow "${artist}" (maks 20 dtk, stuck = dilewati)…`, '');
+        const followStage = await macroStage(spotifyFollowArtist(page, 20000), 25000);
         const follow = followStage.ok ? followStage.value : 'timeout';
         if (!followStage.ok) {
           // Follow macet/tidak terverifikasi TIDAK boleh menghentikan
@@ -3731,11 +3917,12 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
       // yang belum ada saja; kosong = isi sesuai daftar perintah.
       // Lagu yang sudah ada tidak dicari lagi, lagu ekstra dibiarkan,
       // tidak pernah unlike.
-      let songLiked = 0, songAlready = 0, likedComplete = false;
+      let songLiked = 0, songAlready = 0, likedComplete = false, likedVerified = false;
+      const provenPresent = new Set();
       const songNotFound = [];
       if (listMode) {
         macroNote(id, 'Makro: follow selesai, lanjut cek Liked Songs dan cari list lagu…', '');
-        const likedStage = await macroStage(spotifyReadLikedSongs(page, cfg.likeSongs), 180000);
+        const likedStage = await macroStage(spotifyReadLikedSongs(page, cfg.likeSongs), 120000);
         const likedRead = likedStage.ok ? likedStage.value
           : { ok: false, reason: likedStage.timedOut ? 'timeout membaca Liked Songs' : 'gagal membaca Liked Songs' };
         if (!likedRead.ok && likedRead.reason === 'logged-out') {
@@ -3752,16 +3939,18 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         } else {
           const { present, missing } = splitLikedSongs(cfg.likeSongs, likedRead.rows);
           songAlready = present.length;
+          present.forEach((s) => provenPresent.add(s.label));
           likedComplete = !missing.length;
+          likedVerified = likedComplete; // terbaca langsung di Liked Songs
           console.log(`[makro] profil "${profile.name}": Liked Songs ${likedRead.empty ? 'kosong' : likedRead.rows.length + ' baris terbaca'}; daftar perintah ${cfg.likeSongs.length}: sudah ada ${present.length}, kurang ${missing.length}.`);
           if (missing.length) {
-            macroNote(id, `Melengkapi ${missing.length} lagu yang belum ada di Liked Songs…`, '');
+            macroNote(id, `Makro tahap list lagu: kurang ${missing.length} lagu (${missing.map((s) => s.label).slice(0, 3).join('; ')}${missing.length > 3 ? '…' : ''}), mencari + like satu-satu…`, '');
           }
           for (const song of missing) {
             if (!running.has(id) || page.isClosed()) return;
             if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
             macroNote(id, `Makro: mencari lagu "${song.label}"…`, '');
-            const songStage = await macroStage(spotifyLikeSpecificSong(page, song), 120000);
+            const songStage = await macroStage(spotifyLikeSpecificSong(page, song, 60000), 70000);
             const r = songStage.ok ? songStage.value : 'not-found';
             if (!songStage.ok) {
               scanFatal = true;
@@ -3772,21 +3961,47 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
               macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
               return;
             }
-            if (r === 'liked') songLiked++;
-            else if (r === 'already') songAlready++;
+            if (r === 'liked') { songLiked++; provenPresent.add(song.label); }
+            else if (r === 'already') { songAlready++; provenPresent.add(song.label); }
             else songNotFound.push(song.label);
             console.log(`[makro] profil "${profile.name}": lagu "${song.label}" -> ${r === 'liked' ? 'ketemu, di-like' : r === 'already' ? 'sudah di-like' : 'tidak ketemu'}.`);
+          }
+          if (missing.length) {
+            // Verifikasi akhir: baca ulang Liked Songs, lagu harus
+            // BENAR-BENAR ada di sana. Klik like saja tidak cukup
+            // untuk menandai selesai. Lagu yang terbukti already/
+            // liked-terverifikasi di baris pencarian tetap dihitung
+            // ada (bisa lebih dalam dari jangkauan scroll bacaan).
+            macroNote(id, 'Makro tahap list lagu: verifikasi ulang isi Liked Songs…', '');
+            const verifyStage = await macroStage(spotifyReadLikedSongs(page, cfg.likeSongs), 120000);
+            const verifyRead = verifyStage.ok ? verifyStage.value : { ok: false, reason: 'timeout verifikasi' };
+            if (verifyRead.ok) {
+              const finalMissing = splitLikedSongs(cfg.likeSongs, verifyRead.rows).missing
+                .filter((s) => !provenPresent.has(s.label));
+              likedComplete = !finalMissing.length;
+              likedVerified = likedComplete;
+              songNotFound.length = 0;
+              finalMissing.forEach((s) => songNotFound.push(s.label));
+              if (finalMissing.length) {
+                scanFatal = true;
+                macroNote(id, `Makro tahap list lagu: masih kurang ${finalMissing.length} lagu di Liked Songs (${finalMissing.map((s) => s.label).slice(0, 3).join('; ')}), belum ditandai selesai.`, '');
+              }
+            } else if (cfg.likeSongs.every((s) => provenPresent.has(s.label))) {
+              likedComplete = true; likedVerified = true; songNotFound.length = 0;
+            } else {
+              scanFatal = true;
+              problems.push(`verifikasi Liked Songs gagal (${verifyRead.reason}), belum ditandai selesai`);
+            }
           }
         }
       }
       if (songNotFound.length) {
         problems.push(`lagu tidak ketemu: ${songNotFound.slice(0, 5).join('; ')}${songNotFound.length > 5 ? ` (+${songNotFound.length - 5} lagi)` : ''}`);
       }
-      // Tuntas tanpa gagal fatal = tandai/perbarui selesai persisten
-      // (termasuk Liked Songs terbukti lengkap). Lagu spesifik tidak
-      // ketemu bukan fatal: dicatat di state. Gagal baca Liked Songs
-      // / follow gagal = tidak ditandai, dicoba lagi jalan berikutnya.
-      if (!scanFatal && markMacroDone(id, scanSig, songNotFound)) {
+      // Tandai selesai HANYA bila tanpa gagal fatal dan (mode list)
+      // Liked Songs terverifikasi lengkap. Lagu kurang/tidak ketemu/
+      // gagal baca/verifikasi = tidak ditandai, dicoba lagi berikutnya.
+      if (!scanFatal && !songNotFound.length && (!listMode || likedVerified) && markMacroDone(id, scanSig, songNotFound)) {
         console.log(`[makro] profil "${profile.name}": ${likedComplete ? 'Liked Songs lengkap' : 'scan follow+like selesai'}, ditandai persisten${songNotFound.length ? ` (${songNotFound.length} lagu tidak ketemu dicatat)` : ''}.`);
       }
       summary = ((!scanDone || forceSettings) && cfg.artists.length
@@ -3824,7 +4039,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
     // timeout meninggalkan ensure lama tetap jalan di belakang,
     // lalu jalur berikutnya klik bersamaan (rebutan = on-off).
     // ensure punya deadline sendiri (~80 dtk + iklan).
-    const played = shouldEnsurePlay
+    let played = shouldEnsurePlay
       ? await ensureSpotifyPlaying(page, id, {
         liked: wantLikedPlay,
         fallbackLiked: wantLikedPlay || cfg.followLike,
@@ -3833,30 +4048,76 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
       }).catch(() => 'not-playing')
       : (initial.evidencePlaying ? 'playing' : 'not-playing');
+    // Verifikasi akhir WAJIB: progress harus bergerak. Belum jalan =
+    // tekan play lagi lewat ensure (anti-toggle) terbatas 3 putaran;
+    // tidak selesai sebelum play terverifikasi / gagal tercatat.
+    if (played === 'playing' && running.has(id) && !page.isClosed()) {
+      let verified = false;
+      for (let round = 0; round < 3 && !verified; round++) {
+        macroNote(id, `Makro tahap play: verifikasi progress bergerak dari Liked Songs (putaran ${round + 1}/3)…`, '');
+        const v = await verifyPlayProgress(page, id).catch(() => ({ verified: false, ad: false }));
+        verified = !!v.verified;
+        if (verified || v.ad) break;
+        if (round < 2 && shouldEnsurePlay) {
+          await macroSleep(2000);
+          played = await ensureSpotifyPlaying(page, id, {
+            liked: wantLikedPlay, fallbackLiked: true, prefix,
+            profileName: profile.name,
+            shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
+          }).catch(() => 'not-playing');
+          if (played !== 'playing') break;
+        }
+      }
+      if (!verified) {
+        macroPlayNote(id, 'failed', prefix,
+          'Play belum terverifikasi: progress lagu tidak bergerak sesudah 3 putaran cek. Watcher Auto Play tetap menjaga; tekan scan ulang Auto Play bila tetap diam.');
+        console.log(`[makro] profil "${profile.name}": play TIDAK terverifikasi (progress diam).`);
+        played = 'not-playing';
+      }
+    }
     if (played === 'playing') {
       st.loginSeen = true; st.loginAttempts = 0; st.loginRetryAfter = 0;
-      // Shuffle + Looping dicek 1x saja saat mulai play sesi ini
-      // (patokan tanda pause/playing terkonfirmasi di atas), bukan
-      // watcher berulang. Simpan setting / scan ulang manual boleh
-      // mengecek lagi. Error = status jelas, user scan ulang manual.
+      // Shuffle + Looping SELALU dijalankan + diverifikasi sesudah
+      // play terverifikasi (ensure no-op bila sudah shuffle biasa +
+      // repeat all, jadi tidak klik berulang). Gagal/tidak terbaca =
+      // coba lagi terbatas 3x, lalu jadwalkan ulang sesudah cooldown
+      // (maks 3 jadwal per sesi), status jelas.
       const freshCfg = macroSettings(load().find((x) => x.id === id) || {});
       const sessionKey = ctx.startedAt || 1;
-      const wantShuffleOnce = freshCfg.shuffleLoop
-        && (only === 'shuffle' || forceSettings || st.shuffleEnsuredFor !== sessionKey);
-      if (wantShuffleOnce && running.has(id) && !page.isClosed()) {
+      if (freshCfg.shuffleLoop && running.has(id) && !page.isClosed()) {
+        let modes = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt) await macroSleep(3000);
+          macroNote(id, `Makro tahap Shuffle + Looping: memastikan shuffle biasa (bukan smart) + repeat all (percobaan ${attempt + 1}/3)…`, '');
+          modes = await ensureShuffleLoop(page, id, profile.name)
+            .catch(() => ({ ok: false, shuffle: 'error', repeat: 'error' }));
+          if (modes.ok) break;
+          if (Date.now() < (st.shuffleCooldownUntil || 0)) break; // tunggu cooldown, jangan klik paksa
+        }
         st.shuffleEnsuredFor = sessionKey;
-        const modes = await ensureShuffleLoop(page, id, profile.name)
-          .catch(() => ({ ok: false, shuffle: 'error', repeat: 'error' }));
-        const modeText = modes.ok
-          ? 'Shuffle ON, Looping (repeat all) ON.'
-          : `Shuffle=${modes.shuffle}, Looping/repeat=${modes.repeat} (error/tidak terbaca, play tetap jalan — tekan scan ulang Shuffle + Looping).`;
+        if (modes && modes.ok) {
+          st.modeRetryCount = 0;
+          macroPlayNote(id, 'playing',
+            prefix + 'Musik play terverifikasi (progress bergerak). Shuffle ON, Looping (repeat all) ON.',
+            st.lastError && wantArtistFlow ? st.lastError : '');
+        } else {
+          st.modeRetryCount = (st.modeRetryCount || 0) + 1;
+          const retryNote = st.modeRetryCount <= 3
+            ? ' Dicoba lagi otomatis sesudah jeda.'
+            : ' Tekan scan ulang Shuffle + Looping untuk mencoba lagi.';
+          if (st.modeRetryCount <= 3) {
+            scheduleSpotifyMacro(id, 'rescan', 65000, { only: 'shuffle', guard: 'mode' });
+          }
+          macroPlayNote(id, 'playing',
+            prefix + `Musik play terverifikasi (progress bergerak). Shuffle=${modes ? modes.shuffle : 'error'}, Looping/repeat=${modes ? modes.repeat : 'error'} belum sesuai.${retryNote}`,
+            st.lastError && wantArtistFlow ? st.lastError : '');
+        }
+      } else {
         macroPlayNote(id, 'playing',
-          prefix + 'Musik play terkonfirmasi. ' + modeText,
+          prefix + 'Musik play terverifikasi (progress bergerak).',
           st.lastError && wantArtistFlow ? st.lastError : '');
-      } else if (st.lastError && wantArtistFlow) {
-        macroPlayNote(id, 'playing', st.lastAction, st.lastError);
       }
-      console.log(`[makro] profil "${profile.name}": play (${reason}) ok.`);
+      console.log(`[makro] profil "${profile.name}": play (${reason}) terverifikasi.`);
     } else if (played === 'login-unknown' && reason !== 'login') {
       st.loginSeen = false; st.loginStableSince = 0;
       scheduleSpotifyMacro(id, 'start', 60000);
@@ -3888,10 +4149,35 @@ let macroRunningCount = 0;
 const macroSlotWaiters = [];
 const macroPriority = (reason) => reason === 'settings' || reason === 'rescan' ? 0
   : reason === 'login' ? 1 : 2;
-function acquireMacroSlot(reason) {
+const macroCommandLabel = (reason, opts = {}) => {
+  const only = (opts && opts.only) || '';
+  if (only === 'context' || reason === 'context') return 'Penjaga konteks (tarik ke Liked Songs)';
+  if (only === 'auto-play') return 'Auto Play';
+  if (only === 'follow-like') return 'Follow + Like list lagu';
+  if (only === 'shuffle') return opts.guard === 'mode' ? 'Penjaga Shuffle + Looping' : 'Shuffle + Looping';
+  return { settings: 'Simpan/Sinkron makro', rescan: 'Scan ulang makro', login: 'Makro sesudah login',
+    start: 'Makro awal Start', 'ram-refresh': 'Auto Play habis clean RAM',
+    'ram-restart': 'Auto Play habis clean RAM' }[reason] || 'Makro';
+};
+// Info antrian per profil untuk dashboard: perintah jalan + tahapnya,
+// perintah antre + nomor antre global, hasil terakhir selesai/gagal.
+function macroQueueInfo(id) {
+  const st = macroState.get(id);
+  if (!st) return { busy: false, current: '', queued: [], position: 0, stage: '', result: '' };
+  const slotIdx = macroSlotWaiters.findIndex((w) => w.id === id);
+  return {
+    busy: !!st.busy,
+    current: st.currentCommand || '',
+    queued: (st.queue || []).map((q) => q.label || macroCommandLabel(q.reason, q.opts)),
+    position: slotIdx >= 0 ? slotIdx + 1 : 0,
+    stage: st.lastAction || '',
+    result: st.lastCommandResult || '',
+  };
+}
+function acquireMacroSlot(reason, id, label) {
   if (macroRunningCount < MACRO_MAX_PARALLEL) { macroRunningCount++; return Promise.resolve(); }
   return new Promise((resolve) => {
-    macroSlotWaiters.push({ pri: macroPriority(reason), seq: Date.now() + Math.random(), resolve });
+    macroSlotWaiters.push({ id, label, pri: macroPriority(reason), seq: ++macroQueueSeq, resolve });
   });
 }
 function releaseMacroSlot() {
@@ -3904,17 +4190,38 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   const st = macroStateOf(id);
   if (st.busy) { scheduleSpotifyMacro(id, reason, 500, opts); return; }
   st.busy = true;
+  st.currentCommand = macroCommandLabel(reason, opts);
+  st.lastCommandResult = '';
   const waitersBefore = macroSlotWaiters.length;
   if (macroRunningCount >= MACRO_MAX_PARALLEL) {
-    macroPlayNote(id, 'queued', `Makro antre (maks ${MACRO_MAX_PARALLEL} profil bersamaan, ${waitersBefore + 1} di depan)…`, '');
+    macroPlayNote(id, 'queued',
+      `Antre #${waitersBefore + 1}: ${st.currentCommand} (maks ${MACRO_MAX_PARALLEL} profil bersamaan di RDP)…`, '');
+  } else {
+    macroPlayNote(id, 'running', `Menjalankan: ${st.currentCommand}…`, st.lastError || '');
   }
-  await acquireMacroSlot(reason);
+  await acquireMacroSlot(reason, id, st.currentCommand);
   try {
-    if (!running.has(id)) return;
+    if (!running.has(id)) {
+      st.lastCommandResult = 'gagal: profil tidak berjalan';
+      return;
+    }
     await runSpotifyMacroInner(id, reason, opts);
+    if (!st.lastCommandResult) {
+      st.lastCommandResult = st.playStatus === 'failed' || st.playStatus === 'logged-out'
+        ? `gagal: ${st.currentCommand}` : `selesai: ${st.currentCommand}`;
+    }
+  } catch (e) {
+    st.lastCommandResult = `gagal: ${st.currentCommand}`;
+    macroPlayNote(id, 'failed', '', 'Makro gagal: ' + String(e.message || e).split('\n')[0]);
   } finally {
     releaseMacroSlot();
     st.busy = false;
+    const doneLabel = st.currentCommand;
+    st.currentCommand = '';
+    if (!st.queue.length && (st.playStatus === 'queued' || st.playStatus === 'running')) {
+      macroPlayNote(id, st.lastCommandResult.startsWith('gagal') ? 'failed' : 'playing',
+        `Perintah ${st.lastCommandResult || ('selesai: ' + doneLabel)}.`, st.lastError || '');
+    }
     processMacroQueue(id);
   }
 }
@@ -3939,16 +4246,24 @@ function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
   const only = (opts && opts.only) || '';
   // Simpan setting penuh menggantikan antrean start/login/ram lama.
   if (reason === 'settings') {
-    st.queue = st.queue.filter((q) => q.reason === 'settings' || q.reason === 'rescan');
+    st.queue = st.queue.filter((q) => q.reason === 'settings' || q.reason === 'rescan' || q.reason === 'context');
   }
   const key = reason + ':' + only;
   const runAt = Date.now() + Math.max(0, delayMs);
+  const label = macroCommandLabel(reason, opts);
   const existing = st.queue.find((q) => q.key === key);
   if (existing) {
     existing.runAt = Math.min(existing.runAt, runAt);
-    existing.opts = opts;
+    existing.opts = opts; existing.label = label;
   } else {
-    st.queue.push({ key, reason, opts, runAt, pri: macroPriority(reason), seq: ++macroQueueSeq });
+    st.queue.push({ key, reason, opts, label, runAt, pri: macroPriority(reason), seq: ++macroQueueSeq });
+  }
+  // Tidak menunggu tanpa status: perintah yang dijadwalkan langsung
+  // terlihat antre di profilnya (manual/Sinkron prioritas teratas).
+  if (!st.busy) {
+    macroPlayNote(id, 'queued', `Antre: ${label}…`, st.lastError || '');
+  } else if (st.queue.length) {
+    macroNote(id, `${st.lastAction || ('Menjalankan: ' + (st.currentCommand || 'makro'))} · antre berikutnya: ${label}`, st.lastError || '');
   }
   processMacroQueue(id);
 }
@@ -4086,6 +4401,43 @@ async function macroTick() {
           macroPlayNote(id, 'login-unknown', '',
             'Status login Spotify belum bisa dipastikan (halaman lambat / proxy). Akan dicek lagi otomatis.');
         }
+      }
+      // Penjaga konteks + looping (bagian Shuffle + Looping): lagu
+      // play di luar daftar like (Smart Shuffle/rekomendasi keluar)
+      // ditarik kembali via antrean makro (maks 3 paralel); shuffle
+      // smart/off atau repeat mati/repeat-one dinyalakan lagi ke
+      // shuffle biasa + repeat all. Cek mode maks tiap 60 detik,
+      // klik mode sendiri ber-cooldown di ensureShuffleLoop.
+      if (cfg.shuffleLoop && state.evidencePlaying && !state.adPlaying
+        && !st.ensurePlayActive && !st.playClickInFlight && !st.busy) {
+        const verdict = observeContextGuard(st, cfg, state);
+        if (verdict.action === 'pull'
+          && !st.queue.some((q) => q.key === 'context:context')) {
+          macroPlayNote(id, 'retrying',
+            `Penjaga shuffle: lagu "${state.currentTitle}" di luar daftar like, menarik kembali ke Liked Songs…`, '');
+          scheduleSpotifyMacro(id, 'context', 500, { only: 'context' });
+          continue;
+        }
+        if (verdict.action === 'wait' && st.playStatus !== 'retrying') {
+          macroPlayNote(id, 'retrying',
+            `Penjaga shuffle: lagu "${state.currentTitle}" terdeteksi di luar daftar like, memastikan dulu…`, '');
+        }
+        if (verdict.action === 'none' && Date.now() - (st.lastModeGuardAt || 0) >= 60000
+          && Date.now() >= (st.shuffleCooldownUntil || 0)
+          && !st.queue.some((q) => q.key === 'rescan:shuffle' || q.key === 'context:context')) {
+          st.lastModeGuardAt = Date.now();
+          const modes = await spotifyPlaybackModes(page);
+          if ((modes.shuffle === 'smart' || modes.shuffle === 'off'
+              || modes.repeat === 'off' || modes.repeat === 'one')
+            && !modes.shuffleDisabled && !modes.repeatDisabled) {
+            macroPlayNote(id, 'retrying',
+              `Penjaga Shuffle + Looping: shuffle=${modes.shuffle}, repeat=${modes.repeat}, menyalakan shuffle biasa + repeat all…`, '');
+            scheduleSpotifyMacro(id, 'rescan', 500, { only: 'shuffle', guard: 'mode' });
+            continue;
+          }
+        }
+      } else if (!state.evidencePlaying || state.adPlaying) {
+        observeContextGuard(st, cfg, state); // reset hitungan lagu luar
       }
       // Musik mulai play (tanda pause) dan Shuffle + Looping belum
       // dicek sesi ini: cek 1x saja lewat alur makro.
@@ -4632,7 +4984,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 68;
+const SERVER_VERSION = 69;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5430,6 +5782,7 @@ const withStatus = (p) => {
         playStatus: (ms && ms.playStatus) || '',
         lastAction: (ms && ms.lastAction) || '',
         lastError: (ms && ms.lastError) || '',
+        queue: macroQueueInfo(p.id),
         lastAt: ms && ms.lastAt ? new Date(ms.lastAt).toISOString() : null,
       };
     })(),
@@ -5453,7 +5806,7 @@ app.get('/api/live-status', (req, res) => {
       spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
       ytLogin: loginStatusOut(p, 'ytLogin'),
       ytmLogin: loginStatusOut(p, 'ytmLogin'),
-      macro: { playing: ms ? ms.playing : null, playStatus: (ms && ms.playStatus) || '', lastError: (ms && ms.lastError) || '' },
+      macro: { playing: ms ? ms.playing : null, playStatus: (ms && ms.playStatus) || '', lastAction: (ms && ms.lastAction) || '', lastError: (ms && ms.lastError) || '', queue: macroQueueInfo(p.id) },
       lastKill: p.lastKill || null,
       proxyHealth: proxyHealthState.get(p.id) || null,
     };
@@ -5983,7 +6336,7 @@ app.post('/api/profiles', (req, res) => {
     createdAt: new Date().toISOString(),
     width: 1366, height: 768, browser: '',
     canvasNoise: true, autoGeo: true, webrtcMode: 'proxy', saveCookies: true,
-    titlePrefix: true, // [nama profil] di judul tab: dikenali di taskbar
+    titlePrefix: false, // judul tab normal (ikon speaker Chrome penanda play)
     ...pick(req.body),
   };
   if ('country' in p) p.country = normCountry(p.country);
@@ -6548,8 +6901,9 @@ app.post('/api/profiles/:id/stop', async (req, res) => {
 
 // 👁 View: bawa jendela Chrome profil yang berjalan ke depan (restore
 // bila minimize, fokus, tab Spotify aktif) supaya tidak bingung ikon
-// Chrome mana di taskbar. Judul tab diberi prefix [nama profil] agar
-// dikenali di taskbar/Alt-Tab. POST = ikut gerbang password dashboard.
+// Chrome mana di taskbar; badge nama profil besar tampil sementara.
+// Judul tab dibiarkan normal agar ikon speaker Chrome terlihat.
+// POST = ikut gerbang password dashboard.
 app.post('/api/profiles/:id/view', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
@@ -6585,25 +6939,6 @@ app.post('/api/profiles/:id/view', async (req, res) => {
         setTimeout(() => el.remove(), 4000);
       } catch (e) {}
     }, p.name || '').catch(() => {});
-    // Prefix [nama profil] di judul semua tab profil ini (observer
-    // sekali pasang) agar jendela dikenali di taskbar/Alt-Tab.
-    for (const pg of pages) {
-      await pg.evaluate((name) => {
-        if (window.__pmTitlePrefix) return;
-        window.__pmTitlePrefix = true;
-        const fix = () => {
-          const playing = (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing')
-            || (() => { const b = document.querySelector('[data-testid="control-button-playpause"]');
-              return !!b && /^(pause|jeda|pausa|pausar)\b/i.test(String(b.getAttribute('aria-label') || '')); })();
-          const base = String(document.title || '').replace(/^[\u25B6\u23F8\u23F9]\s*\[[^\]]+\]\s*/, '').replace(/^\[[^\]]+\]\s*/, '');
-          const want = (playing ? '\u25B6 [' : '\u23F8 [') + name + '] ' + base;
-          if (document.title !== want) document.title = want;
-        };
-        fix(); setInterval(fix, 2000);
-        new MutationObserver(fix).observe(document.head || document.documentElement,
-          { subtree: true, childList: true, characterData: true });
-      }, p.name || '').catch(() => {});
-    }
     res.json({ ok: true, name: p.name });
   } catch (e) {
     res.status(500).json({ error: 'Gagal menampilkan jendela profil: ' + String(e.message || e).split('\n')[0] });
@@ -7589,7 +7924,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, parseRepeatState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, trackInLikeList, observeContextGuard, macroQueueInfo, macroCommandLabel, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

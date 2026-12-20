@@ -482,7 +482,6 @@
           <label>RAM terbaca situs (GB, maks 8)<input name="deviceMemory" type="number" min="0" max="8" step="any"></label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="followScreen" type="checkbox"> Resolusi ikuti layar desktop</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="canvasNoise" type="checkbox" checked> Canvas &amp; audio noise</label>
-          <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="titlePrefix" type="checkbox"> Prefix [nama profil] di judul tab (terlihat situs)</label>
           <details class="full edlg-adv">
             <summary>WebGL vendor &amp; renderer (lanjutan)</summary>
             <div class="edlg-adv-grid">
@@ -843,7 +842,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<'
 let profiles = [], editing = null, hostOs = null;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
-const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: true, onMinutes: 600, offMinutes: 300, loopCount: 0, randomMin: 0, randomMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroShuffleLoop: true, macroSongTitle: '', macroLikeSongs: '' };
+const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: false, onMinutes: 600, offMinutes: 300, loopCount: 0, randomMin: 0, randomMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '', macroFollowGlobal: true, macroAutoOn: false, macroNonPause: false, macroSearchTitle: false, macroShuffleLoop: true, macroSongTitle: '', macroLikeSongs: '' };
 
 // ---- Tema & Tata Letak Dashboard ----
 const THEMES = [
@@ -1582,14 +1581,14 @@ async function pollLiveStatus() {
     for (const r of rows) {
       const p = profiles.find((x) => x.id === r.id);
       if (!p) continue;
-      const before = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro && p.macro.playStatus, p.macro && p.macro.lastError]);
+      const before = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro && p.macro.playStatus, p.macro && p.macro.lastError, p.macro && p.macro.lastAction, p.macro && p.macro.queue]);
       p.running = r.running; p.manualLogin = r.manualLogin;
       p.playStates = r.playStates;
       p.spotifyLogin = r.spotifyLogin; p.ytLogin = r.ytLogin; p.ytmLogin = r.ytmLogin;
       p.macro = { ...(p.macro || {}), ...r.macro };
       if (r.lastKill !== undefined) p.lastKill = r.lastKill;
       if (r.proxyHealth !== undefined) p.proxyHealth = r.proxyHealth;
-      const after = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro.playStatus, p.macro.lastError]);
+      const after = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro.playStatus, p.macro.lastError, p.macro.lastAction, p.macro.queue]);
       if (before === after) continue;
       changed = true;
       const badges = document.getElementById('badges-' + p.id);
@@ -1976,8 +1975,12 @@ function macroInfo(p) {
   const lines = [];
   if (rt.playStatus === 'failed') lines.push('<div style="color:var(--bad)">⚠ gagal play</div>');
   else if (rt.playStatus === 'logged-out') lines.push('<div style="color:var(--warn)">⚠ Spotify belum login</div>');
-  else if (rt.playStatus === 'queued' || rt.playStatus === 'running') lines.push('<div style="color:var(--warn)">⏳ makro menjalankan perintah baru…</div>');
-  else if (rt.playStatus === 'retrying') lines.push('<div style="color:var(--warn)">⏳ mencoba play…</div>');
+  else if (rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
+    const q = rt.queue || {};
+    const pos = q.position ? `Antre #${q.position} · ` : '';
+    const next = q.queued && q.queued.length ? ` · antre berikutnya: ${esc(q.queued.join(', '))}` : '';
+    lines.push(`<div style="color:var(--warn)">⏳ ${pos}${esc(rt.lastAction || q.stage || 'makro menjalankan perintah…')}${next}</div>`);
+  }
   else if (rt.playStatus === 'login-unknown') lines.push('<div style="color:var(--warn)">⏳ status login Spotify belum pasti, dicek lagi…</div>');
   if (rt.lastError) lines.push(`<div style="color:var(--warn)">${esc(rt.lastError)}</div>`);
   return lines.length ? `<div style="font-size:11px;margin-top:2px">${lines.join('')}</div>` : '';
