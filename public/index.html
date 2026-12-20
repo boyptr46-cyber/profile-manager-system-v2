@@ -1097,7 +1097,8 @@ let problemOnly = false;
 const spotifyProblem = (p) => !!(p.running && p.macroAutoOn && (p.macroNonPause || p.macroAutoPlayRam)
   && p.macro && (p.macro.playStatus === 'failed' || p.macro.playStatus === 'logged-out'));
 const ytProblem = (p) => !!(p.running && p.playStates && ((p.playStates.youtube && p.playStates.youtube.state === 'paused') || (p.playStates.ytmusic && p.playStates.ytmusic.state === 'paused')));
-const playProblem = (p) => spotifyProblem(p) || ytProblem(p);
+const proxyDeadProblem = (p) => !!(!p.running && p.lastKill && p.lastKill.noReplacement);
+const playProblem = (p) => spotifyProblem(p) || ytProblem(p) || proxyDeadProblem(p);
 function toggleProblemOnly() { problemOnly = !problemOnly; renderDashboard(); }
 function renderStats() {
   const el = $('#statsBar'); if (!el) return;
@@ -1123,10 +1124,11 @@ function renderStats() {
   const sp = loginCounts('spotifyLogin'), yt = loginCounts('ytLogin'), ytm = loginCounts('ytmLogin');
   const spProblems = profiles.filter(spotifyProblem).length;
   const ytProblems = profiles.filter(ytProblem).length;
-  const problems = spProblems + ytProblems;
+  const proxyProblems = profiles.filter(proxyDeadProblem).length;
+  const problems = spProblems + ytProblems + proxyProblems;
   if (!problems) problemOnly = false;
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
-    (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil yang tidak play saja'}">🔴 ${[spProblems ? spProblems + ' Spotify tidak play' : '', ytProblems ? ytProblems + ' YouTube pause' : ''].filter(Boolean).join(' · ')}${problemOnly ? ' ✕' : ''}</button>` : '') +
+    (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil bermasalah saja'}">🔴 ${[spProblems ? spProblems + ' Spotify tidak play' : '', ytProblems ? ytProblems + ' YouTube pause' : '', proxyProblems ? proxyProblems + ' proxy mati tanpa pengganti' : ''].filter(Boolean).join(' · ')}${problemOnly ? ' ✕' : ''}</button>` : '') +
     `<span title="Akun terdeteksi login/belum — Spotify: ${sp.inn}/${sp.out}${sp.unknown ? ` (${sp.unknown} belum diketahui)` : ''} · YouTube: ${yt.inn}/${yt.out}${yt.unknown ? ` (${yt.unknown} belum diketahui)` : ''} · YouTube Music: ${ytm.inn}/${ytm.out}${ytm.unknown ? ` (${ytm.unknown} belum diketahui)` : ''}">🎧 <b>${sp.inn}</b>/<b>${sp.out}</b> ▶ <b>${yt.inn}</b>/<b>${yt.out}</b> ♪ <b>${ytm.inn}</b>/<b>${ytm.out}</b></span>` +
     `<span>CPU <b class="${cpu != null && cpu > 85 ? 'hot' : ''}">${cpu == null ? '…' : cpu + '%'}</b></span>` +
     `<span>RAM <b class="${ram != null && ram > 85 ? 'hot' : ''}">${ram == null ? '…' : ram + '%'}</b>${lastStats ? ` (${gb(lastStats.ramUsedBytes)}/${gb(lastStats.ramTotalBytes)} GB)` : ''}</span></span>` +
@@ -1322,7 +1324,7 @@ function profileRow(p) {
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ Proxy mati — dihentikan ${esc(ago(p.lastKill.at))}</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ ${p.lastKill.noReplacement ? 'Proxy mati, belum ada pengganti negara sama — dicoba lagi otomatis' : 'Proxy mati — dihentikan ' + esc(ago(p.lastKill.at))}</div>` : ''}${p.running && p.proxyHealth && p.proxyHealth.slow ? `<div style="font-size:11px;color:var(--warn,#d8a13a)" title="Proxy hidup tapi lambat, profil tetap jalan">🐌 Proxy lambat (${p.proxyHealth.ms} ms) — tetap jalan</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
@@ -1615,7 +1617,7 @@ $('#selAll').onchange = (e) => {
   renderDashboard();
 };
 
-async function act(id, a) { try { await api(`/api/profiles/${id}/${a}`, 'POST'); } catch (e) { alert(e.message); } refresh(); }
+async function act(id, a) { try { const r = await api(`/api/profiles/${id}/${a}`, 'POST'); if (a === 'start' && r && r.geo && r.geo.proxySwapped) toast('🔁 Proxy mati diganti otomatis dari daftar proxy negara sama, profil jalan lagi.'); else if (a === 'start' && r && r.geo && r.geo.proxySlow) toast('🐌 Proxy lambat tapi hidup, profil tetap dijalankan.'); } catch (e) { alert(e.message); } refresh(); }
 async function viewProfile(id) {
   const p = profiles.find((x) => x.id === id);
   try {

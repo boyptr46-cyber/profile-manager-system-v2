@@ -1520,8 +1520,8 @@ async function resolveProxy(p, override) {
   return { proxy, cleanup: async () => {}, norm: n, protocol };
 }
 
-async function detectGeo(proxy, hasProxy, deep) {
-  const api = await request.newContext({ proxy, timeout: 12000 });
+async function detectGeo(proxy, hasProxy, deep, timeoutMs) {
+  const api = await request.newContext({ proxy, timeout: timeoutMs || 20000 });
   // GET + parse JSON dengan pesan error yang bisa dipahami
   const getJson = async (url) => {
     const r = await api.get(url);
@@ -1578,14 +1578,14 @@ async function detectGeo(proxy, hasProxy, deep) {
 // (host:port:A:B) dan percobaan pertama gagal, coba urutan tertukar;
 // bila protokol auto, coba HTTP lalu SOCKS5. Urutan/protokol yang berhasil
 // dikembalikan agar UI menyimpannya. Password tidak pernah dikembalikan.
-async function checkProxy(p, deep, smart, allowDirect) {
+async function checkProxy(p, deep, smart, allowDirect, timeoutMs) {
   const n = normalizeProxyFields(p);
   if (!n.proxyServer) {
     // IP asli TIDAK PERNAH asal masuk: scan direct hanya bila pemanggil
     // menyatakan mode Direct eksplisit pilihan user (allowDirect).
     if (!allowDirect) throw new Error('Cek IP diblokir: profil belum memilih mode koneksi / proxy kosong. Pilih Proxy (aman) atau Direct (IP asli terbaca) di Edit Profil; scan direct tidak dijalankan diam-diam.');
     const t0 = Date.now();
-    const geo = await detectGeo(undefined, false, deep);
+    const geo = await detectGeo(undefined, false, deep, timeoutMs);
     return { ok: true, ms: Date.now() - t0, direct: true, ...geo };
   }
   const protocols = smart && n.proxyProtocol === 'auto' ? ['http', 'socks5'] : [n.proxyProtocol === 'auto' ? 'http' : n.proxyProtocol];
@@ -1600,7 +1600,7 @@ async function checkProxy(p, deep, smart, allowDirect) {
       try {
         const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
         cleanup = r.cleanup;
-        const geo = await detectGeo(r.proxy, true, deep);
+        const geo = await detectGeo(r.proxy, true, deep, timeoutMs);
         return { ok: true, ms: Date.now() - t0, ...geo, protocol, swapped: ord.swapped, username: ord.user, host: n.host, port: n.port };
       } catch (e) { lastErr = e; } finally { await cleanup(); }
     }
@@ -4502,7 +4502,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 63;
+const SERVER_VERSION = 64;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5043,6 +5043,127 @@ function applyPoolChoice(target, body) {
   applyProxyGeo(target, found.entry);
   return null;
 }
+
+// ---------- Ganti proxy otomatis saat proxy mati ----------
+// Proxy mati TIDAK PERNAH fallback Direct. Pengganti hanya dari pool
+// tersimpan, negara sama, tipe ISP/DC sama bila diketahui, dan WAJIB
+// lolos cek live (negara hasil cek harus sama) sebelum dipasang.
+const proxySwapBusy = new Set();
+const proxyHealthState = new Map(); // id -> {slow, ms, at} proxy lambat tapi hidup
+const PROXY_SLOW_MS = 900;
+function markPoolHealth(norm, ok, err, check) {
+  try {
+    const pool = loadPool();
+    const r = upsertPoolEntry(pool, norm, {
+      health: ok ? 'alive' : 'dead', lastError: ok ? '' : String(err || 'gagal cek').slice(0, 160),
+      type: check && (check.ipType || check.type), country: check && check.country,
+      city: check && check.city, lat: check && check.lat, lon: check && check.lon,
+      timezone: check && check.timezone, ms: check && check.ms, protocol: check && check.protocol,
+    });
+    if (r) savePool(pool);
+  } catch (e) { console.error('[proxy-swap] update pool gagal:', e.message); }
+}
+function replacementCandidates(profile, pool, usageOf) {
+  const country = expectedProxyCountry(profile);
+  if (!country) return [];
+  let cur = null; try { cur = normalizeProxyFields(profile); } catch (e) {}
+  const curKey = cur ? poolKey(cur.host, cur.port, cur.proxyUsername || '') : '';
+  const curEntry = cur ? pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === curKey) : null;
+  const wantGroup = curEntry ? poolGroupOf(curEntry) : '';
+  return pool
+    .filter((x) => normCountry(x.country) === country && x.health !== 'dead'
+      && poolKey(x.host, x.port, decryptValue(x.username || '')) !== curKey)
+    .sort((a, b) => {
+      const score = (x) => (x.health === 'alive' ? 0 : 2)
+        + (wantGroup && wantGroup !== 'Belum dicek' && poolGroupOf(x) !== wantGroup ? 4 : 0)
+        + Math.min(usageOf ? usageOf(x).length : 0, 3);
+      return score(a) - score(b) || ((a.ms || 99999) - (b.ms || 99999));
+    });
+}
+// Cek proxy profil; bila mati/negara salah, coba pasang pengganti hidup
+// dari pool negara sama. Mengembalikan {profile, swapped, check}.
+// Gagal total -> throw PROXY_DEAD (profil tidak dibuka sama sekali).
+async function ensureLiveProxy(profile, opts = {}) {
+  if (!profile || !String(profile.proxyServer || '').trim()) return { profile, swapped: false };
+  if (opts.alreadyVerified) return { profile, swapped: true };
+  if (proxySwapBusy.has(profile.id)) {
+    const e = new Error('Proxy profil ini sedang dicek/diganti otomatis, tunggu sebentar lalu Start lagi.');
+    e.status = 409; e.code = 'PROXY_SWAPPING'; throw e;
+  }
+  proxySwapBusy.add(profile.id);
+  try {
+    let curNorm = null; try { curNorm = normalizeProxyFields(profile); } catch (e) {}
+    let firstErr = null;
+    if (!opts.skipCurrentCheck) {
+      try {
+        const chk = await Promise.race([checkProxy(profile, true, true, false, 20000),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 25 detik')), 25000))]);
+        const mm = ipCountryMismatch(profile, chk);
+        if (!mm && !chk.direct) {
+          if (curNorm) markPoolHealth(curNorm, true, '', chk);
+          // Lambat tapi HIDUP: jangan diganti/dihentikan, tandai saja.
+          if (chk.ms > PROXY_SLOW_MS) proxyHealthState.set(profile.id, { slow: true, ms: chk.ms, at: Date.now() });
+          else proxyHealthState.delete(profile.id);
+          return { profile, swapped: false, check: chk, slow: chk.ms > PROXY_SLOW_MS };
+        }
+        firstErr = mm ? `IP terbaca ${mm.seen}, proxy seharusnya ${mm.expected}` : 'IP terbaca direct padahal profil berproxy';
+      } catch (e) { firstErr = String(e.message || e).split('\n')[0]; }
+    } else firstErr = opts.reason || 'proxy mati';
+    if (curNorm) markPoolHealth(curNorm, false, firstErr);
+    const country = expectedProxyCountry(profile);
+    const pool = loadPool();
+    const cands = replacementCandidates(profile, pool, poolUsage()).slice(0, 6);
+    for (const entry of cands) {
+      const found = poolEntryById(entry.id);
+      if (!found) continue;
+      const trial = { ...profile, ...found.fields, connectionMode: 'proxy', requireProxy: true, hadProxy: true };
+      let chk;
+      try {
+        chk = await Promise.race([checkProxy(trial, true, true, false, 12000),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy pengganti 15 detik')), 15000))]);
+      } catch (e) {
+        try { markPoolHealth(normalizeProxyFields(trial), false, String(e.message || e).split('\n')[0]); } catch (e2) {}
+        continue;
+      }
+      if (chk.direct || normCountry(chk.country) !== country) {
+        try { markPoolHealth(normalizeProxyFields(trial), false, `negara hasil cek ${normCountry(chk.country) || '?'} bukan ${country}`, chk); } catch (e) {}
+        continue;
+      }
+      if (chk.swapped) { const t = trial.proxyUsername; trial.proxyUsername = trial.proxyPassword; trial.proxyPassword = t; }
+      if (chk.protocol) trial.proxyProtocol = normProxyProtocol(chk.protocol, trial.proxyProtocol);
+      applyProxyGeo(trial, { ...entry, ...chk, country: chk.country });
+      trial.lastCheck = { ok: true, ...chk, at: new Date().toISOString() };
+      delete trial.lastKill;
+      trial.proxyAutoSwapped = { at: new Date().toISOString(), country, type: chk.ipType || entry.type || '' };
+      const list = load(); const i = list.findIndex((x) => x.id === profile.id);
+      if (i < 0) break;
+      Object.assign(list[i], {
+        proxyServer: trial.proxyServer, proxyUsername: trial.proxyUsername,
+        proxyPassword: trial.proxyPassword || '', proxyProtocol: trial.proxyProtocol,
+        connectionMode: 'proxy', requireProxy: true, hadProxy: true,
+        country: trial.country, proxyGeo: trial.proxyGeo, timezone: trial.timezone, locale: trial.locale,
+        lastCheck: trial.lastCheck, proxyAutoSwapped: trial.proxyAutoSwapped,
+      });
+      delete list[i].lastKill;
+      save(list);
+      try { markPoolHealth(normalizeProxyFields(trial), true, '', chk); } catch (e) {}
+      proxyBlockState.delete(profile.id);
+      console.error(`[proxy-swap] profil "${profile.name}": proxy mati diganti otomatis dari pool negara ${country}, Start dilanjutkan`);
+      return { profile: { ...list[i], proxyPassword: trial.proxyPassword }, swapped: true, check: chk };
+    }
+    const list = load(); const i = list.findIndex((x) => x.id === profile.id);
+    if (i >= 0) {
+      list[i].lastKill = { at: new Date().toISOString(), reason: firstErr, noReplacement: true, autoRetry: !!opts.autoRetry, nextRetryAt: opts.autoRetry ? Date.now() + 5 * 60000 : null };
+      list[i].lastCheck = { ok: false, error: firstErr, at: new Date().toISOString() };
+      save(list);
+    }
+    const e = new Error(`Proxy profil "${profile.name || ''}" mati dan tidak ada proxy pengganti hidup negara ${country || '?'} di daftar proxy tersimpan. Profil tidak dijalankan Direct agar IP asli tidak bocor. Tambah proxy ${country || ''} ke Daftar Proxy, lalu Start lagi. Detail: ${firstErr}`);
+    e.status = 409; e.code = 'PROXY_DEAD_NO_REPLACEMENT';
+    proxyBlockState.set(profile.id, { at: Date.now(), reason: e.message });
+    throw e;
+  } finally { proxySwapBusy.delete(profile.id); }
+}
+
 app.post('/api/proxy/pool/delete', (req, res) => {
   const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
   const group = String((req.body && req.body.group) || '');
@@ -5098,7 +5219,7 @@ async function timerTick() {
           t.maxLoops = maxLoops;
         }
       } else {
-        if (!running.has(id)) await launch(p);
+        if (!running.has(id)) { const ensured = await ensureLiveProxy(p); await launch(ensured.profile); }
         if (timers.get(id) !== t) { await running.get(id)?.close().catch(() => {}); running.delete(id); continue; } // di-Stop saat sedang menyala
         startTimer(p, (t.loop || 1) + 1);
       }
@@ -5141,6 +5262,7 @@ const withStatus = (p) => {
     directRisk: directRiskProfile(p),
     ipMismatch: (p.lastCheck && p.lastCheck.mismatch) || null,
     proxyBlocked: proxyGuardBlocked(p),
+    proxyHealth: proxyHealthState.get(p.id) || null,
     proxyBlock: proxyBlockState.get(p.id) ? { at: new Date(proxyBlockState.get(p.id).at).toISOString(), reason: proxyBlockState.get(p.id).reason } : null,
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
@@ -6092,22 +6214,28 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   }
 });
 
-async function doStartProfile(p) {
+async function doStartProfile(p, opts = {}) {
   if (manualRunning.has(p.id)) { const e = new Error('Tutup jendela Login Manual dulu sebelum klik Start.'); e.status = 409; throw e; }
+  // Proxy dicek dulu: mati -> ganti otomatis dari pool negara sama;
+  // tidak ada pengganti -> Start ditolak, tidak pernah Direct.
+  const ensured = await ensureLiveProxy(p, opts.ensure || {});
+  p = ensured.profile;
   const ctx = await launch(p);
+  ctx.proxySwapped = !!ensured.swapped; ctx.proxySlow = !!ensured.slow;
   { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
-  startTimer(p);
+  if (!(opts.preserveTimer && timers.has(p.id))) startTimer(p);
   { const l0 = load(), j = l0.findIndex((x) => x.id === p.id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
   if (ctx.geo) {
     const list = load();
     const i = list.findIndex((x) => x.id === p.id);
     if (i >= 0) { list[i].lastGeo = ctx.geo; if (list[i].proxyServer && !ctx.geo.direct) applyProxyGeo(list[i], ctx.geo); save(list); }
   }
-  return ctx.geo || null;
+  return { ...(ctx.geo || {}), proxySwapped: !!ctx.proxySwapped, proxySlow: !!ctx.proxySlow };
 }
 async function doStopProfile(id) {
   launchCancel.set(id, (launchCancel.get(id) || 0) + 1);
   timers.delete(id);
+  { const l0 = load(), j = l0.findIndex((x) => x.id === id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
   { const ms = macroState.get(id); if (ms && ms.timer) { clearTimeout(ms.timer); ms.timer = null; } }
   { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
   const ctx = running.get(id);
@@ -6149,11 +6277,9 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       while (ci < cand.length) {
         const prof = cand[ci++];
         try {
-          const pre = await Promise.race([checkProxy(prof, true, true), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy 8 detik')), 8000))]);
-          const mm = ipCountryMismatch(prof, pre);
-          if (mm) throw new Error(`IP terbaca ${mm.seen}, proxy seharusnya ${mm.expected}`);
+          await ensureLiveProxy(prof); // mati -> ganti otomatis pool negara sama
         } catch (e) {
-          deadProxy.set(prof.id, `Start diblokir: proxy profil "${prof.name}" tidak bisa konek (mungkin mati/habis masa aktif). Isi/perpanjang proxy dulu. Detail: ${String(e.message || e).split('\n')[0]}`);
+          deadProxy.set(prof.id, String(e.message || e).split('\n')[0]);
         }
       }
     }
@@ -6171,7 +6297,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
     if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
     if (action === 'start' && deadProxy.has(id)) {
       skipped++;
-      blocked.push({ id, name: prof.name, reason: 'proxy mati/expired atau IP tidak cocok' });
+      blocked.push({ id, name: prof.name, reason: 'proxy mati, tidak ada pengganti negara sama di pool' });
       proxyBlockState.set(id, { at: Date.now(), reason: deadProxy.get(id) });
       continue;
     }
@@ -7140,49 +7266,87 @@ async function ramTick() {
 }
 
 // ---------- Kill switch proxy ----------
-// Profil yang sedang berjalan DAN memakai proxy dicek berkala lewat proxy-nya sendiri. Jika gagal
-// KILL_FAILS kali berturut-turut, profil langsung dihentikan (cookies disimpan dulu). Profil Direct diabaikan.
-const KILL_INTERVAL = 30000, KILL_FAILS = 2, KILL_TIMEOUT = 30000;
-const killState = new Map(); // id -> { fails, busy }
+// Profil berjalan berproxy dicek berkala lewat proxy-nya sendiri.
+// Proxy LAMBAT tapi hidup (ms tinggi) TIDAK dihentikan, hanya ditandai
+// "proxy lambat". Vonis mati hanya setelah gagal TEGAS berulang
+// (407/refused/negara salah/direct: 3x) atau timeout berulang banyak
+// (6x, timeout cek diperpanjang untuk proxy lambat). Sesudah vonis:
+// tutup profil, ganti otomatis ke proxy hidup pool negara sama, lalu
+// Start lagi (timer/makro lanjut). Tanpa pengganti: tetap berhenti,
+// notif header, dicoba lagi tiap 5 menit. Tidak pernah Direct.
+const KILL_INTERVAL = 30000, KILL_FIRM_FAILS = 3, KILL_SOFT_FAILS = 6, KILL_TIMEOUT = 45000;
+const killState = new Map(); // id -> { firm, soft, busy }
+const isFirmProxyError = (err) => /407|username\/password salah|ECONNREFUSED|IP terbaca|direct padahal/i.test(String(err || ''));
 async function killSwitchTick() {
   for (const id of [...running.keys()]) {
     const p = load().find((x) => x.id === id);
     if (!p || !p.proxyServer || p.killSwitch === false) { killState.delete(id); continue; }
-    const st = killState.get(id) || { fails: 0, busy: false };
+    const st = killState.get(id) || { firm: 0, soft: 0, busy: false };
     killState.set(id, st);
     if (st.busy) continue;
     st.busy = true;
     const ctxAtCheck = running.get(id);
     (async () => {
-      let err = null;
+      let err = null, kres = null;
       try {
-        const kres = await Promise.race([checkProxy(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), KILL_TIMEOUT))]);
-        // IP keluar lewat proxy tapi negara beda dari proxy terpasang:
-        // ketidakcocokan tegas, dihitung seperti proxy gagal (2x = stop).
+        kres = await Promise.race([checkProxy(p, false, false, false, 20000), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy')), KILL_TIMEOUT))]);
         const mm = ipCountryMismatch(p, kres);
         if (mm) err = `IP terbaca ${mm.seen}, proxy seharusnya ${mm.expected} — profil dihentikan agar IP tidak bocor`;
         else if (kres && kres.direct) err = 'IP terbaca direct padahal profil berproxy — profil dihentikan';
       } catch (e) { err = String(e.message || e).split('\n')[0]; }
       st.busy = false;
-      if (running.get(id) !== ctxAtCheck) { st.fails = 0; return; } // sesi berganti selama cek
+      if (running.get(id) !== ctxAtCheck) { st.firm = 0; st.soft = 0; return; }
       const cur = load().find((x) => x.id === id);
-      if (!cur || `${cur.proxyServer || ''}|${cur.proxyUsername || ''}` !== (ctxAtCheck && ctxAtCheck.proxyKey)) { st.fails = 0; return; } // proxy diganti, berlaku Start berikut
-      if (!err) { st.fails = 0; return; }
-      if (++st.fails < KILL_FAILS || !running.has(id)) return;
-      console.error(`[kill-switch] proxy mati, menghentikan profil "${p.name}": ${err}`);
+      if (!cur || `${cur.proxyServer || ''}|${cur.proxyUsername || ''}` !== (ctxAtCheck && ctxAtCheck.proxyKey)) { st.firm = 0; st.soft = 0; return; }
+      if (!err) {
+        st.firm = 0; st.soft = 0;
+        if (kres && kres.ms > PROXY_SLOW_MS) proxyHealthState.set(id, { slow: true, ms: kres.ms, at: Date.now() });
+        else proxyHealthState.delete(id);
+        return;
+      }
+      if (isFirmProxyError(err)) { st.firm++; st.soft = 0; } else st.soft++;
+      if ((st.firm < KILL_FIRM_FAILS && st.soft < KILL_SOFT_FAILS) || !running.has(id)) return;
+      console.error(`[kill-switch] proxy mati tegas, profil "${p.name}": ${err} — coba ganti proxy otomatis`);
       const ctx = running.get(id);
+      const timerSnap = timers.get(id) ? { ...timers.get(id) } : null;
       try { await saveCookiesNow(id); } catch (e) {}
-      running.delete(id); killState.delete(id); timers.delete(id);
+      running.delete(id); killState.delete(id); proxyHealthState.delete(id);
       await ctx.close().catch(() => {});
-      const list = load(), i = list.findIndex((x) => x.id === id);
-      if (i >= 0) { list[i].lastKill = { at: new Date().toISOString(), reason: err }; list[i].lastCheck = { ok: false, error: err, at: new Date().toISOString() }; save(list); }
+      try {
+        const ensured = await ensureLiveProxy(load().find((x) => x.id === id) || p,
+          { skipCurrentCheck: true, reason: err, autoRetry: !timerSnap });
+        if (timerSnap) timers.set(id, timerSnap);
+        await doStartProfile(ensured.profile, { preserveTimer: !!timerSnap, ensure: { alreadyVerified: true } });
+        console.error(`[kill-switch] profil "${p.name}" jalan lagi dengan proxy pengganti negara sama`);
+      } catch (e) {
+        // Tanpa pengganti: berhenti + notif; timer dicoba lagi 5 menit,
+        // tanpa timer auto-retry 5 menit (Stop manual membatalkannya).
+        if (timerSnap) timers.set(id, { ...timerSnap, phase: 'off', busy: false, until: Date.now() + 5 * 60000 });
+        console.error(`[kill-switch] profil "${p.name}" berhenti, belum ada pengganti: ${String(e.message || e).split('\n')[0]}`);
+      }
     })();
   }
+}
+// Profil berhenti karena proxy mati tanpa pengganti (tanpa timer):
+// coba lagi tiap 5 menit — proxy lama mungkin hidup lagi atau pool
+// sudah ditambah user. Stop manual menghapus lastKill = batal.
+let proxyRetryBusy = false;
+async function proxyRetryTick() {
+  if (proxyRetryBusy) return; proxyRetryBusy = true;
+  try {
+    for (const p of load()) {
+      if (!p.lastKill || !p.lastKill.autoRetry || running.has(p.id) || manualRunning.has(p.id)) continue;
+      if (p.lastKill.nextRetryAt && Date.now() < p.lastKill.nextRetryAt) continue;
+      try { await doStartProfile(p, { ensure: { autoRetry: true } }); }
+      catch (e) { /* ensureLiveProxy sudah menjadwalkan retry berikut */ }
+    }
+  } finally { proxyRetryBusy = false; }
 }
 
 if (require.main === module) {
   try { migrateSavedMacroGlobal(); } catch (e) { console.error('Migrasi makro global gagal:', e.message); }
   setInterval(() => killSwitchTick().catch(() => {}), KILL_INTERVAL);
+  setInterval(() => proxyRetryTick().catch(() => {}), 60000);
   setInterval(() => ramTick().catch((e) => console.error('[ram-guard]', e.message)), RAM_CHECK_MS);
   const server = app.listen(PORT, '127.0.0.1');
   server.once('listening', () => {
@@ -7208,7 +7372,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { macroStage, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool };
+module.exports = { macroStage, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

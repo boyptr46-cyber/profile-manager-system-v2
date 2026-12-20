@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Proxy mati diganti otomatis + proxy lambat tidak dihentikan
+- Kill switch tidak lagi salah vonis: timeout cek diperpanjang,
+  vonis mati hanya setelah gagal tegas berulang (3x) atau timeout
+  berulang banyak (6x). Proxy lambat tapi hidup ditandai
+  "🐌 Proxy lambat — tetap jalan", tidak dihentikan.
+- Proxy benar-benar mati: profil ditutup, diganti otomatis ke proxy
+  hidup dari Daftar Proxy negara sama (tipe ISP/DC sama bila ada,
+  wajib lolos cek live), lalu Start lagi dengan timer/makro lanjut.
+- Klik Start / Start massal / timer pada profil proxy mati juga
+  mengecek dulu dan mengganti otomatis; tidak pernah fallback Direct.
+- Tanpa pengganti: profil tetap berhenti, header menampilkan
+  "🔴 X proxy mati tanpa pengganti" (klik untuk filter), dan dicoba
+  lagi otomatis tiap 5 menit. Stop manual membatalkan coba lagi.
+
 ### Badge Makro ON/OFF + Makro Global di header
 - Ceklis Auto ON Makro di baris profil diganti badge teks Makro ON /
   Makro OFF (🌐 bila mengikuti global), tersinkron dari setting makro
