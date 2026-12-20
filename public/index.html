@@ -1323,14 +1323,14 @@ function displayNotes(notes) {
     .replace(/\s{2,}/g, ' ').trim();
 }
 function profileRow(p) {
-  return `<tr class="${playProblem(p) ? 'play-problem' : ''}">
+  return `<tr id="row-${p.id}" class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span>${playBadges(p)}${accountLoginBadges(p)}<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
+      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span><span id="badges-${p.id}">${playBadges(p)}${accountLoginBadges(p)}</span><div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
     <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
     <td id="ip-${p.id}">${ipCell(p)}</td>
     <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ ${p.lastKill.noReplacement ? 'Proxy mati, belum ada pengganti negara sama — dicoba lagi otomatis' : 'Proxy mati — dihentikan ' + esc(ago(p.lastKill.at))}</div>` : ''}${p.running && p.proxyHealth && p.proxyHealth.slow ? `<div style="font-size:11px;color:var(--warn,#d8a13a)" title="Proxy hidup tapi lambat, profil tetap jalan">🐌 Proxy lambat (${p.proxyHealth.ms} ms) — tetap jalan</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span>${p.macroAutoOn ? macroInfo(p) : ''}</td>
+    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ ${p.lastKill.noReplacement ? 'Proxy mati, belum ada pengganti negara sama — dicoba lagi otomatis' : 'Proxy mati — dihentikan ' + esc(ago(p.lastKill.at))}</div>` : ''}${p.running && p.proxyHealth && p.proxyHealth.slow ? `<div style="font-size:11px;color:var(--warn,#d8a13a)" title="Proxy hidup tapi lambat, profil tetap jalan">🐌 Proxy lambat (${p.proxyHealth.ms} ms) — tetap jalan</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span><span id="macro-${p.id}">${p.macroAutoOn ? macroInfo(p) : ''}</span></td>
     <td class="act">
       ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
@@ -1566,6 +1566,46 @@ setInterval(async () => {
   } catch (e) { /* server sibuk/mati: coba lagi 2,5 detik lagi */ }
   ramPolling = false;
 }, 2500);
+// Sinkron live status play/login TANPA refresh manual: poll ringan
+// /api/live-status tiap 2 detik, badge baris diperbarui in-place.
+// Tidak render ulang dashboard, jadi scroll, dialog terbuka, dan
+// ceklis pilihan tidak keganggu. Tetap jalan walau Auto refresh OFF
+// atau tab dashboard tidak fokus (interval browser melambat sendiri
+// di tab latar, dan langsung sinkron lagi saat tab terlihat).
+let livePolling = false;
+async function pollLiveStatus() {
+  if (livePolling || !profiles.length) return;
+  livePolling = true;
+  try {
+    const rows = await api('/api/live-status');
+    let changed = false;
+    for (const r of rows) {
+      const p = profiles.find((x) => x.id === r.id);
+      if (!p) continue;
+      const before = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro && p.macro.playStatus, p.macro && p.macro.lastError]);
+      p.running = r.running; p.manualLogin = r.manualLogin;
+      p.playStates = r.playStates;
+      p.spotifyLogin = r.spotifyLogin; p.ytLogin = r.ytLogin; p.ytmLogin = r.ytmLogin;
+      p.macro = { ...(p.macro || {}), ...r.macro };
+      if (r.lastKill !== undefined) p.lastKill = r.lastKill;
+      if (r.proxyHealth !== undefined) p.proxyHealth = r.proxyHealth;
+      const after = JSON.stringify([p.running, p.manualLogin, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macro.playStatus, p.macro.lastError]);
+      if (before === after) continue;
+      changed = true;
+      const badges = document.getElementById('badges-' + p.id);
+      if (badges) badges.innerHTML = playBadges(p) + accountLoginBadges(p);
+      const macroEl = document.getElementById('macro-' + p.id);
+      if (macroEl) macroEl.innerHTML = p.macroAutoOn ? macroInfo(p) : '';
+      const row = document.getElementById('row-' + p.id);
+      if (row) row.classList.toggle('play-problem', playProblem(p));
+    }
+    if (changed) renderStats();
+  } catch (e) { /* server sibuk/mati: coba lagi 2 detik lagi */ }
+  livePolling = false;
+}
+setInterval(pollLiveStatus, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLiveStatus(); });
+window.addEventListener('focus', pollLiveStatus);
 function timerInfo(p) {
   const parts = [];
   if (p.startedAt && p.timer && (p.running || p.manualLogin)) {

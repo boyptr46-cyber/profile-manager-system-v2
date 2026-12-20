@@ -3880,7 +3880,14 @@ async function macroTick() {
   macroTickBusy = true;
   try {
     const profiles = load();
-    for (const id of [...running.keys()]) {
+    // Cek play/login profil diproses paralel terbatas (6 sekaligus):
+    // berurutan membuat status profil terakhir basi berpuluh detik
+    // bila banyak profil/proxy lambat (timeout cek 8 dtk per profil).
+    const tickIds = [...running.keys()];
+    let tickIdx = 0;
+    const tickWorker = async () => {
+    while (tickIdx < tickIds.length) {
+      const id = tickIds[tickIdx++];
       const profile = profiles.find((x) => x.id === id);
       if (!profile) continue;
       const cfg = macroSettings(profile);
@@ -4031,6 +4038,8 @@ async function macroTick() {
         scheduleSpotifyMacro(id, 'rescan', 800, { only: 'shuffle' });
       }
     }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, tickIds.length) }, tickWorker));
   } finally { macroTickBusy = false; }
 }
 setInterval(() => macroTick().catch((e) => console.error('[makro]', e.message)), 5000);
@@ -4502,7 +4511,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 65;
+const SERVER_VERSION = 66;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5307,6 +5316,28 @@ const withStatus = (p) => {
 };
 
 app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
+// Status live ringan untuk sinkron dashboard tanpa refresh manual:
+// hanya field yang berubah sendiri (play/login/berjalan/makro), tanpa
+// cookieCount/fingerprint dll. Dashboard poll ini tiap 2 detik dan
+// memperbarui badge baris in-place (scroll/dialog/ceklis tidak keganggu).
+app.get('/api/live-status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(load().map((p) => {
+    const ms = macroState.get(p.id);
+    return {
+      id: p.id,
+      running: running.has(p.id),
+      manualLogin: manualRunning.has(p.id),
+      playStates: running.has(p.id) ? (playRuntime.get(p.id) || { spotify: null, youtube: null, ytmusic: null }) : { spotify: null, youtube: null, ytmusic: null },
+      spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
+      ytLogin: loginStatusOut(p, 'ytLogin'),
+      ytmLogin: loginStatusOut(p, 'ytmLogin'),
+      macro: { playing: ms ? ms.playing : null, playStatus: (ms && ms.playStatus) || '', lastError: (ms && ms.lastError) || '' },
+      lastKill: p.lastKill || null,
+      proxyHealth: proxyHealthState.get(p.id) || null,
+    };
+  }));
+});
 
 // Statistik kecil dashboard: profil aktif/total, CPU % mesin, RAM terpakai.
 // CPU dihitung dari selisih waktu os.cpus() antar panggilan (sampel disimpan),

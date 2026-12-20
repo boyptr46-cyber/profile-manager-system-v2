@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Status play dashboard sinkron live tanpa refresh (v66)
+- Badge play Spotify/YouTube/YT Music + login + status makro kini
+  diperbarui sendiri tiap 2 detik in-place, tanpa refresh manual,
+  tanpa mengganggu scroll/dialog/ceklis, tetap jalan walau Auto
+  refresh OFF. Tidak perlu aplikasi .exe.
+- Cek play server diparalelkan (6 profil sekaligus) agar status
+  profil terakhir tidak basi berpuluh detik saat banyak profil.
+
 ### Tombol Sinkron Makro per perintah di menu global
 - Di dashboard atas (sebelah 🎵 Makro Global) ada 🔄 Sinkron per
   perintah: ⏯ Auto Play, 🎤 Follow + Like, 🔀 Shuffle, dan Semua.
