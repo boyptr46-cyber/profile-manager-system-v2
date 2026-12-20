@@ -378,6 +378,12 @@
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
+      <span title="Sinkron Makro per perintah: terapkan perintah itu dari Makro Global tersimpan ke semua profil dan jalankan di profil berjalan" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--mut)">🔄 Sinkron
+        <button class="sec" data-macro-sync="auto-play" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan ⏯ Auto Play ke semua profil">⏯ Auto Play</button>
+        <button class="sec" data-macro-sync="follow-like" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan 🎤 Follow + Like ke semua profil">🎤 Follow + Like</button>
+        <button class="sec" data-macro-sync="shuffle" style="font-size:11px;padding:3px 7px" title="Sinkron + jalankan 🔀 Shuffle + Looping ke semua profil">🔀 Shuffle</button>
+        <button class="sec" data-macro-sync="all" style="font-size:11px;padding:3px 7px" title="Sinkron semua perintah Makro Global ke semua profil dan jalankan makro">Semua</button>
+      </span>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -1898,6 +1904,30 @@ async function macroGlobalDlg() {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroGlobalBtn').onclick = () => macroGlobalDlg();
+document.querySelectorAll('[data-macro-sync]').forEach((btn) => {
+  btn.onclick = async () => {
+    const kind = btn.dataset.macroSync, label = btn.textContent;
+    const all = [...document.querySelectorAll('[data-macro-sync]')];
+    all.forEach((b) => { b.disabled = true; });
+    btn.textContent = '⏳ Sinkron…';
+    try {
+      const r = await api('/api/macro-global/sync', 'POST', { kind });
+      macroGlobalCfg = r.global;
+      const name = kind === 'all' ? 'Semua makro' : (MACRO_KIND_LABEL[kind] || label);
+      if (kind !== 'all' && !r.commandOn) {
+        toast(`🔄 ${name} tersinkron ke ${r.total} profil, tapi perintahnya OFF di Makro Global jadi tidak dijalankan.`);
+      } else {
+        const parts = [`${name} tersinkron ke ${r.total} profil`];
+        if (r.live) parts.push(`${r.live} berjalan menjalankannya`);
+        if (kind === 'follow-like' && r.total - r.live > 0) parts.push('yang berhenti jalan saat Start berikutnya');
+        if (r.skippedStopped) parts.push(`${r.skippedStopped} berhenti`);
+        toast(`🔄 ${parts.join(', ')}.`);
+      }
+      refresh();
+    } catch (err) { toastErr(err.message); }
+    finally { all.forEach((b) => { b.disabled = false; }); btn.textContent = label; }
+  };
+});
 function macroInfo(p) {
   // Baris profil ringkas: info makro normal (ringkasan, artis, play
   // terkonfirmasi, Auto Play) tidak ditampilkan. Hanya masalah yang

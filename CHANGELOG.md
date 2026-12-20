@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Tombol Sinkron Makro per perintah di menu global
+- Di dashboard atas (sebelah 🎵 Makro Global) ada 🔄 Sinkron per
+  perintah: ⏯ Auto Play, 🎤 Follow + Like, 🔀 Shuffle, dan Semua.
+  Sekali klik menerapkan perintah itu dari Makro Global tersimpan
+  ke semua profil dan menjalankannya di profil yang berjalan,
+  dengan toast hasil sinkron. Simpan makro tetap seperti sebelumnya.
+
 ### Proxy mati diganti otomatis + proxy lambat tidak dihentikan
 - Kill switch tidak lagi salah vonis: timeout cek diperpanjang,
   vonis mati hanya setelah gagal tegas berulang (3x) atau timeout

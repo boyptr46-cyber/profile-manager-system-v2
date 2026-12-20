@@ -4502,7 +4502,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 64;
+const SERVER_VERSION = 65;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5508,6 +5508,48 @@ app.post('/api/macro-global', (req, res) => {
   // setting global baru, tanpa restart.
   const live = queueMacroAfterSave(list);
   res.json({ ok: true, global, counts: macroGlobalCounts(list), appliedAll: applyAll, live });
+});
+
+// Sinkron Makro manual PER PERINTAH (tombol di menu global):
+// kind 'auto-play' | 'follow-like' | 'shuffle' = sinkron field
+// perintah itu saja dari Makro Global tersimpan ke SEMUA profil,
+// lalu jalankan perintah itu saja di profil berjalan. kind 'all'
+// (bawaan) = sinkron semua + jalankan makro penuh. Tanpa membuka
+// dialog / mengubah setting global; Simpan makro tetap sama.
+app.post('/api/macro-global/sync', (req, res) => {
+  const kind = ['auto-play', 'follow-like', 'shuffle', 'all'].includes(req.body && req.body.kind)
+    ? req.body.kind : 'all';
+  const st = loadSettings();
+  const global = st.macroGlobal ? normMacroGlobal(st.macroGlobal) : ensureMacroGlobal();
+  if (!global) return res.status(400).json({ error: 'Makro Global belum ada, simpan dulu lewat 🎵 Makro Global.' });
+  saveSettings({ macroGlobal: global, macroGlobalUnified: true });
+  if (kind === 'all') {
+    const list = applyMacroGlobalToAll(global);
+    const live = queueMacroAfterSave(list);
+    return res.json({ ok: true, kind, global, counts: macroGlobalCounts(list), total: list.length, live, skippedOff: 0, skippedStopped: 0, reset: 0 });
+  }
+  const fields = macroFieldsOf(global);
+  const pick = {
+    'auto-play': ['macroAutoOn', 'macroNonPause'],
+    'follow-like': ['macroAutoOn', 'macroSearchTitle', 'macroSongTitle', 'macroLikeSongs'],
+    shuffle: ['macroAutoOn', 'macroShuffleLoop'],
+  }[kind];
+  const commandOn = !!fields.macroAutoOn && (kind === 'auto-play' ? !!fields.macroNonPause
+    : kind === 'shuffle' ? fields.macroShuffleLoop !== false
+    : !!fields.macroSearchTitle);
+  const list = load();
+  let reset = 0, skippedOff = 0, skippedStopped = 0;
+  const targets = [];
+  for (const prof of list) {
+    for (const k of pick) prof[k] = fields[k];
+    if (!commandOn) { skippedOff++; continue; }
+    if (kind === 'follow-like' && prof.macroDone) { delete prof.macroDone; reset++; }
+    if (running.has(prof.id)) targets.push(prof);
+    else if (kind !== 'follow-like') skippedStopped++;
+  }
+  save(list);
+  const live = commandOn ? queueMacroRescan(targets, kind) : 0;
+  res.json({ ok: true, kind, commandOn, global, counts: macroGlobalCounts(list), total: list.length, live, skippedOff, skippedStopped, reset });
 });
 
 app.post('/api/profiles/resolution', (req, res) => {
