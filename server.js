@@ -1114,18 +1114,28 @@ function fpMain(cfg) {
     } catch (e) {}
   }
   if (cfg.titlePrefix && cfg.name && window === window.top) {
-    const pre = '[' + cfg.name + '] ';
-    // Favicon tab berwarna + inisial profil: ikon TAB beda per profil.
-    // Ikon taskbar Windows tetap ikon Chrome (dari exe, Chromium tidak
-    // mendukung ikon jendela per profil secara andal) — jangan dijanjikan.
+    // Judul tab: ▶ [nama profil] lagu... = jalan, ⏸ [nama profil] =
+    // belum jalan/off. Favicon tab inisial profil: hijau = jalan,
+    // abu = off. Ikon taskbar Windows tetap ikon Chrome (dari exe,
+    // Chromium tidak mendukung ikon jendela per profil secara andal).
     let h = 0; for (const c of String(cfg.name)) h = (h * 31 + c.charCodeAt(0)) % 360;
     const initials = String(cfg.name).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ')
       .map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-      + '<rect width="64" height="64" rx="14" fill="hsl(' + h + ',65%,38%)"/>'
+    const iconFor = (playing) => 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+      + '<rect width="64" height="64" rx="14" fill="' + (playing ? '#1a9e4b' : 'hsl(' + h + ',25%,42%)') + '"/>'
       + '<text x="32" y="42" font-family="Arial,sans-serif" font-size="26" font-weight="700" fill="#fff" text-anchor="middle">'
-      + initials + '</text></svg>';
-    const iconHref = 'data:image/svg+xml,' + encodeURIComponent(svg);
+      + initials + '</text></svg>');
+    const isPlaying = () => {
+      try {
+        if (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') return true;
+        const v = document.querySelector('video');
+        if (v && !v.paused && !v.ended && v.readyState > 2) return true;
+        const btn = document.querySelector('[data-testid="control-button-playpause"]');
+        const label = btn ? String(btn.getAttribute('aria-label') || btn.title || '') : '';
+        return /^(pause|jeda|pausa|pausar|pauze|anhalten|pausieren|mettre en pause)\b/i.test(label);
+      } catch (e) { return false; }
+    };
     let fixing = false, lastFix = 0, fixTimer = null;
     const fix = () => {
       if (fixing) return;
@@ -1133,7 +1143,13 @@ function fpMain(cfg) {
       if (now - lastFix < 700) { if (!fixTimer) fixTimer = setTimeout(() => { fixTimer = null; fix(); }, 700); return; }
       lastFix = now; fixing = true;
       try {
-        const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t;
+        const playing = isPlaying();
+        const pre = (playing ? '\u25B6 [' : '\u23F8 [') + cfg.name + '] ';
+        const base = String(document.title || '')
+          .replace(/^[\u25B6\u23F8\u23F9]\s*\[[^\]]+\]\s*/, '')
+          .replace(/^\[[^\]]+\]\s*/, '');
+        const want = pre + base;
+        if (document.title !== want) document.title = want;
         const head = document.head || document.documentElement;
         let link = head.querySelector('link[data-pm-profile-icon]');
         if (!link) {
@@ -1142,14 +1158,20 @@ function fpMain(cfg) {
           link.setAttribute('data-pm-profile-icon', '1');
           head.appendChild(link);
         }
-        if (link.getAttribute('href') !== iconHref) link.setAttribute('href', iconHref);
+        const href = iconFor(playing);
+        if (link.getAttribute('href') !== href) link.setAttribute('href', href);
       } catch (e) {}
       fixing = false;
     };
-    const go = () => { fix(); new MutationObserver(fix).observe(document.head || document.documentElement, { subtree: true, childList: true, characterData: true }); };
+    const go = () => {
+      fix();
+      new MutationObserver(fix).observe(document.head || document.documentElement,
+        { subtree: true, childList: true, characterData: true });
+      setInterval(fix, 2000); // status play berubah tanpa mutasi judul
+    };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
   }
-  // WebGL: vendor/renderer + parameter mengikuti kelas GPU yang diakui
+  // WebGL:  // WebGL: vendor/renderer + parameter mengikuti kelas GPU yang diakui
   if (cfg.webglVendor || cfg.webglRenderer) {
     const hi = cfg.gpuClass === 'high';
     const mid = cfg.gpuClass === 'mid';
@@ -4610,7 +4632,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 67;
+const SERVER_VERSION = 68;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6569,9 +6591,15 @@ app.post('/api/profiles/:id/view', async (req, res) => {
       await pg.evaluate((name) => {
         if (window.__pmTitlePrefix) return;
         window.__pmTitlePrefix = true;
-        const pre = '[' + name + '] ';
-        const fix = () => { const t = document.title || ''; if (!t.startsWith(pre)) document.title = pre + t; };
-        fix();
+        const fix = () => {
+          const playing = (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing')
+            || (() => { const b = document.querySelector('[data-testid="control-button-playpause"]');
+              return !!b && /^(pause|jeda|pausa|pausar)\b/i.test(String(b.getAttribute('aria-label') || '')); })();
+          const base = String(document.title || '').replace(/^[\u25B6\u23F8\u23F9]\s*\[[^\]]+\]\s*/, '').replace(/^\[[^\]]+\]\s*/, '');
+          const want = (playing ? '\u25B6 [' : '\u23F8 [') + name + '] ' + base;
+          if (document.title !== want) document.title = want;
+        };
+        fix(); setInterval(fix, 2000);
         new MutationObserver(fix).observe(document.head || document.documentElement,
           { subtree: true, childList: true, characterData: true });
       }, p.name || '').catch(() => {});

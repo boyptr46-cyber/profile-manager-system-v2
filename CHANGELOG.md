@@ -5,6 +5,11 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Status play di judul tab (v68)
+- Judul tab: ▶ [nama profil] lagu... bila jalan, ⏸ [nama profil]
+  bila belum jalan/off, berubah live tiap 2 detik. Favicon tab
+  inisial profil hijau saat jalan, abu saat off.
+
 ### Makro jalan di profil berjalan tanpa Stop-Start + ringan di RDP (v67)
 - Antrian makro per profil: perintah Simpan/Sinkron per perintah/
   scan ulang tidak lagi saling menimpa timer; dedupe per perintah,
