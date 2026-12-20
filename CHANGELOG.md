@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-20
 
+### Status ringkas + Save Aktivitas + timer/Stop/zoom (v71)
+- Kolom Browser dihilangkan; Fingerprint dipersempit, Status
+  diperlebar. IP/Negara ringkas: ip · negara · ISP/DC · ms.
+  Badge negara dobel di nama dihapus.
+- Status hanya: waktu berjalan, jeda/nyala lagi, RAM x / y,
+  notif makro sedang menjalankan apa, lalu notif makro selesai
+  yang hilang sendiri. Teks proxy aktif/ms/keong di status hilang,
+  proxy aktif tetap jalan.
+- **💾 Save Aktivitas** menyimpan daftar profil yang sedang kebuka
+  (acak negara), **▶ Play Aktivitas** menjalankannya lagi dengan
+  setting terbaru (setting tidak ikut disimpan, tidak rollback).
+- Timer dari Edit Profil langsung berlaku; fase nyala lagi memakai
+  jalur Start penuh. Stop dibatasi waktu agar tidak menggantung.
+- Zoom diperbaiki: cara lama (page-scale) tidak berpengaruh di
+  desktop; sekarang zoom diterapkan sebagai device metrics
+  (layout diskalakan seperti Ctrl +/-) dan sesi CDP tetap menempel.
+
 ### Sinkron Makro ceklis perintah + cakupan (v70)
 - Tombol per perintah di menu global diganti satu tombol
   **🔄 Sinkron Makro**: ceklis perintah (⏯ Auto Play /

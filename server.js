@@ -669,13 +669,18 @@ const ramStateOf = (id) => {
   if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
   return st;
 };
+const normActivity = (a) => {
+  if (!a || !Array.isArray(a.ids)) return null;
+  const ids = [...new Set(a.ids.filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 500);
+  return ids.length ? { ids, savedAt: a.savedAt || null } : null;
+};
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal), macroGlobalUnified: j.macroGlobalUnified === true };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal), macroGlobalUnified: j.macroGlobalUnified === true, activity: normActivity(j.activity) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null, macroGlobalUnified: false };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null, macroGlobalUnified: false, activity: null };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -688,6 +693,7 @@ function saveSettings(st) {
     ramGuard: st && st.ramGuard ? normRamGuardSettings(st.ramGuard) : cur.ramGuard,
     macroGlobal: st && st.macroGlobal ? normMacroGlobal(st.macroGlobal) : cur.macroGlobal,
     macroGlobalUnified: st && 'macroGlobalUnified' in st ? !!st.macroGlobalUnified : cur.macroGlobalUnified,
+    activity: st && 'activity' in st ? normActivity(st.activity) : cur.activity,
   };
   if (!next.macroGlobal) { delete next.macroGlobal; delete next.macroGlobalUnified; }
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
@@ -1880,14 +1886,43 @@ const applyWinSize = (o) => {
   if (W) o.followScreen = false; // jendela custom menang atas ikut layar
   return o;
 };
-// Zoom lewat CDP page-scale (bukan CSS style.zoom yang terlihat dari DOM).
+// Zoom halaman: Emulation.setPageScaleFactor tidak berpengaruh di
+// desktop (itu pinch-zoom), jadi zoom diterapkan sebagai device
+// metrics: layout viewport diperbesar/diperkecil berbanding terbalik
+// dengan zoom dan deviceScaleFactor diskalakan, persis efek Ctrl +/-.
+// Sesi CDP WAJIB tetap menempel: detach membatalkan override emulasi.
+const zoomSessions = new WeakMap(); // page -> { session, baseW, baseH, baseDpr }
 const applyZoomToPage = async (pg, z) => {
   try {
-    const s = await pg.context().newCDPSession(pg);
-    await s.send('Emulation.setPageScaleFactor', { pageScaleFactor: z && z !== 100 ? z / 100 : 1 });
-    await s.detach().catch(() => {});
-  } catch (e) {}
+    if (!pg || pg.isClosed()) return;
+    let st = zoomSessions.get(pg);
+    if (!st) {
+      const session = await pg.context().newCDPSession(pg);
+      const vp = pg.viewportSize();
+      const dims = vp && vp.width ? { w: vp.width, h: vp.height, dpr: 1 }
+        : await pg.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 })).catch(() => null);
+      if (!dims || !dims.w || !dims.h) return;
+      st = { session, baseW: dims.w, baseH: dims.h, baseDpr: dims.dpr || 1 };
+      zoomSessions.set(pg, st);
+      pg.once('close', () => zoomSessions.delete(pg));
+    }
+    const scale = z && z !== 100 ? z / 100 : 1;
+    if (scale === 1) {
+      await st.session.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    } else {
+      await st.session.send('Emulation.setDeviceMetricsOverride', {
+        width: Math.max(200, Math.round(st.baseW / scale)),
+        height: Math.max(200, Math.round(st.baseH / scale)),
+        deviceScaleFactor: st.baseDpr * scale,
+        mobile: false,
+      });
+    }
+  } catch (e) { zoomSessions.delete(pg); }
 };
+const withTimeout = (promise, ms, fallback) => Promise.race([
+  Promise.resolve(promise).catch(() => fallback),
+  new Promise((r) => setTimeout(() => r(fallback), ms)),
+]);
 
 const launchCancel = new Map(); // id -> token; Stop saat launch membatalkan Start
 async function launch(profile, opts = {}) {
@@ -4171,7 +4206,7 @@ function macroQueueInfo(id) {
     queued: (st.queue || []).map((q) => q.label || macroCommandLabel(q.reason, q.opts)),
     position: slotIdx >= 0 ? slotIdx + 1 : 0,
     stage: st.lastAction || '',
-    result: st.lastCommandResult || '',
+    result: st.lastCommandResult || '', doneAt: st.lastCommandDoneAt || 0,
   };
 }
 function acquireMacroSlot(reason, id, label) {
@@ -4191,7 +4226,7 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   if (st.busy) { scheduleSpotifyMacro(id, reason, 500, opts); return; }
   st.busy = true;
   st.currentCommand = macroCommandLabel(reason, opts);
-  st.lastCommandResult = '';
+  st.lastCommandResult = ''; st.lastCommandDoneAt = 0;
   const waitersBefore = macroSlotWaiters.length;
   if (macroRunningCount >= MACRO_MAX_PARALLEL) {
     macroPlayNote(id, 'queued',
@@ -4218,6 +4253,7 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     st.busy = false;
     const doneLabel = st.currentCommand;
     st.currentCommand = '';
+    st.lastCommandDoneAt = Date.now();
     if (!st.queue.length && (st.playStatus === 'queued' || st.playStatus === 'running')) {
       macroPlayNote(id, st.lastCommandResult.startsWith('gagal') ? 'failed' : 'playing',
         `Perintah ${st.lastCommandResult || ('selesai: ' + doneLabel)}.`, st.lastError || '');
@@ -4984,7 +5020,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 70;
+const SERVER_VERSION = 71;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5675,19 +5711,34 @@ function startTimer(p, loop = 1) {
     timers.delete(p.id);
   }
 }
+// Terapkan setting timer yang baru disimpan (dialog Timer / Edit Profil)
+// ke state berjalan: ON saat profil jalan = hitung nyala mulai sekarang,
+// ON saat fase jeda = jeda dihitung ulang, OFF = timer berhenti.
+// Profil berhenti tanpa timer: berlaku saat Start berikutnya.
+function applyTimerSettings(p) {
+  if (ramState.get(p.id)?.restarting) return;
+  const t = timers.get(p.id);
+  if (!p.timerOn) { timers.delete(p.id); return; }
+  if (running.has(p.id)) startTimer(p, (t && t.loop) || 1);
+  else if (t) {
+    const rd = randomDelayMinutes(p);
+    timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: normLoops(p.loopCount) });
+  }
+}
 async function timerTick() {
+  const list = load();
   for (const [id, t] of timers) {
     if (t.busy || ramState.get(id)?.restarting) continue;
-    const p = load().find((x) => x.id === id);
+    const p = list.find((x) => x.id === id);
     // Timer dimatikan, profil dihapus, atau jendela ditutup manual -> berhenti
     if (!p || !p.timerOn || (t.phase === 'on' && !running.has(id))) { timers.delete(id); continue; }
     if (Date.now() < t.until) continue;
     t.busy = true;
     try {
       if (t.phase === 'on') {
-        await saveCookiesNow(id);
+        await withTimeout(saveCookiesNow(id), 5000);
         if (timers.get(id) !== t) continue;
-        await running.get(id)?.close().catch(() => {});
+        await withTimeout(running.get(id)?.close(), 8000);
         running.delete(id);
         const maxLoops = normLoops(p.loopCount);
         const curLoop = t.loop || 1;
@@ -5701,8 +5752,8 @@ async function timerTick() {
           t.maxLoops = maxLoops;
         }
       } else {
-        if (!running.has(id)) { const ensured = await ensureLiveProxy(p); await launch(ensured.profile); }
-        if (timers.get(id) !== t) { await running.get(id)?.close().catch(() => {}); running.delete(id); continue; } // di-Stop saat sedang menyala
+        if (!running.has(id)) await doStartProfile(p, { preserveTimer: true });
+        if (timers.get(id) !== t) { await withTimeout(running.get(id)?.close(), 8000); running.delete(id); continue; } // di-Stop saat sedang menyala
         startTimer(p, (t.loop || 1) + 1);
       }
     } catch (e) {
@@ -5904,15 +5955,7 @@ app.post('/api/profiles/timer', (req, res) => {
     applyTimerRandomFields(p, req.body);
   }
   save(list);
-  for (const p of chosen) {
-    const t = timers.get(p.id);
-    // Sedang restart RAM: simpan pengaturan saja, state timer (fase/sisa
-    // waktu/loop) jangan ditimpa; berlaku mulai periode berikutnya.
-    if (ramState.get(p.id)?.restarting) continue;
-    if (!p.timerOn) timers.delete(p.id);
-    else if (running.has(p.id)) startTimer(p, (t && t.loop) || 1); // langsung berlaku
-    else if (t) { const rd = randomDelayMinutes(p); timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: p.loopCount }); }
-  }
+  for (const p of chosen) applyTimerSettings(p);
   res.json({ updated: chosen.length });
 });
 
@@ -6454,6 +6497,11 @@ app.put('/api/profiles/:id', (req, res) => {
     ctx.pages().forEach((pg) => applyZoomToPage(pg, ctx.zoom));
   }
   save(list);
+  // Timer dari Edit Profil langsung berlaku (dulu hanya tersimpan,
+  // timer berjalan tidak berubah sampai Stop-Start).
+  if (['timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax'].some((k) => k in patch)) {
+    applyTimerRandomFields(list[i], list[i]); applyTimerSettings(list[i]);
+  }
   // Simpan Edit Profil yang memuat field makro = perintah eksplisit:
   // profil berjalan langsung menjalankannya sekarang, walau nilainya
   // sama dengan sebelumnya (idempoten, lagu jalan tidak di-toggle).
@@ -6803,7 +6851,15 @@ async function doStopProfile(id) {
   { const ms = macroState.get(id); if (ms) { if (ms.timer) clearTimeout(ms.timer); ms.timer = null; ms.queue = []; } }
   { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
   const ctx = running.get(id);
-  if (ctx) { await saveCookiesNow(id); await ctx.close().catch(() => {}); }
+  if (ctx) {
+    // Stop tidak boleh menggantung: simpan cookie/close dibatasi waktu,
+    // profil tetap dianggap berhenti walau browser lambat menutup.
+    await withTimeout(saveCookiesNow(id), 5000);
+    await withTimeout(ctx.close(), 8000);
+    if (running.get(id) === ctx) {
+      try { await withTimeout(ctx.browser() && ctx.browser().close(), 3000); } catch (e) {}
+    }
+  }
   running.delete(id);
   const man = manualRunning.get(id);
   if (man) {
@@ -6812,6 +6868,41 @@ async function doStopProfile(id) {
     manualRunning.delete(id);
   }
 }
+
+// ---- Save Aktivitas: simpan DAFTAR profil yang sedang kebuka saja
+// (mis. 49 profil acak negara). Setting TIDAK ikut disimpan, jadi
+// Play Aktivitas selalu memakai setting TERBARU tiap profil (dibaca
+// segar saat Play), tidak rollback ke setting saat Save.
+app.get('/api/activity', (req, res) => {
+  const a = loadSettings().activity;
+  const list = load();
+  const ids = a ? a.ids.filter((id) => list.some((p) => p.id === id)) : [];
+  res.json({ savedAt: a ? a.savedAt : null, count: ids.length, running: ids.filter((id) => running.has(id)).length });
+});
+app.post('/api/activity/save', (req, res) => {
+  const ids = [...running.keys()];
+  if (!ids.length) return res.status(400).json({ error: 'Belum ada profil yang kebuka untuk disimpan.' });
+  saveSettings({ activity: { ids, savedAt: new Date().toISOString() } });
+  res.json({ saved: ids.length });
+});
+app.post('/api/activity/play', (req, res) => {
+  const a = loadSettings().activity;
+  if (!a || !a.ids.length) return res.status(400).json({ error: 'Belum ada aktivitas tersimpan. Buka profilnya lalu klik Save Aktivitas.' });
+  const todo = a.ids.filter((id) => !running.has(id) && !manualRunning.has(id));
+  // Jalan di latar berurutan jeda kecil (RDP tidak dihantam serentak);
+  // tiap profil dibaca segar dari data agar setting terakhir yang masuk.
+  (async () => {
+    for (const id of todo) {
+      pendingActions.delete(id);
+      try {
+        const prof = load().find((x) => x.id === id);
+        if (prof && !running.has(id)) await doStartProfile(prof);
+      } catch (e) { console.error('Play Aktivitas', id, e.message); }
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  })().catch((e) => console.error('Play Aktivitas', e));
+  res.json({ scheduled: todo.length, alreadyRunning: a.ids.length - todo.length, total: a.ids.length });
+});
 
 // Start/Stop massal ber-jeda acak: tiap profil menunggu jeda acak
 // sendiri (range buka untuk Start, range tutup untuk Stop, dalam
@@ -7377,6 +7468,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (b.settings.autoRefresh) patch.autoRefresh = normAutoRefresh(b.settings.autoRefresh);
     if (normMacroGlobal(b.settings.macroGlobal)) { patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal); patch.macroGlobalUnified = true; }
     if (b.settings.ramGuard) patch.ramGuard = normRamGuardSettings(b.settings.ramGuard);
+    if (normActivity(b.settings.activity)) patch.activity = normActivity(b.settings.activity);
     if (Object.keys(patch).length) saveSettings(patch);
     // Makro global dari backup setara semua setting: terapkan ke
     // semua profil agar sub menu Makro langsung terisi sama.

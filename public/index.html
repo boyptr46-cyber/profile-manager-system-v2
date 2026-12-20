@@ -273,7 +273,7 @@
   /* 5. Minimalis (Fokus) */
   [data-layout="minimal"] main { max-width:1160px; }
   [data-layout="minimal"] .cg { border-radius:16px; margin-bottom:16px; }
-  [data-layout="minimal"] th:nth-child(5), [data-layout="minimal"] td:nth-child(5) { display:none; }
+  [data-layout="minimal"] th:nth-child(4), [data-layout="minimal"] td:nth-child(4) { display:none; }
   [data-layout="minimal"] th, [data-layout="minimal"] td { padding:13px 16px; }
   [data-layout="minimal"] .av { width:34px; height:34px; border-radius:50%; }
   /* Picker Tema & Tata Letak */
@@ -341,6 +341,10 @@
   #statsBar { padding-top:3px; margin-top:2px; gap:2px; }
   main { padding-top:8px; }
   .cbar { margin-bottom:8px; }
+  th.fp-col, td.fp-col { width:150px; max-width:150px; }
+  td.fp-col .pill { margin:0 3px 3px 0; font-size:10.5px; padding:1px 6px; }
+  th.status-col, td.status-col { width:30%; min-width:250px; }
+  td.ip-col { white-space:nowrap; font-size:12px; font-variant-numeric:tabular-nums; }
   @media (max-width:520px) { .brand .sub { display:none; } .brand h1 { white-space:normal; } #verInfo { white-space:normal; } }
 </style>
 </head>
@@ -379,6 +383,8 @@
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
       <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
+      <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
+      <button class="sec" id="playActivityBtn" title="Play lagi profil tersimpan dengan setting terbaru">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -1320,18 +1326,17 @@ function profileRow(p) {
   return `<tr id="row-${p.id}" class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)} <span class="cbadge ${isActiveProfile(p) ? 'on' : ''}" style="--cc:${countryColor(profileCountry(p))}" title="${esc(countryName(profileCountry(p)))}${isActiveProfile(p) ? ' — profil ini aktif' : ''}"><span class="cdot"></span>${esc(profileCountry(p) || '??')}</span><span id="badges-${p.id}">${playBadges(p)}${accountLoginBadges(p)}</span><div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}${p.cookieCount ? `${displayNotes(p.notes) ? ' ' : ''}🍪 ${p.cookieCount}` : ''}</div></span></span></td>
-    <td><span class="chip" title="${p.browserLock ? 'Terkunci ke browser ini' : (p.browser ? 'Browser profil ini' : 'Mengikuti browser default')}">${p.browserLock ? '🔒 ' : ''}${BR[effBrowser(p)] || effBrowser(p)} ${brVer(effBrowser(p))}${p.browserLock ? '' : (p.browser ? '' : ' · default')}${browserInstalled(effBrowser(p)) ? '' : ' ⚠'}</span></td>
-    <td id="ip-${p.id}">${ipCell(p)}</td>
-    <td>${fpCell(p)}</td>
-    <td><span class="dot ${p.running || p.manualLogin ? 'on' : ''}"></span>${p.manualLogin ? 'Login Manual' : (p.running ? 'Berjalan' : 'Berhenti')}${p.proxyBlocked && !p.running ? `<div style="font-size:11px;color:var(--bad)" title="${esc((p.proxyBlock && p.proxyBlock.reason) || 'Wajib proxy tapi proxy kosong: Start diblokir agar IP asli tidak bocor. Isi proxy dulu, atau matikan ceklis Wajib proxy di Edit Profil.')}">⚠ proxy kosong — Start diblokir</div>` : ''}${!p.running && p.lastKill ? `<div style="font-size:11px;color:var(--bad)" title="${esc(p.lastKill.reason)}">⛔ ${p.lastKill.noReplacement ? 'Proxy mati, belum ada pengganti negara sama — dicoba lagi otomatis' : 'Proxy mati — dihentikan ' + esc(ago(p.lastKill.at))}</div>` : ''}${p.running && p.proxyHealth && p.proxyHealth.slow ? `<div style="font-size:11px;color:var(--warn,#d8a13a)" title="Proxy hidup tapi lambat, profil tetap jalan">🐌 Proxy lambat (${p.proxyHealth.ms} ms) — tetap jalan</div>` : ''}${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span><span id="macro-${p.id}">${p.macroAutoOn ? macroInfo(p) : ''}</span></td>
+      <span>${esc(p.name)}<span id="badges-${p.id}">${playBadges(p)}${accountLoginBadges(p)}</span>${displayNotes(p.notes) ? `<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}</div>` : ''}</span></span></td>
+    <td class="ip-col" id="ip-${p.id}">${ipCell(p)}</td>
+    <td class="fp-col">${fpCell(p)}</td>
+    <td class="status-col">${timerInfo(p)}<span id="ram-${p.id}">${ramInfo(p)}</span><span id="macro-${p.id}">${p.macroAutoOn ? macroInfo(p) : ''}</span></td>
     <td class="act">
-      ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop')">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start')">Start</button>`}
-      ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela Chrome profil ini ke depan (restore bila minimize, tab Spotify aktif, judul [${esc(p.name)}])">👁 View</button>` : ''}
+      ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop',this)">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start',this)">Start</button>`}
+      ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela profil ini ke depan">👁 View</button>` : ''}
       ${playProblem(p) ? `<button class="sec" onclick="macroRescanCall(['${p.id}'],'auto-play')" title="Scan ulang Auto Play profil ini sekarang">🔄 Scan ulang</button>` : ''}
-      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun (Google, Spotify, dll.) — browser yang dipilih otomatis mengunci profil ini">🔑 Login</button>` : ''}
-      <span class="macro-badge ${p.macroAutoOn ? 'on' : ''}" title="Status makro profil ini${p.macroFollowGlobal ? ' (mengikuti Makro Global)' : ''}. Ubah lewat 🎵 Makro / Makro Global / Edit Profil.">Makro ${p.macroAutoOn ? 'ON' : 'OFF'}${p.macroFollowGlobal ? ' 🌐' : ''}</span>
-      <button class="sec" onclick="edit('${p.id}')" title="Edit profil — termasuk Timer, Makro, History, dan kunci browser">Edit</button>
+      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun">🔑 Login</button>` : ''}
+      <span class="macro-badge ${p.macroAutoOn ? 'on' : ''}" title="Status makro profil ini">Makro ${p.macroAutoOn ? 'ON' : 'OFF'}${p.macroFollowGlobal ? ' 🌐' : ''}</span>
+      <button class="sec" onclick="edit('${p.id}')" title="Edit profil">Edit</button>
     </td>
   </tr>`;
 }
@@ -1372,7 +1377,7 @@ function renderDashboard() {
         </div>
         <div class="cg-body">
           ${items.length ? `<table>
-            <thead><tr><th style="width:32px"><input type="checkbox" ${allInGroup ? 'checked' : ''} onchange="toggleGroupSel(${kArg},this.checked)" title="Pilih semua di ${esc(countryTitle(k))}"></th><th>Nama</th><th>Browser</th><th>IP / Negara</th><th>Fingerprint</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th style="width:32px"><input type="checkbox" ${allInGroup ? 'checked' : ''} onchange="toggleGroupSel(${kArg},this.checked)" title="Pilih semua di ${esc(countryTitle(k))}"></th><th>Nama</th><th>IP / Negara</th><th class="fp-col">Fingerprint</th><th class="status-col">Status</th><th></th></tr></thead>
             <tbody>${items.map(profileRow).join('')}</tbody>
           </table>` : `<div class="cg-empty">Belum ada profil di ${esc(countryTitle(k))}. <button style="margin-left:8px" onclick="newProfileIn(${kArg})">+ Buat ${esc(countryTitle(k))}</button></div>`}
         </div>
@@ -1383,9 +1388,30 @@ function renderDashboard() {
   renderStats();
 }
 
+let activityCount = 0;
+async function loadActivity() {
+  try {
+    const r = await api('/api/activity');
+    activityCount = r.count || 0;
+    const b = $('#playActivityBtn');
+    if (b) b.textContent = activityCount ? `▶ Play Aktivitas (${activityCount})` : '▶ Play Aktivitas';
+  } catch (e) {}
+}
+$('#saveActivityBtn').onclick = async () => {
+  try { const r = await api('/api/activity/save', 'POST'); toast(`💾 Aktivitas tersimpan: ${r.saved} profil kebuka.`); loadActivity(); }
+  catch (e) { alert(e.message); }
+};
+$('#playActivityBtn').onclick = async () => {
+  try {
+    const r = await api('/api/activity/play', 'POST');
+    toast(r.scheduled ? `▶ Play Aktivitas: ${r.scheduled} profil dijalankan (setting terbaru).` : '▶ Semua profil aktivitas sudah jalan.');
+    setTimeout(refresh, 1500);
+  } catch (e) { alert(e.message); }
+};
 async function refresh(opts) {
   if (opts && opts.browsers) await loadBrowsers();
   profiles = await api('/api/profiles');
+  loadActivity();
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   renderDashboard();
   lastRefreshAt = Date.now();
@@ -1509,21 +1535,11 @@ function fmtRam(bytes) {
 }
 function ramInfo(p) {
   const r = p.ram || {};
-  const parts = [];
-  if (r.restarting) {
-    parts.push('<div style="font-size:11px;color:var(--warn)">♻ Restart otomatis karena RAM…</div>');
-  } else if (p.running) {
-    const limitBytes = (r.limitMB || 2048) * 1048576;
-    const ratio = r.bytes != null ? r.bytes / limitBytes : 0;
-    const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
-    const metricNote = r.metric === 'private-working-set' ? 'Private Working Set, mendekati kolom Memory Task Manager'
-      : r.metric === 'rss' ? 'RSS (Linux/macOS, shared pages ikut terhitung)' : 'pohon proses browser profil ini';
-    parts.push(`<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums" title="RAM profil ini (${metricNote})${r.guardEnabled ? ` · RAM guard mode ${RAM_MODE_LABEL[r.mode] || r.mode} aktif di atas ${r.limitMB} MB` : ' · RAM guard nonaktif'}">🧠 RAM <span class="ram-num" data-bytes="${r.bytes == null ? '' : r.bytes}">${fmtRam(r.bytes)}</span>${r.guardEnabled ? ' / ' + fmtRam(limitBytes) : ''}${r.peakBytes ? ` · puncak ${fmtRam(r.peakBytes)}` : ''}</div>`);
-  } else {
-    parts.push('<div class="mut" style="font-size:11px">🧠 RAM –</div>');
-  }
-  if (r.lastError) parts.push(`<div style="font-size:11px;color:var(--bad)" title="${esc(r.lastError)}">⚠ ${esc(r.lastError)}</div>`);
-  return parts.join('');
+  if (r.restarting) return '<div style="font-size:11px;color:var(--warn)">♻ Restart RAM…</div>';
+  const limitBytes = (r.limitMB || 2048) * 1048576;
+  const ratio = p.running && r.bytes != null ? r.bytes / limitBytes : 0;
+  const color = ratio >= 1 ? 'var(--bad)' : ratio >= 0.75 ? 'var(--warn)' : 'var(--mut)';
+  return `<div style="font-size:11px;color:${color};font-variant-numeric:tabular-nums">RAM <span class="ram-num" data-bytes="${p.running && r.bytes != null ? r.bytes : ''}">${p.running ? fmtRam(r.bytes) : '–'}</span> / ${fmtRam(limitBytes)}</div>`;
 }
 // Monitor RAM bergerak seperti Task Manager: poll /api/ram tiap 2,5 detik,
 // TERPISAH dari Auto refresh dashboard (tetap jalan walau auto refresh
@@ -1602,20 +1618,16 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 window.addEventListener('focus', pollLiveStatus);
 function timerInfo(p) {
   const parts = [];
-  if (p.startedAt && p.timer && (p.running || p.manualLogin)) {
-    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">🕒 Buka: <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
+  if (p.startedAt && (p.running || p.manualLogin)) {
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">Berjalan <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
   }
   if (p.timer) {
-    const loop = p.timer.loop || 1;
-    const maxL = p.timer.maxLoops || 0;
-    const isLast = p.timer.phase === 'on' && maxL > 0 && loop >= maxL;
-    const lbl = p.timer.phase === 'on' ? (isLast ? 'OFF dalam' : 'Jeda dalam') : 'Nyala lagi';
-    const loopTxt = maxL > 0 ? `Loop ${loop}/${maxL}` : `Loop ${loop}/∞`;
-    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">⏳ ${lbl}: <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b> · ${loopTxt}${p.timer.randomDelayMin > 0 ? ` · 🎲 acak ${esc(p.timer.randomDelayMin)} mnt` : ''}</div>`);
+    const lbl = p.timer.phase === 'on' ? 'Jeda dalam' : 'Nyala lagi';
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.timer.until}">${fmtDur(p.timer.until - Date.now())}</b></div>`);
   }
   if (p.pendingAction) {
-    const lbl = p.pendingAction.action === 'start' ? '🎲 Buka acak dalam' : '🎲 Tutup acak dalam';
-    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl}: <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b> (jeda ${esc(p.pendingAction.delayMin)} mnt)</div>`);
+    const lbl = p.pendingAction.action === 'start' ? 'Buka dalam' : 'Tutup dalam';
+    parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b></div>`);
   }
   return parts.join('');
 }
@@ -1628,6 +1640,9 @@ setInterval(() => {
   document.querySelectorAll('[data-until]').forEach((el) => {
     const t = Number(el.dataset.until);
     if (t) el.textContent = fmtDur(t - now);
+  });
+  document.querySelectorAll('[data-macro-done-until]').forEach((el) => {
+    if (now > Number(el.dataset.macroDoneUntil)) el.remove();
   });
 }, 1000);
 const osLabel = (p) => ({ windows: 'Windows', mac: 'macOS', linux: 'Linux', android: '📱 Android', ios: '📱 iPhone' }[p.os] || { Win32: 'Windows', MacIntel: 'macOS', 'Linux x86_64': 'Linux', 'Linux armv81': '📱 Android', 'Linux armv8l': '📱 Android', iPhone: '📱 iPhone' }[p.platform] || p.platform || 'default');
@@ -1657,7 +1672,12 @@ $('#selAll').onchange = (e) => {
   renderDashboard();
 };
 
-async function act(id, a) { try { const r = await api(`/api/profiles/${id}/${a}`, 'POST'); if (a === 'start' && r && r.geo && r.geo.proxySwapped) toast('🔁 Proxy mati diganti otomatis dari daftar proxy negara sama, profil jalan lagi.'); else if (a === 'start' && r && r.geo && r.geo.proxySlow) toast('🐌 Proxy lambat tapi hidup, profil tetap dijalankan.'); } catch (e) { alert(e.message); } refresh(); }
+async function act(id, a, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = a === 'stop' ? 'Stop…' : 'Start…'; }
+  try { const r = await api(`/api/profiles/${id}/${a}`, 'POST'); if (a === 'start' && r && r.geo && r.geo.proxySwapped) toast('🔁 Proxy mati diganti otomatis dari daftar proxy negara sama, profil jalan lagi.'); }
+  catch (e) { alert(e.message); }
+  refresh();
+}
 async function viewProfile(id) {
   const p = profiles.find((x) => x.id === id);
   try {
@@ -2025,22 +2045,19 @@ function macroSyncDlg() {
 }
 $('#macroSyncBtn').onclick = () => macroSyncDlg();
 function macroInfo(p) {
-  // Baris profil ringkas: info makro normal (ringkasan, artis, play
-  // terkonfirmasi, Auto Play) tidak ditampilkan. Hanya masalah yang
-  // perlu tindakan user yang tetap muncul.
-  const rt = p.macro || {};
-  const lines = [];
-  if (rt.playStatus === 'failed') lines.push('<div style="color:var(--bad)">⚠ gagal play</div>');
-  else if (rt.playStatus === 'logged-out') lines.push('<div style="color:var(--warn)">⚠ Spotify belum login</div>');
-  else if (rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
-    const q = rt.queue || {};
+  const rt = p.macro || {}, q = rt.queue || {};
+  if (rt.playStatus === 'failed') return '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>';
+  if (rt.playStatus === 'logged-out') return '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>';
+  if (q.busy || q.current || (q.queued && q.queued.length) || rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
+    const what = q.current || (q.queued && q.queued[0]) || 'makro';
     const pos = q.position ? `Antre #${q.position} · ` : '';
-    const next = q.queued && q.queued.length ? ` · antre berikutnya: ${esc(q.queued.join(', '))}` : '';
-    lines.push(`<div style="color:var(--warn)">⏳ ${pos}${esc(rt.lastAction || q.stage || 'makro menjalankan perintah…')}${next}</div>`);
+    return `<div style="font-size:11px;color:var(--warn)">⏳ ${pos}Makro: ${esc(what)}…</div>`;
   }
-  else if (rt.playStatus === 'login-unknown') lines.push('<div style="color:var(--warn)">⏳ status login Spotify belum pasti, dicek lagi…</div>');
-  if (rt.lastError) lines.push(`<div style="color:var(--warn)">${esc(rt.lastError)}</div>`);
-  return lines.length ? `<div style="font-size:11px;margin-top:2px">${lines.join('')}</div>` : '';
+  if (q.result && q.doneAt && Date.now() - q.doneAt < 8000) {
+    const ok = !String(q.result).startsWith('gagal');
+    return `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>`;
+  }
+  return '';
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
@@ -2965,27 +2982,17 @@ const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000)
 const checking = new Set();
 function ipCell(p) {
   const mode = p.proxyServer ? 'proxy' : (p.connectionMode || '');
-  const modeLabel = mode === 'proxy'
-    ? '<span style="color:var(--ok)">via proxy</span>'
-    : mode === 'direct'
-      ? '<span style="color:var(--bad);font-weight:700">direct ⚠ IP asli</span>'
-      : '<span style="color:var(--bad);font-weight:700">mode belum dipilih ⚠</span>';
   if (!p.proxyServer && mode !== 'direct') {
-    // Proxy kosong/wajib proxy: cek IP direct DIBLOKIR, hasil lama
-    // direct tidak ditampilkan (IP asli tidak terus tampil).
-    return `<div class="ipbox"><span style="color:var(--bad);font-size:11px" title="Isi proxy / pilih mode koneksi di Edit Profil. Scan direct tidak dijalankan agar IP asli tidak terbaca.">⚠ ${mode === 'proxy' ? 'proxy kosong' : 'mode belum dipilih'} — cek IP diblokir</span><div>${modeLabel}</div></div>`;
+    return `<span style="color:var(--bad);font-size:11px" title="Isi proxy / pilih mode koneksi di Edit Profil">⚠ ${mode === 'proxy' ? 'proxy kosong' : 'mode belum dipilih'}</span>`;
   }
   const c = (p.lastCheck && p.lastCheck.direct && mode !== 'direct') ? null : p.lastCheck;
-  if (checking.has(p.id)) return '<span class="ipc mut"><span class="dot wait"></span>Memeriksa…</span>';
-  if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek"><span class="dot"></span>Belum dicek</span><div>${modeLabel}</div>`;
-  const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang`;
-  if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${tip}"><span class="dot bad"></span>MATI</span><div class="mut" style="font-size:11px">${esc((c.error || '').replace(/^Gagal mendeteksi lokasi IP \(cek proxy\): /, '').replace(/^apiRequestContext\.\w+: /, '').replace(/connect ECONNREFUSED.*/, 'proxy menolak koneksi').replace(/Timeout.*exceeded.*/i, 'timeout').slice(0, 40))}</div>`;
-  const t = c.ipType, badge = t ? `<span class="pill ${t === 'DC' ? 'dc' : t === 'MOBILE' ? 'mob' : 'isp'}" title="${t === 'DC' ? 'Data center / hosting' : t === 'MOBILE' ? 'Jaringan seluler' : 'ISP (internet rumahan/kantor)'}">${t}</span>` : '';
+  if (checking.has(p.id)) return '<span class="ipc mut">Memeriksa…</span>';
+  if (!c) return `<span class="ipc mut" onclick="checkIp('${p.id}')" title="Klik untuk cek IP">Belum dicek</span>`;
+  const tip = `Dicek ${ago(c.at)} · klik untuk cek ulang${c.city ? ' · ' + c.city : ''}${c.isp ? ' · ' + c.isp : ''}`;
+  if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${esc(tip)}">MATI</span>`;
+  const type = mode === 'direct' ? 'DIRECT' : (c.ipType || '');
   const mismatch = c.mismatch || p.ipMismatch;
-  return `<div class="ipbox"><span class="ipc" onclick="checkIp('${p.id}')" title="${tip}"><span class="dot on"></span>${flag(normCountry(c.country))} ${esc(normCountry(c.country) || '?')} · ${esc(c.ip || '')}</span>
-    <div>${badge}<span class="mut">${esc(c.city || '')} · ${c.ms} ms · </span>${modeLabel}</div>
-    ${mismatch ? `<div style="color:var(--bad);font-size:11px;font-weight:700">⚠ IP terbaca ${esc(mismatch.seen)}, proxy ${esc(mismatch.expected)} — cek/ganti proxy</div>` : ''}
-    ${c.isp ? `<div class="mut" style="font-size:11px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.isp)}">${esc(c.isp)}</div>` : ''}</div>`;
+  return `<span class="ipc" onclick="checkIp('${p.id}')" title="${esc(tip)}">${esc(c.ip || '')} · ${esc(normCountry(c.country) || '?')}${type ? ' · ' + esc(type) : ''} · ${esc(c.ms)} ms</span>${mismatch ? `<div style="color:var(--bad);font-size:11px;font-weight:700">⚠ IP ${esc(mismatch.seen)} ≠ proxy ${esc(mismatch.expected)}</div>` : ''}`;
 }
 async function checkIp(id) {
   if (checking.has(id)) return;
