@@ -244,13 +244,23 @@ module.exports = function initRotation({ app, load, launch, running, timers, sav
 
   app.post('/api/rotation/stop', async (req, res) => {
     const stopProfiles = req.body && req.body.stopProfiles === false ? false : true;
+    cancel();
+    if (stopProfiles) await stopAllRunning();
+    res.json(statusPayload());
+  });
+
+  // Batalkan jadwal rotasi tanpa menutup profil (Stop Semua di server
+  // utama yang menutup semua profil secara paksa/paralel sesudahnya,
+  // jadi rotasi tidak boleh menyalakan grup berikutnya lagi).
+  function cancel() {
+    const wasActive = state.active;
     state.runToken++;
     state.active = false;
     state.phase = 'idle';
     state.until = null;
     state.startedAt = null;
     state.busy = false;
-    if (stopProfiles) await stopAllRunning();
-    res.json(statusPayload());
-  });
+    return wasActive;
+  }
+  return { cancel };
 };

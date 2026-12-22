@@ -5,6 +5,28 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-22
 
+### Stop Paksa + Stop Semua, Timer Global ON/OFF (v75)
+- **■ Stop Paksa** di sub menu: profil yang diceklis sekali klik
+  langsung berhenti bersamaan — tanpa jeda acak, tanpa berurutan
+  satu-satu, tanpa dialog tambahan. Profil yang tidak diceklis
+  tidak disentuh; jadwal/timer profil terpilih ikut batal.
+- **■ Stop Semua** baru di sub menu: sekali klik (satu konfirmasi
+  ringkas menyebut jumlahnya) paksa tutup semua profil yang
+  berjalan/terjadwal sekaligus, tanpa menceklis satu-satu.
+  Rotasi negara ikut dibatalkan agar tidak nyala lagi sendiri.
+- Penutupan paralel; cookie disimpan cepat dulu sebisa mungkin,
+  profil yang macet menutup tidak menahan profil lain. Start
+  massal tetap jeda acak seperti sebelumnya.
+- **Timer Global sekarang ON/OFF saja**: dialog hanya Cakupan
+  (All / negara) + ceklis **Aktifkan timer**. Field angka
+  dihapus dari dialog global; angka nyala/jeda memakai riwayat
+  terakhir (belum ada riwayat = 720/180). Angka per profil tetap
+  bisa diubah di Edit Profil.
+- Perbaikan timer hidup: ON pada profil yang berhenti sekarang
+  langsung masuk siklus jeda -> nyala lagi sendiri tanpa
+  Stop-Start manual (dulu profil berhenti tidak dijadwalkan
+  apa-apa, jadi ON terasa tidak work sedangkan OFF bekerja).
+
 ### Timer Global All / negara + riwayat ceklis (v74)
 - Tombol **⏱ Timer Global** di sub menu (Aksi Massal) sekarang
   membuka dialog walau tidak ada profil dipilih. Di dialog ada

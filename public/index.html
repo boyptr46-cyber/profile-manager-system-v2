@@ -406,7 +406,7 @@
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <span class="sep"></span>
-    <button class="sec" data-bulk="timer" title="Timer Global: cakupan All atau negara tertentu, ceklis + angka tersimpan sebagai riwayat">⏱ Timer Global</button>
+    <button class="sec" data-bulk="timer" title="Timer Global ON/OFF: cakupan All atau negara tertentu">⏱ Timer Global</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + 4 ceklis: Auto Play, Follow + Like list lagu, Shuffle + Looping, Penjaga untuk profil terpilih atau semua profil">🎵 Makro</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
@@ -417,7 +417,8 @@
     <button class="sec" data-bulk="proxy">🛡 Set proxy</button>
     <span class="sep"></span>
     <button class="sec" data-bulk="start">▶ Start</button>
-    <button class="sec" data-bulk="stop">■ Stop</button>
+    <button class="sec" data-bulk="stop" title="Stop paksa profil yang diceklis: sekali klik semua langsung berhenti bersamaan">■ Stop Paksa</button>
+    <button class="sec" id="stopAllBtn" title="Paksa tutup SEMUA profil yang berjalan/terjadwal sekaligus, tanpa menceklis satu-satu">■ Stop Semua</button>
     <button class="sec" data-bulk="del">🗑 Hapus</button>
   </div>
   <div id="groups"></div>
@@ -734,10 +735,11 @@ const timerRandomOf = (p) => {
   const his = [p.randomOpenMax, p.randomCloseMax].map(Number).filter((n) => n > 0);
   return [los.length ? Math.min(...los) : 0, his.length ? Math.max(...his) : 0];
 };
-// Timer Global: cakupan All / negara tertentu. Riwayat setting
-// terakhir dari server ditampilkan lagi persis (ceklis + angka),
-// dan simpan menulis field timer ke semua profil dalam cakupan
-// sehingga ceklis di Edit Profil tiap profil ikut terceklist.
+// Timer Global ON/OFF saja: cakupan All / negara tertentu + satu
+// ceklis Aktifkan timer. Angka nyala/jeda memakai riwayat terakhir
+// di server. Simpan menulis timerOn ke semua profil cakupan
+// sehingga ceklis di Edit Profil tiap profil ikut terceklist, dan
+// profil berhenti pun langsung masuk siklus jeda -> nyala lagi.
 async function timerGlobalDlg(selectedIds) {
   let info;
   try { info = await api('/api/timer-global'); }
@@ -749,17 +751,18 @@ async function timerGlobalDlg(selectedIds) {
     : profiles.filter((p) => scopeOf(p) === scope);
   const scopeLabel = (scope) => scope === 'all' ? 'All'
     : scope === '__none__' ? 'Tanpa Negara' : countryName(scope);
-  // Bawaan: negara profil terpilih bila semuanya satu negara; selain
-  // itu cakupan riwayat terakhir; belum pernah setting global = All.
+  // Bawaan: cakupan riwayat terakhir persis (dialog dibuka lagi =
+  // ON/OFF + cakupan terakhir); belum pernah setting global =
+  // negara profil terpilih bila satu negara, selain itu All.
   const sel = profiles.filter((x) => (selectedIds || []).includes(x.id));
   const selScopes = [...new Set(sel.map(scopeOf))];
-  let scope = selScopes.length === 1 ? selScopes[0]
-    : (history && (history.scope === 'all' || countries.some((c) => (c.code || '__none__') === history.scope))
-      ? history.scope : 'all');
+  let scope = (history && (history.scope === 'all' || countries.some((c) => (c.code || '__none__') === history.scope)))
+    ? history.scope
+    : (selScopes.length === 1 ? selScopes[0] : 'all');
   const d = document.createElement('dialog');
   d.style.width = '420px';
   const histLine = history
-    ? `Terakhir: ${esc(scopeLabel(history.scope))} · ${history.timerOn === null ? 'campur' : history.timerOn ? 'ON' : 'OFF'} · ${esc(history.onMinutes)}/${esc(history.offMinutes)}`
+    ? `Terakhir: ${esc(scopeLabel(history.scope))} · ${history.timerOn ? 'ON' : 'OFF'} · ${esc(history.onMinutes)}/${esc(history.offMinutes)}`
     : '';
   d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">⏱ Timer Global</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></span></div>
     <label>Cakupan<select id="tgScope">
@@ -767,81 +770,35 @@ async function timerGlobalDlg(selectedIds) {
       ${countries.map((c) => `<option value="${esc(c.code || '__none__')}">${c.code ? esc(flag(c.code)) + ' ' + esc(countryName(c.code)) : 'Tanpa Negara'} (${esc(c.count)} profil)</option>`).join('')}
     </select></label>
     ${histLine ? `<div class="mut" style="margin-top:8px;font-size:12px">${histLine}</div>` : ''}
-    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt);margin-top:10px"><input type="checkbox" id="tgOn"> Aktifkan timer</label>
-    <div style="display:flex;gap:8px;margin-top:10px">
-      <label style="width:50%">Nyala (menit)<input id="tgOnM" type="number" min="1"></label>
-      <label style="width:50%">Jeda (menit)<input id="tgOffM" type="number" min="1"></label>
-    </div>
-    <label style="margin-top:10px">Looping berapa kali lalu OFF (0 = tak terbatas / ∞)<input id="tgLoop" type="number" min="0"></label>
-    <div style="display:flex;gap:8px;margin-top:10px">
-      <label style="width:50%">🎲 Random dari (menit)<input id="tgRMin" type="number" min="0" max="1440" step="0.1"></label>
-      <label style="width:50%">🎲 Random sampai (menit)<input id="tgRMax" type="number" min="0" max="1440" step="0.1"></label>
-    </div>
-    <div class="mut" id="tgMixed" style="margin-top:8px;font-size:12px;display:none">Nilai profil di cakupan ini berbeda-beda</div>`;
-  const scopeSel = d.querySelector('#tgScope'), on = d.querySelector('#tgOn'),
-    onM = d.querySelector('#tgOnM'), offM = d.querySelector('#tgOffM'),
-    loops = d.querySelector('#tgLoop'), rMin = d.querySelector('#tgRMin'),
-    rMax = d.querySelector('#tgRMax'), mixedEl = d.querySelector('#tgMixed');
-  let onTouched = false;
-  on.onchange = () => { onTouched = true; on.indeterminate = false; };
-  const setNums = (v) => {
-    onM.value = v.onMinutes; offM.value = v.offMinutes;
-    loops.value = v.loopCount; rMin.value = v.randomMin; rMax.value = v.randomMax;
-  };
-  // Isi field dari keadaan profil di cakupan: seragam = tampil apa
-  // adanya; campur ON/OFF = ceklis tak tentu (simpan tanpa menyentuh
-  // ceklis tidak mengubah ON/OFF siapa pun); angka campur = angka
-  // yang tampil dipertahankan dan ditandai berbeda-beda.
-  const fillFromScope = () => {
+    <label style="flex-direction:row;gap:10px;align-items:center;color:var(--txt);margin-top:14px;font-size:16px;font-weight:600"><input type="checkbox" id="tgOn" style="width:22px;height:22px"> Aktifkan timer</label>`;
+  const scopeSel = d.querySelector('#tgScope'), on = d.querySelector('#tgOn');
+  // Ceklis selalu tegas ON atau OFF (tidak ada keadaan campur):
+  // cakupan riwayat = ON/OFF terakhir; cakupan lain = keadaan profil
+  // di cakupan itu (mayoritas ON bila campur). Simpan menerapkan
+  // persis ceklis yang terlihat ke semua profil cakupan.
+  const fillOn = () => {
+    if (history && scope === history.scope && typeof history.timerOn === 'boolean') {
+      on.checked = history.timerOn;
+      return;
+    }
     const list = inScope(scope);
-    const common = (fn) => {
-      const vs = list.map(fn);
-      return vs.length && vs.every((v) => v === vs[0]) ? vs[0] : null;
-    };
-    const cOn = common((x) => !!x.timerOn);
-    onTouched = false;
-    if (cOn === null) { on.checked = false; on.indeterminate = true; }
-    else { on.checked = cOn; on.indeterminate = false; }
-    const vals = {
-      onMinutes: common((x) => Number(x.onMinutes) || 600),
-      offMinutes: common((x) => Number(x.offMinutes) || 300),
-      loopCount: common((x) => Number(x.loopCount) || 0),
-      randomMin: common((x) => timerRandomOf(x)[0]),
-      randomMax: common((x) => timerRandomOf(x)[1]),
-    };
-    const mixed = cOn === null || Object.values(vals).some((v) => v === null);
-    if (!Object.values(vals).some((v) => v === null)) setNums(vals);
-    else if (!onM.value) setNums({ onMinutes: 600, offMinutes: 300, loopCount: 0, randomMin: 0, randomMax: 0 });
-    mixedEl.style.display = mixed ? '' : 'none';
+    const onCount = list.filter((x) => x.timerOn).length;
+    on.checked = list.length > 0 && onCount * 2 >= list.length && onCount > 0;
   };
   scopeSel.value = scope;
-  if (history && scope === history.scope) {
-    // Buka lagi = riwayat terakhir persis seperti disetting.
-    onTouched = false;
-    if (history.timerOn === null) { on.checked = false; on.indeterminate = true; }
-    else { on.checked = history.timerOn; on.indeterminate = false; }
-    setNums(history);
-    mixedEl.style.display = 'none';
-  } else fillFromScope();
-  scopeSel.onchange = () => { scope = scopeSel.value; fillFromScope(); };
+  fillOn();
+  scopeSel.onchange = () => { scope = scopeSel.value; fillOn(); };
   const close = () => { d.close(); d.remove(); };
   d.onclick = async (e) => {
     const v = e.target.dataset.v;
     if (v == null) return;
     if (v !== '1') { close(); return; }
     try {
-      const r = await api('/api/profiles/timer', 'POST', {
-        scope,
-        timerOn: on.indeterminate && !onTouched ? null : on.checked,
-        onMinutes: onM.value, offMinutes: offM.value, loopCount: loops.value,
-        randomMin: rMin.value, randomMax: rMax.value,
-      });
+      const r = await api('/api/profiles/timer', 'POST', { scope, timerOn: on.checked });
       close();
-      toast(on.indeterminate && !onTouched
-        ? `✅ Timer ${scopeLabel(scope)} disimpan untuk ${r.updated} profil.`
-        : on.checked
-          ? `✅ Timer ${scopeLabel(scope)} ON untuk ${r.updated} profil.`
-          : `✅ Timer ${scopeLabel(scope)} OFF untuk ${r.updated} profil.`);
+      toast(on.checked
+        ? `✅ Timer ${scopeLabel(scope)} ON untuk ${r.updated} profil.`
+        : `✅ Timer ${scopeLabel(scope)} OFF untuk ${r.updated} profil.`);
     } catch (err) { alert(err.message); }
     refresh();
   };
@@ -1843,13 +1800,20 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       const r = await api('/api/profiles/window', 'POST', { ids, ...size });
       toast(`✅ ${r.updated} profil diperbarui. Berlaku saat Start berikutnya.`);
     }
-    else if (kind === 'start' || kind === 'stop') {
+    else if (kind === 'stop') {
+      // Stop Paksa profil diceklis: sekali klik, semua langsung
+      // berhenti bersamaan, tanpa jeda acak / dialog tambahan.
+      const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: 'stop' });
+      selected.clear();
+      toast(r.stopped ? `■ ${r.stopped} profil dihentikan paksa.` : 'Tidak ada profil terpilih yang berjalan.');
+    }
+    else if (kind === 'start') {
       const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: kind });
       const maxDelay = Math.max(0, ...(r.scheduled || []).map((x) => x.delayMin || 0));
       const blockedNote = (r.blocked && r.blocked.length) ? `\n⛔ ${r.blocked.length} profil DIBLOKIR wajib proxy: ${r.blocked.map((x) => `${x.name} (${x.reason || 'proxy kosong'})`).join(', ')}. Isi/perpanjang proxy dulu, profil tidak dibuka Direct.` : '';
       toast((maxDelay > 0
-        ? `🎲 ${r.scheduled.length} profil dijadwalkan ${kind === 'start' ? 'buka' : 'tutup'} acak (jeda maks ${maxDelay} menit, lihat Status tiap profil).`
-        : `▶ ${r.scheduled.length} profil ${kind === 'start' ? 'dibuka' : 'ditutup'} berurutan.`) + blockedNote);
+        ? `🎲 ${r.scheduled.length} profil dijadwalkan buka acak (jeda maks ${maxDelay} menit, lihat Status tiap profil).`
+        : `▶ ${r.scheduled.length} profil dibuka berurutan.`) + blockedNote);
     } else if (kind === 'del') {
       if (!await askConfirm(`Hapus ${ids.length} profil beserta datanya?`)) return;
       for (const id of ids) await api(`/api/profiles/${id}`, 'DELETE');
@@ -1858,6 +1822,20 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
+
+// ■ Stop Semua: paksa tutup semua profil berjalan/terjadwal sekali
+// klik, tanpa menceklis satu-satu. Satu konfirmasi ringkas saja.
+$('#stopAllBtn').onclick = async () => {
+  const n = profiles.filter((p) => p.running || p.launching || p.manualLogin || p.timer || p.pendingAction).length;
+  if (!n) { toast('Tidak ada profil yang berjalan.'); return; }
+  if (!await askConfirm(`Stop paksa semua ${n} profil yang berjalan/terjadwal?`)) return;
+  try {
+    const r = await api('/api/profiles/stop-all', 'POST', {});
+    selected.clear();
+    toast(r.stopped ? `■ ${r.stopped} profil ditutup paksa.` : 'Tidak ada profil yang berjalan.');
+  } catch (e) { alert(e.message); }
+  refresh();
+};
 
 // ---- Makro Spotify Web: popup pilihan makro (per profil & massal) ----
 // Popup makro dibuka dari sub menu Makro / Edit Profil; tombol

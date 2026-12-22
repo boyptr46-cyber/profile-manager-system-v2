@@ -416,29 +416,37 @@ di mode Ringan/Bertahap tahap pertama).
 ### Timer Global + timer acak buka/tutup (menit)
 
 Tombol **⏱ Timer Global** di Aksi Massal membuka dialog timer
-dengan pilihan **Cakupan: All** (semua profil) atau negara
-tertentu, tanpa perlu memilih profil dulu. Ceklis **Aktifkan
-timer** tidak diceklis = OFF untuk cakupan itu. Setting global
-terakhir disimpan sebagai riwayat (dialog dibuka lagi menampilkan
-ceklis + angka terakhir), dan simpan menulis field timer ke semua
-profil dalam cakupan sehingga ceklis timer di Edit Profil tiap
-profil ikut terceklist dengan angka yang sama; profil di luar
-cakupan tidak disentuh. Cakupan campur ON/OFF menampilkan ceklis
-tak tentu — simpan tanpa menyentuh ceklis tidak mengubah ON/OFF
-siapa pun. Edit timer per profil tetap bisa sesudahnya.
+**ON/OFF saja**: pilihan **Cakupan: All** (semua profil) atau
+negara tertentu, plus satu ceklis **Aktifkan timer** (tidak
+diceklis = OFF), tanpa perlu memilih profil dulu. Angka
+nyala/jeda/looping/random memakai riwayat setting global
+terakhir (belum ada riwayat = nyala 720 / jeda 180 menit);
+dialog dibuka lagi menampilkan ON/OFF + cakupan terakhir persis.
+Simpan menulis timer ke semua profil dalam cakupan sehingga
+ceklis timer di Edit Profil tiap profil ikut terceklist; profil
+di luar cakupan tidak disentuh. ON pada profil yang berhenti
+langsung masuk siklus jeda -> nyala lagi sendiri tanpa
+Stop-Start manual. Edit timer per profil (termasuk angka)
+tetap bisa sesudahnya di Edit Profil → Timer & Lainnya.
 
-Di Edit Profil → Timer & Lainnya dan dialog ⏱ Timer Global ada
-isian manual dalam **menit** (boleh desimal, mis.
-0.5): **Random buka dari–sampai** dan **Random tutup dari–sampai**.
+Di Edit Profil → Timer & Lainnya ada isian manual dalam
+**menit** (boleh desimal, mis. 0.5): **Random dari–sampai**.
 Bawaan **0–0 = mati**, perilaku lama tidak berubah sampai diisi.
+
+**■ Stop Paksa** (profil diceklis) dan **■ Stop Semua** (semua
+profil berjalan/terjadwal, satu konfirmasi ringkas) menutup
+profil langsung bersamaan secara paralel — tanpa jeda acak dan
+tanpa klik satu-satu. Cookie disimpan cepat dulu sebisa
+mungkin; profil macet tidak menahan yang lain.
 
 Jeda acak ditambahkan ke durasi dasar timer: profil ditutup
 sesudah Nyala + acak tutup, dan nyala lagi sesudah Jeda + acak
 buka. Tiap profil mengundi angka sendiri di dalam range-nya, jadi
 buka/tutup menyebar dan tidak serentak. Range yang sama dipakai
-**Start/Stop massal** sebagai jeda sebelum aksi (dieksekusi
-berurutan sesuai waktu jatuh tempo); Start/Stop manual satu profil
-tetap langsung dan membatalkan jeda massal yang pending. Jeda yang
+**Start massal** sebagai jeda sebelum aksi (dieksekusi
+berurutan sesuai waktu jatuh tempo); Stop massal sekarang paksa
+langsung paralel (lihat di atas), dan Start/Stop manual satu
+profil tetap langsung serta membatalkan jeda massal yang pending. Jeda yang
 terpilih tampil di kolom Status (🎲 acak X mnt / hitung mundur
 buka-tutup acak). Setting ikut tersimpan, ter-clone, dan masuk
 Backup/Restore (backup lama tanpa field ini terbaca 0–0).

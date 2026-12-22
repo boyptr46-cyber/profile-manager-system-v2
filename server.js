@@ -760,8 +760,8 @@ const normTimerGlobal = (v) => {
   return {
     scope,
     timerOn: v.timerOn === true ? true : v.timerOn === false ? false : null,
-    onMinutes: Number(v.onMinutes) > 0 ? Number(v.onMinutes) : 600,
-    offMinutes: Number(v.offMinutes) > 0 ? Number(v.offMinutes) : 300,
+    onMinutes: Number(v.onMinutes) > 0 ? Number(v.onMinutes) : 720,
+    offMinutes: Number(v.offMinutes) > 0 ? Number(v.offMinutes) : 180,
     loopCount: Math.max(0, Math.floor(Number(v.loopCount) || 0)),
     randomMin, randomMax,
     savedAt: typeof v.savedAt === 'string' && v.savedAt ? v.savedAt : null,
@@ -2087,7 +2087,17 @@ const withTimeout = (promise, ms, fallback) => Promise.race([
 ]);
 
 const launchCancel = new Map(); // id -> token; Stop saat launch membatalkan Start
+const launchingProfiles = new Set(); // id yang sedang dalam proses dibuka (belum masuk running)
+// Pembungkus launch: profil yang sedang dibuka dihitung aktif/
+// terjadwal, jadi Stop Paksa / Stop Semua ikut membatalkannya dan
+// tidak ada profil yang lolos nyala sesudah Stop Semua ditekan
+// (mis. rotasi sedang membuka grup berikutnya).
 async function launch(profile, opts = {}) {
+  launchingProfiles.add(profile.id);
+  try { return await launchInner(profile, opts); }
+  finally { launchingProfiles.delete(profile.id); }
+}
+async function launchInner(profile, opts = {}) {
   const cancelToken = launchCancel.get(profile.id) || 0;
   assertProxyAllowed(profile); // wajib proxy + proxy kosong -> jangan buka browser sama sekali
   if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
@@ -5340,8 +5350,8 @@ app.use((req, res, next) => {
 });
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
-require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 74;
+const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
+const SERVER_VERSION = 75;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6032,22 +6042,25 @@ function startTimer(p, loop = 1) {
     timers.delete(p.id);
   }
 }
-// Terapkan setting timer yang baru disimpan (dialog Timer / Edit Profil)
-// ke state berjalan: ON saat profil jalan = hitung nyala mulai sekarang,
-// ON saat fase jeda = jeda dihitung ulang, OFF = timer berhenti.
-// Profil berhenti tanpa timer: berlaku saat Start berikutnya.
+// Terapkan setting timer yang baru disimpan (Timer Global ON/OFF /
+// Edit Profil) ke state berjalan:
+// - OFF = timer berhenti (ini yang sudah bekerja).
+// - ON saat profil jalan = fase nyala dihitung mulai sekarang, lalu
+//   jeda, lalu nyala lagi sendiri.
+// - ON saat profil BERHENTI = langsung masuk fase jeda sekarang dan
+//   nyala lagi sendiri sesudah jeda, TANPA Stop-Start manual. Dulu
+//   profil berhenti tidak dijadwalkan apa-apa (timer baru hidup saat
+//   Start manual berikutnya), jadi ON terasa tidak work sedangkan
+//   OFF bekerja.
 function applyTimerSettings(p) {
-  // Pengaturan timer disimpan ulang (dialog Timer massal/sub menu maupun
-  // Edit Profil, termasuk mematikan timer): riwayat looping mulai 0 lagi.
+  // Pengaturan timer disimpan ulang (Timer Global maupun Edit Profil,
+  // termasuk mematikan timer): riwayat looping mulai 0 lagi.
   resetTimerLoopDone(p.id);
-  if (ramState.get(p.id)?.restarting) return;
   const t = timers.get(p.id);
   if (!p.timerOn) { timers.delete(p.id); return; }
-  if (running.has(p.id)) startTimer(p, (t && t.loop) || 1);
-  else if (t) {
-    const rd = randomDelayMinutes(p);
-    timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 300) + rd * 60000, randomDelayMin: rd, loop: t.loop || 1, maxLoops: normLoops(p.loopCount) });
-  }
+  if (running.has(p.id)) { startTimer(p, (t && t.loop) || 1); return; }
+  const rd = randomDelayMinutes(p);
+  timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 180) + rd * 60000, randomDelayMin: rd, loop: (t && t.loop) || 1, maxLoops: normLoops(p.loopCount) });
 }
 async function timerTick() {
   const list = load();
@@ -6133,6 +6146,7 @@ const withStatus = (p) => {
     proxyBlock: proxyBlockState.get(p.id) ? { at: new Date(proxyBlockState.get(p.id).at).toISOString(), reason: proxyBlockState.get(p.id).reason } : null,
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
+    launching: launchingProfiles.has(p.id),
     manualLogin: manualRunning.has(p.id),
     // Badge akun Spotify: cek live terakhir bila ada, selain itu
     // status persisten terakhir; null = belum diketahui.
@@ -6311,7 +6325,22 @@ app.post('/api/profiles/timer', (req, res) => {
   // disentuh. timerOn null = ceklis campur tidak disentuh user:
   // ON/OFF tiap profil dipertahankan, angka tetap diterapkan.
   if (body.scope != null) {
-    const norm = normTimerGlobal({ ...body, savedAt: new Date().toISOString() });
+    // Dialog global sekarang murni ON/OFF + cakupan: angka nyala/jeda/
+    // looping/random memakai riwayat setting global terakhir; belum
+    // pernah ada riwayat = bawaan 720/180, looping tak terbatas,
+    // random 0. Angka yang dikirim eksplisit (klien lama) tetap dipakai.
+    const hist = loadSettings().timerGlobal;
+    const numOr = (v, fallback) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback);
+    const norm = normTimerGlobal({
+      scope: body.scope,
+      timerOn: body.timerOn,
+      onMinutes: numOr(body.onMinutes, hist ? hist.onMinutes : 720),
+      offMinutes: numOr(body.offMinutes, hist ? hist.offMinutes : 180),
+      loopCount: numOr(body.loopCount, hist ? hist.loopCount : 0),
+      randomMin: numOr(body.randomMin, hist ? hist.randomMin : 0),
+      randomMax: numOr(body.randomMax, hist ? hist.randomMax : 0),
+      savedAt: new Date().toISOString(),
+    });
     if (!norm) return res.status(400).json({ error: 'Cakupan timer tidak dikenal' });
     const chosen = timerScopeProfiles(list, norm.scope);
     if (!chosen.length) return res.status(400).json({ error: 'Tidak ada profil di cakupan itu' });
@@ -7241,30 +7270,74 @@ async function doStartProfile(p, opts = {}) {
 async function doStopProfile(id, opts = {}) {
   launchCancel.set(id, (launchCancel.get(id) || 0) + 1);
   timers.delete(id);
+  pendingActions.delete(id);
   // Hanya Stop manual (satu profil / massal) yang mereset riwayat
   // looping. Stop oleh rotasi grup tidak: rotasi mengambil alih jadwal,
   // bukan user mematikan timer profil itu.
   if (opts.resetTimerLoop) resetTimerLoopDone(id);
-  { const l0 = load(), j = l0.findIndex((x) => x.id === id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
+  if (!opts.skipLastKillClean) { const l0 = load(), j = l0.findIndex((x) => x.id === id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
   { const ms = macroState.get(id); if (ms) { if (ms.timer) clearTimeout(ms.timer); ms.timer = null; ms.queue = []; } }
   { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
   const ctx = running.get(id);
   if (ctx) {
     // Stop tidak boleh menggantung: simpan cookie/close dibatasi waktu,
     // profil tetap dianggap berhenti walau browser lambat menutup.
-    await withTimeout(saveCookiesNow(id), 5000);
-    await withTimeout(ctx.close(), 8000);
+    // Jalur paksa (Stop massal diceklis / Stop Semua): batas jauh lebih
+    // pendek, cookie tetap disimpan cepat dulu sebisa mungkin, lalu
+    // browser dipaksa tutup. Profil macet tidak menahan profil lain
+    // karena semua ditutup paralel (forceStopProfiles).
+    const tCookie = opts.force ? 1500 : 5000;
+    const tClose = opts.force ? 2500 : 8000;
+    const tBrowser = opts.force ? 1500 : 3000;
+    await withTimeout(saveCookiesNow(id), tCookie);
+    await withTimeout(ctx.close(), tClose);
     if (running.get(id) === ctx) {
-      try { await withTimeout(ctx.browser() && ctx.browser().close(), 3000); } catch (e) {}
+      try { await withTimeout(ctx.browser() && ctx.browser().close(), tBrowser); } catch (e) {}
     }
   }
-  running.delete(id);
+  if (!ctx || running.get(id) === ctx) running.delete(id);
   const man = manualRunning.get(id);
   if (man) {
     try { man.proc.kill(); } catch (e) {}
-    await man.cleanup().catch(() => {});
-    manualRunning.delete(id);
+    await withTimeout(man.cleanup().catch(() => {}), opts.force ? 1500 : 5000);
+    if (manualRunning.get(id) === man) manualRunning.delete(id);
   }
+}
+
+// Profil dianggap aktif/terjadwal untuk Stop paksa bila browsernya
+// jalan, Login Manual terbuka, timer nyala/jeda, ada jadwal Start/Stop
+// massal pending, atau retry proxy mati terjadwal (lastKill).
+const profileActiveOrScheduled = (p) => !!(p && (running.has(p.id) || launchingProfiles.has(p.id) || manualRunning.has(p.id)
+  || timers.has(p.id) || pendingActions.has(p.id) || (p.lastKill && p.lastKill.autoRetry)));
+
+// Stop PAKSA paralel: semua profil dalam daftar mulai ditutup
+// bersamaan (bukan jeda acak, bukan berurutan satu-satu). Batas
+// konkurensi tinggi agar RDP tidak dihantam tanpa batas, tapi 16
+// profil contoh Noah semuanya mulai ditutup di gelombang yang sama.
+// Hanya id yang diberikan yang disentuh; yang sudah berhenti dilewati.
+const FORCE_STOP_PARALLEL = 32;
+async function forceStopProfiles(ids) {
+  const list = load();
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const uniq = [...new Set((ids || []).filter((id) => byId.has(id)))];
+  const todo = uniq.filter((id) => profileActiveOrScheduled(byId.get(id)));
+  const skipped = uniq.length - todo.length;
+  if (!todo.length) return { stopped: 0, skipped };
+  // Bersihkan lastKill sekali untuk semua (batalkan retry proxy),
+  // bukan load/save berulang per profil saat penutupan paralel.
+  let dirty = false;
+  for (const id of todo) { const p = byId.get(id); if (p.lastKill) { delete p.lastKill; dirty = true; } }
+  if (dirty) save(list);
+  let i = 0;
+  async function worker() {
+    while (i < todo.length) {
+      const id = todo[i++];
+      try { await doStopProfile(id, { resetTimerLoop: true, force: true, skipLastKillClean: true }); }
+      catch (e) { console.error('Stop paksa', id, e.message); }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(FORCE_STOP_PARALLEL, todo.length) }, worker));
+  return { stopped: todo.length, skipped };
 }
 
 // ---- Save Aktivitas: simpan DAFTAR profil yang sedang kebuka saja
@@ -7302,16 +7375,22 @@ app.post('/api/activity/play', (req, res) => {
   res.json({ scheduled: todo.length, alreadyRunning: a.ids.length - todo.length, total: a.ids.length });
 });
 
-// Start/Stop massal ber-jeda acak: tiap profil menunggu jeda acak
-// sendiri (range buka untuk Start, range tutup untuk Stop, dalam
-// menit) lalu dieksekusi berurutan sesuai waktu jatuh temponya, jadi
-// tidak serentak. Range 0-0 = langsung (tetap berurutan). Aksi
-// pending tampil di Status dan batal bila user klik Start/Stop
-// manual profil itu, menghapus profil, atau menjadwalkan aksi
-// massal berlawanan.
+// Start massal ber-jeda acak: tiap profil menunggu jeda acak sendiri
+// lalu dibuka berurutan sesuai waktu jatuh temponya, jadi tidak
+// serentak (natural). Aksi pending tampil di Status dan batal bila
+// user klik Start/Stop manual profil itu, menghapus profil, atau
+// Stop paksa.
+// Stop massal = STOP PAKSA profil yang diceklis: sekali klik semua
+// terpilih langsung ditutup paralel saat itu juga, tanpa jeda acak,
+// tanpa berurutan satu-satu, tanpa dialog tambahan. Profil yang
+// tidak diceklis tidak disentuh.
 app.post('/api/profiles/bulk-action', async (req, res) => {
   const action = req.body && req.body.action;
   if (action !== 'start' && action !== 'stop') return res.status(400).json({ error: 'Aksi tidak dikenal' });
+  if (action === 'stop') {
+    const r = await forceStopProfiles(idsOf(req));
+    return res.json({ stopped: r.stopped, skipped: r.skipped, scheduled: [], blocked: [] });
+  }
   const list = load();
   const scheduled = [];
   const blocked = [];
@@ -7347,7 +7426,6 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       skipped++; continue;
     }
     if (action === 'start' && proxyGuardBlocked(prof)) { skipped++; blocked.push({ id, name: prof.name, reason: 'proxy kosong' }); proxyBlockState.set(id, { at: Date.now(), reason: proxyGuardError(prof).message }); continue; }
-    if (action === 'stop' && !running.has(id) && !timers.has(id) && !manualRunning.has(id) && !pendingActions.has(id)) { skipped++; continue; }
     if (action === 'start' && deadProxy.has(id)) {
       skipped++;
       blocked.push({ id, name: prof.name, reason: 'proxy mati, tidak ada pengganti negara sama di pool' });
@@ -7368,16 +7446,24 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       if (!cur || cur.token !== item.token) continue; // dibatalkan manual / diganti aksi lain
       pendingActions.delete(item.id);
       try {
-        if (action === 'start') {
-          const prof = load().find((x) => x.id === item.id);
-          if (prof && !running.has(item.id)) await doStartProfile(prof);
-        } else {
-          await doStopProfile(item.id, { resetTimerLoop: true }); // Stop massal = Stop manual
-        }
+        const prof = load().find((x) => x.id === item.id);
+        if (prof && !running.has(item.id)) await doStartProfile(prof);
       } catch (e) { console.error('Aksi massal', action, item.name, e.message); }
     }
   })().catch((e) => console.error('Aksi massal', e));
   res.json({ scheduled: scheduled.map(({ token, ...rest }) => rest), skipped, blocked });
+});
+
+// ■ Stop Semua: sekali klik paksa tutup SEMUA profil yang berjalan /
+// terjadwal (browser jalan, Login Manual, timer nyala/jeda, jadwal
+// Start massal pending, retry proxy) bersamaan, tanpa menceklis
+// satu-satu dan tanpa jeda acak. Rotasi negara dibatalkan dulu agar
+// tidak menyalakan grup berikutnya. Yang sudah berhenti tidak error.
+app.post('/api/profiles/stop-all', async (req, res) => {
+  if (rotationCtl && rotationCtl.cancel) rotationCtl.cancel();
+  const ids = load().filter(profileActiveOrScheduled).map((p) => p.id);
+  const r = await forceStopProfiles(ids);
+  res.json({ stopped: r.stopped, skipped: r.skipped });
 });
 
 app.post('/api/profiles/:id/start', async (req, res) => {
