@@ -3,6 +3,20 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-22
+
+### Riwayat looping timer di Status (v72)
+- Profil yang timernya aktif menampilkan ringkas di Status:
+  `Jeda dalam … · Looping: Nx` (fase jeda: `Nyala lagi …`).
+  Hitungan naik 1x tiap satu siklus penuh selesai
+  (nyala → jeda → nyala lagi), mulai dari `Looping: 0x`.
+- Hitungan persisten melewati restart/update aplikasi.
+  Restart karena proxy mati, clean RAM, update, Play Aktivitas,
+  atau Start manual tidak menaikkannya.
+- Reset ke 0x saat timer dimatikan, pengaturan timer disimpan
+  ulang (dialog Timer maupun Edit Profil), Stop manual, atau
+  looping mencapai batasnya lalu OFF otomatis.
+
 ## 2026-12-20
 
 ### Status ringkas + Save Aktivitas + timer/Stop/zoom (v71)

@@ -154,6 +154,49 @@ const running = new Map(); // id -> BrowserContext
 const manualRunning = new Map(); // id -> { proc, cleanup }
 const timers = new Map(); // id -> { phase: 'on'|'off', until, busy, randomDelayMin }
 const pendingActions = new Map(); // id -> { action: 'start'|'stop', until, delayMin, token } (Start/Stop massal ber-jeda acak)
+// Riwayat looping timer yang SUDAH selesai (nyala -> jeda -> nyala lagi),
+// per profil. Disimpan terpisah di data/timer-runtime.json (bukan field
+// pengaturan profil), jadi persisten melewati restart/update aplikasi dan
+// tidak ikut ke-rollback Save/Play Aktivitas maupun restore pengaturan.
+// Hanya naik di transisi jeda -> nyala oleh timerTick; restart karena
+// proxy mati / clean RAM / update / Play Aktivitas / Start manual tidak
+// menaikkannya. Reset: timer dimatikan, pengaturan timer disimpan ulang,
+// Stop manual, atau looping mencapai batasnya lalu OFF otomatis.
+const TIMER_RUNTIME_FILE = path.join(DATA_DIR, 'timer-runtime.json');
+let timerLoopDoneCache = null; // id -> jumlah siklus looping selesai
+function loadTimerLoopDone() {
+  if (timerLoopDoneCache) return timerLoopDoneCache;
+  timerLoopDoneCache = {};
+  try {
+    const j = JSON.parse(fs.readFileSync(TIMER_RUNTIME_FILE, 'utf8'));
+    const src = j && typeof j.loopDone === 'object' && j.loopDone ? j.loopDone : {};
+    for (const [id, n] of Object.entries(src)) {
+      if (/^[\w-]{1,64}$/.test(id) && Number.isFinite(Number(n)) && Number(n) > 0) {
+        timerLoopDoneCache[id] = Math.floor(Number(n));
+      }
+    }
+  } catch (e) {
+    if (fs.existsSync(TIMER_RUNTIME_FILE)) quarantineCorrupt(TIMER_RUNTIME_FILE, e);
+  }
+  return timerLoopDoneCache;
+}
+function saveTimerLoopDone() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    writeFileAtomic(TIMER_RUNTIME_FILE, JSON.stringify({ loopDone: loadTimerLoopDone() }, null, 2));
+  } catch (e) { console.error('Simpan riwayat looping timer gagal:', e.message); }
+}
+const timerLoopDoneOf = (id) => loadTimerLoopDone()[id] || 0;
+function resetTimerLoopDone(id) {
+  const all = loadTimerLoopDone();
+  if (all[id]) { delete all[id]; saveTimerLoopDone(); }
+}
+function incrementTimerLoopDone(id) {
+  const all = loadTimerLoopDone();
+  all[id] = (all[id] || 0) + 1;
+  saveTimerLoopDone();
+  return all[id];
+}
 const proxyBlockState = new Map(); // id -> { at, reason } Start terakhir diblokir pengaman wajib proxy
 
 // ---------- Pengaman wajib proxy (anti bocor IP) ----------
@@ -5020,7 +5063,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 71;
+const SERVER_VERSION = 72;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5716,6 +5759,9 @@ function startTimer(p, loop = 1) {
 // ON saat fase jeda = jeda dihitung ulang, OFF = timer berhenti.
 // Profil berhenti tanpa timer: berlaku saat Start berikutnya.
 function applyTimerSettings(p) {
+  // Pengaturan timer disimpan ulang (dialog Timer massal/sub menu maupun
+  // Edit Profil, termasuk mematikan timer): riwayat looping mulai 0 lagi.
+  resetTimerLoopDone(p.id);
   if (ramState.get(p.id)?.restarting) return;
   const t = timers.get(p.id);
   if (!p.timerOn) { timers.delete(p.id); return; }
@@ -5730,8 +5776,13 @@ async function timerTick() {
   for (const [id, t] of timers) {
     if (t.busy || ramState.get(id)?.restarting) continue;
     const p = list.find((x) => x.id === id);
-    // Timer dimatikan, profil dihapus, atau jendela ditutup manual -> berhenti
-    if (!p || !p.timerOn || (t.phase === 'on' && !running.has(id))) { timers.delete(id); continue; }
+    // Timer dimatikan, profil dihapus, atau jendela ditutup manual -> berhenti.
+    // Timer dimatikan = riwayat looping reset; jendela ditutup manual saja
+    // (tanpa Stop) riwayatnya dipertahankan untuk Start berikutnya.
+    if (!p || !p.timerOn || (t.phase === 'on' && !running.has(id))) {
+      if (p && !p.timerOn) resetTimerLoopDone(id);
+      timers.delete(id); continue;
+    }
     if (Date.now() < t.until) continue;
     t.busy = true;
     try {
@@ -5743,7 +5794,9 @@ async function timerTick() {
         const maxLoops = normLoops(p.loopCount);
         const curLoop = t.loop || 1;
         if (maxLoops > 0 && curLoop >= maxLoops) {
-          // Semua looping selesai -> OFF otomatis
+          // Semua looping selesai -> OFF otomatis; riwayat reset agar
+          // Start berikutnya mulai dari Looping: 0x lagi.
+          resetTimerLoopDone(id);
           timers.delete(id);
         } else {
           t.phase = 'off';
@@ -5754,6 +5807,9 @@ async function timerTick() {
       } else {
         if (!running.has(id)) await doStartProfile(p, { preserveTimer: true });
         if (timers.get(id) !== t) { await withTimeout(running.get(id)?.close(), 8000); running.delete(id); continue; } // di-Stop saat sedang menyala
+        // Satu siklus penuh selesai (nyala -> jeda -> nyala lagi):
+        // riwayat looping naik tepat 1x, hanya di jalur timer ini.
+        incrementTimerLoopDone(id);
         startTimer(p, (t.loop || 1) + 1);
       }
     } catch (e) {
@@ -5789,7 +5845,7 @@ const withStatus = (p) => {
     // menampilkan yang benar-benar jalan. Data tersimpan tidak diubah.
     macroFollowGlobal: p.macroFollowGlobal === true,
     ...effectiveMacroFields(p, p.macroFollowGlobal === true ? ensureMacroGlobal() : null),
-    timer: timers.get(p.id) || null,
+    timer: timers.get(p.id) ? { ...timers.get(p.id), loopDone: timerLoopDoneOf(p.id) } : null,
     requireProxy: requireProxyOf(p),
     connectionMode: connectionModeOf(p),
     directRisk: directRiskProfile(p),
@@ -5853,6 +5909,9 @@ app.get('/api/live-status', (req, res) => {
       id: p.id,
       running: running.has(p.id),
       manualLogin: manualRunning.has(p.id),
+      timer: timers.get(p.id) ? { ...timers.get(p.id), loopDone: timerLoopDoneOf(p.id) } : null,
+      startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
+      pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
       playStates: running.has(p.id) ? (playRuntime.get(p.id) || { spotify: null, youtube: null, ytmusic: null }) : { spotify: null, youtube: null, ytmusic: null },
       spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
       ytLogin: loginStatusOut(p, 'ytLogin'),
@@ -6521,7 +6580,7 @@ app.put('/api/profiles/:id', (req, res) => {
 app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
-  timers.delete(id); pendingActions.delete(id); ramState.delete(id);
+  timers.delete(id); pendingActions.delete(id); ramState.delete(id); resetTimerLoopDone(id);
   { const ms = macroState.get(id); if (ms && ms.timer) clearTimeout(ms.timer); macroState.delete(id); }
   if (running.has(id)) await running.get(id).close().catch(() => {});
   save(load().filter((p) => p.id !== id));
@@ -6844,9 +6903,13 @@ async function doStartProfile(p, opts = {}) {
   }
   return { ...(ctx.geo || {}), proxySwapped: !!ctx.proxySwapped, proxySlow: !!ctx.proxySlow };
 }
-async function doStopProfile(id) {
+async function doStopProfile(id, opts = {}) {
   launchCancel.set(id, (launchCancel.get(id) || 0) + 1);
   timers.delete(id);
+  // Hanya Stop manual (satu profil / massal) yang mereset riwayat
+  // looping. Stop oleh rotasi grup tidak: rotasi mengambil alih jadwal,
+  // bukan user mematikan timer profil itu.
+  if (opts.resetTimerLoop) resetTimerLoopDone(id);
   { const l0 = load(), j = l0.findIndex((x) => x.id === id); if (j >= 0 && l0[j].lastKill) { delete l0[j].lastKill; save(l0); } }
   { const ms = macroState.get(id); if (ms) { if (ms.timer) clearTimeout(ms.timer); ms.timer = null; ms.queue = []; } }
   { const st = ramState.get(id); if (st) { st.cancelRestart = true; st.overCount = 0; st.overSince = 0; } }
@@ -6974,7 +7037,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
           const prof = load().find((x) => x.id === item.id);
           if (prof && !running.has(item.id)) await doStartProfile(prof);
         } else {
-          await doStopProfile(item.id);
+          await doStopProfile(item.id, { resetTimerLoop: true }); // Stop massal = Stop manual
         }
       } catch (e) { console.error('Aksi massal', action, item.name, e.message); }
     }
@@ -7003,7 +7066,7 @@ app.post('/api/profiles/:id/start', async (req, res) => {
 
 app.post('/api/profiles/:id/stop', async (req, res) => {
   pendingActions.delete(req.params.id); // Stop manual: langsung, batalkan jeda massal
-  await doStopProfile(req.params.id);
+  await doStopProfile(req.params.id, { resetTimerLoop: true }); // Stop manual
   res.json({ running: false });
 });
 
@@ -7429,6 +7492,9 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (existing) {
       const seedWasSet = Number(existing.seed) > 0;
       const filledFields = mergeRestoreProfile(existing, prof);
+      // Restore yang melengkapi pengaturan timer = pengaturan timer
+      // baru tersimpan untuk profil ini: riwayat looping mulai 0 lagi.
+      if (filledFields.includes('timer')) resetTimerLoopDone(existing.id);
       ensureUniqueSeed(existing, seedWasSet);
       // Cookie lama tidak ditimpa; hanya dilengkapi bila kosong.
       let cookieFilled = false;
