@@ -1501,7 +1501,8 @@ $('#saveActivityBtn').onclick = async () => {
 $('#playActivityBtn').onclick = async () => {
   try {
     const r = await api('/api/activity/play', 'POST');
-    toast(r.scheduled ? `▶ Play Aktivitas: ${r.scheduled} profil dijalankan (setting terbaru).` : '▶ Semua profil aktivitas sudah jalan.');
+    const blockedNote = (r.blocked && r.blocked.length) ? `\n⛔ ${r.blocked.length} profil diblokir wajib proxy: ${r.blocked.map((x) => x.name).join(', ')}.` : '';
+    toast((r.scheduled ? `▶ Play Aktivitas: ${r.scheduled} profil langsung dibuka (setting terbaru).` : '▶ Semua profil aktivitas sudah jalan.') + blockedNote);
     setTimeout(refresh, 1500);
   } catch (e) { alert(e.message); }
 };

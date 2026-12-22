@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-22
 
+### Play Aktivitas langsung buka (v77)
+- **▶ Play Aktivitas** (yang 49) sekarang langsung membuka
+  profil tersimpan tanpa jeda acak menit yang berbeda-beda per
+  profil: jadwal "Buka dalam ..." dan fase jeda timer profil
+  tersimpan dibatalkan saat Play diklik, profil mulai dibuka
+  bergantian jeda kecil yang sama (0,8 detik antar-mulai, maks
+  4 proses buka bersamaan agar RDP tidak dihantam serentak).
+- Start massal utama sebaliknya dipastikan selalu bergantian
+  dengan jeda acak antar profil (Status "Buka dalam ..."
+  tampil): Random timer profil dipakai bila disetting, bila
+  Random masih 0-0 dipakai jeda acak bawaan 0,5–2,5 menit per
+  profil, tanpa mengubah angka settingan timer profil.
+- Profil yang sudah jalan
+  dilewati, profil wajib proxy tanpa proxy tetap diblokir dan
+  dilaporkan, setting terbaru tetap dipakai, timer sesudah
+  terbuka tetap siklus nyala/jeda normal.
+
 ### Timer Global dikembalikan + mode ON/OFF cepat (v76)
 - Settingan **⏱ Timer Global** dikembalikan seperti semula:
   Cakupan All/negara, ceklis **Aktifkan timer**, angka

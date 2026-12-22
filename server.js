@@ -5351,7 +5351,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 76;
+const SERVER_VERSION = 77;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -7404,23 +7404,78 @@ app.post('/api/activity/save', (req, res) => {
   saveSettings({ activity: { ids, savedAt: new Date().toISOString() } });
   res.json({ saved: ids.length });
 });
+// Play Aktivitas (tombol yang 49) langsung membuka profil tersimpan
+// TANPA jeda acak menit per profil: jadwal Start massal pending
+// ("Buka dalam ...") dan fase jeda timer profil tersimpan dibatalkan
+// di awal, lalu profil mulai dibuka bergantian jeda kecil yang SAMA
+// untuk semua (0,8 detik antar-mulai, maks 4 proses buka bersamaan
+// agar RDP tidak dihantam 49 browser serentak). Ini hanya jalur Play
+// Aktivitas — Start massal utama tetap jeda acak seperti sebelumnya.
+// Sesudah terbuka, timer ON masuk fase nyala normal (startTimer di
+// doStartProfile), jadi siklus nyala/jeda tetap jalan.
+const ACTIVITY_PLAY_STAGGER_MS = 800;
+const ACTIVITY_PLAY_PARALLEL = 4;
+let activityPlayChain = Promise.resolve();
 app.post('/api/activity/play', (req, res) => {
   const a = loadSettings().activity;
   if (!a || !a.ids.length) return res.status(400).json({ error: 'Belum ada aktivitas tersimpan. Buka profilnya lalu klik Save Aktivitas.' });
-  const todo = a.ids.filter((id) => !running.has(id) && !manualRunning.has(id));
-  // Jalan di latar berurutan jeda kecil (RDP tidak dihantam serentak);
-  // tiap profil dibaca segar dari data agar setting terakhir yang masuk.
-  (async () => {
-    for (const id of todo) {
-      pendingActions.delete(id);
-      try {
-        const prof = load().find((x) => x.id === id);
-        if (prof && !running.has(id)) await doStartProfile(prof);
-      } catch (e) { console.error('Play Aktivitas', id, e.message); }
-      await new Promise((r) => setTimeout(r, 800));
+  const list = load();
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const ids = [...new Set(a.ids)].filter((id) => byId.has(id));
+  const alreadyRunning = ids.filter((id) => running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)).length;
+  const blocked = [];
+  const todo = [];
+  for (const id of ids) {
+    if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
+    const prof = byId.get(id);
+    if (proxyGuardBlocked(prof)) {
+      blocked.push({ id, name: prof.name, reason: 'proxy kosong' });
+      proxyBlockState.set(id, { at: Date.now(), reason: proxyGuardError(prof).message });
+      continue;
     }
-  })().catch((e) => console.error('Play Aktivitas', e));
-  res.json({ scheduled: todo.length, alreadyRunning: a.ids.length - todo.length, total: a.ids.length });
+    todo.push(id);
+  }
+  // Batalkan SEKARANG juga jadwal jeda acak profil tersimpan, jangan
+  // menunggu giliran antrean: pending Start massal ("Buka dalam")
+  // dan fase jeda timer ("Nyala lagi") tidak boleh menahan Play.
+  for (const id of todo) {
+    pendingActions.delete(id);
+    const t = timers.get(id);
+    if (t && t.phase === 'off') timers.delete(id);
+  }
+  if (todo.length) {
+    // Klik Play berulang diantrekan sesudah gelombang berjalan,
+    // bukan dibuang: profil yang belum kebuka tetap dibuka.
+    activityPlayChain = activityPlayChain.then(async () => {
+      let i = 0;
+      let lastStartAt = 0;
+      async function worker() {
+        while (i < todo.length) {
+          const id = todo[i++];
+          // Jeda kecil yang sama antar-mulai buka (bukan acak).
+          const wait = lastStartAt + ACTIVITY_PLAY_STAGGER_MS - Date.now();
+          lastStartAt = Date.now() + Math.max(0, wait);
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
+          pendingActions.delete(id);
+          try {
+            // Dibaca segar dari data agar setting TERBARU yang masuk.
+            const prof = load().find((x) => x.id === id);
+            if (prof && !running.has(id)) await doStartProfile(prof);
+          } catch (e) {
+            console.error('Play Aktivitas', id, e.message);
+            // Gagal buka (mis. proxy mati tanpa pengganti): timer ON
+            // tetap hidup di fase jeda agar dicoba lagi sesuai siklus,
+            // bukan mati diam-diam. Tidak ada fallback Direct.
+            const prof = load().find((x) => x.id === id);
+            if (prof && prof.timerOn && !running.has(id) && !timers.has(id)) applyTimerSettings(prof);
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(ACTIVITY_PLAY_PARALLEL, todo.length) }, worker));
+    }).catch((e) => console.error('Play Aktivitas', e));
+  }
+  res.json({ scheduled: todo.length, alreadyRunning, blocked, total: ids.length });
 });
 
 // Start massal ber-jeda acak: tiap profil menunggu jeda acak sendiri
@@ -7480,7 +7535,14 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
       proxyBlockState.set(id, { at: Date.now(), reason: deadProxy.get(id) });
       continue;
     }
-    const delayMin = randomDelayMinutes(prof);
+    // Start massal utama SELALU bergantian dengan jeda acak antar
+    // profil, jangan serentak semua: pakai Random timer profil bila
+    // disetting, bila Random masih 0-0/belum disetting pakai jeda
+    // acak bawaan 0,5–2,5 menit per profil. Angka settingan timer
+    // profil tidak diubah, ini hanya jadwal buka Start massal ini.
+    // Status "Buka dalam ..." tetap tampil sebagai bukti jedanya.
+    let delayMin = randomDelayMinutes(prof);
+    if (!(delayMin >= 0.5)) delayMin = Math.round((0.5 + Math.random() * 2) * 100) / 100;
     const entry = { action, delayMin, until: Date.now() + delayMin * 60000, token: crypto.randomUUID() };
     pendingActions.set(id, entry);
     scheduled.push({ id, name: prof.name, delayMin, until: entry.until, token: entry.token });
