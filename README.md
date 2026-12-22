@@ -415,19 +415,21 @@ di mode Ringan/Bertahap tahap pertama).
 
 ### Timer Global + timer acak buka/tutup (menit)
 
-Tombol **⏱ Timer Global** di Aksi Massal membuka dialog timer
-**ON/OFF saja**: pilihan **Cakupan: All** (semua profil) atau
-negara tertentu, plus satu ceklis **Aktifkan timer** (tidak
-diceklis = OFF), tanpa perlu memilih profil dulu. Angka
-nyala/jeda/looping/random memakai riwayat setting global
-terakhir (belum ada riwayat = nyala 720 / jeda 180 menit);
-dialog dibuka lagi menampilkan ON/OFF + cakupan terakhir persis.
-Simpan menulis timer ke semua profil dalam cakupan sehingga
-ceklis timer di Edit Profil tiap profil ikut terceklist; profil
-di luar cakupan tidak disentuh. ON pada profil yang berhenti
-langsung masuk siklus jeda -> nyala lagi sendiri tanpa
-Stop-Start manual. Edit timer per profil (termasuk angka)
-tetap bisa sesudahnya di Edit Profil → Timer & Lainnya.
+Satu tombol **⏱ Timer Global** di Aksi Massal (labelnya
+menunjukkan mode terakhir, mis. `Timer Global · ON`) membuka
+dialog timer: toggle besar **Aktifkan timer** ON/OFF di atas,
+pilihan **Cakupan: All** (semua profil) atau negara tertentu,
+angka Nyala/Jeda, Looping, Random dari–sampai, dan riwayat
+setting terakhir, tanpa perlu memilih profil dulu. Bila hanya
+ON/OFF yang dibalik lalu Simpan, hanya timer hidup/mati yang
+berubah — angka tiap profil tidak ditimpa. Bila angka/cakupan
+diubah lalu Simpan, setting lengkap diterapkan ke semua profil
+dalam cakupan sehingga ceklis timer di Edit Profil tiap profil
+ikut terceklist; profil di luar cakupan tidak disentuh. ON pada
+profil yang berhenti langsung masuk siklus jeda -> nyala lagi
+sendiri tanpa Stop-Start manual. Edit timer per profil
+(termasuk angka) tetap bisa sesudahnya di Edit Profil → Timer
+& Lainnya.
 
 Di Edit Profil → Timer & Lainnya ada isian manual dalam
 **menit** (boleh desimal, mis. 0.5): **Random dari–sampai**.

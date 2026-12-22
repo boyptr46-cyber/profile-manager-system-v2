@@ -3,22 +3,37 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-23
+
+### Timer ON/OFF masuk Timer Global (v78)
+- Tombol **⏱ Timer ON/OFF** terpisah di sub menu digabung ke
+  **⏱ Timer Global**: sekarang satu tombol saja, labelnya
+  menunjukkan mode terakhir (mis. `Timer Global · ON`).
+- Di dalam dialog Timer Global, toggle besar **Aktifkan timer**
+  ON/OFF ada di atas, setting lengkapnya tetap di bawahnya
+  (Cakupan All/negara, Nyala/Jeda, Looping, Random, riwayat).
+- Bila hanya ON/OFF dibalik lalu Simpan, hanya timer
+  hidup/mati yang berubah; angka tiap profil tidak ditimpa.
+  Bila angka/cakupan diubah, setting lengkap kena cakupan
+  seperti sebelumnya.
+- Perbaikan v77 ikut ter-push: Play Aktivitas jeda acak
+  1-10 detik, Start utama jeda acak menit.
+
 ## 2026-12-22
 
 ### Play Aktivitas langsung buka (v77)
-- **▶ Play Aktivitas** (yang 49) sekarang langsung membuka
-  profil tersimpan tanpa jeda acak menit yang berbeda-beda per
-  profil: jadwal "Buka dalam ..." dan fase jeda timer profil
-  tersimpan dibatalkan saat Play diklik, profil mulai dibuka
-  bergantian jeda kecil yang sama (0,8 detik antar-mulai, maks
-  4 proses buka bersamaan agar RDP tidak dihantam serentak).
+- **▶ Play Aktivitas** (yang 49) sekarang membuka profil
+  tersimpan berurutan dengan jeda acak 1-10 DETIK antar profil
+  (bukan menit, bukan serentak): jadwal "Buka dalam ..." dan
+  fase jeda timer profil tersimpan dibatalkan saat Play diklik,
+  jadi tidak ada hitung mundur menit di Status.
 - Start massal utama sebaliknya dipastikan selalu bergantian
   dengan jeda acak antar profil (Status "Buka dalam ..."
   tampil): Random timer profil dipakai bila disetting, bila
   Random masih 0-0 dipakai jeda acak bawaan 0,5–2,5 menit per
   profil, tanpa mengubah angka settingan timer profil.
-- Profil yang sudah jalan
-  dilewati, profil wajib proxy tanpa proxy tetap diblokir dan
+- Profil yang sudah jalan dilewati, profil wajib proxy tanpa
+  proxy tetap diblokir dan
   dilaporkan, setting terbaru tetap dipakai, timer sesudah
   terbuka tetap siklus nyala/jeda normal.
 

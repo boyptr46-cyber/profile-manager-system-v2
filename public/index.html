@@ -406,8 +406,7 @@
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <span class="sep"></span>
-    <button class="sec" data-bulk="timer" title="Timer Global: cakupan All atau negara tertentu + angka nyala/jeda">⏱ Timer Global</button>
-    <button class="sec" id="timerToggleBtn" title="Mode ON/OFF cepat timer cakupan terakhir — angka settingan profil tidak diubah">⏱ Timer ON/OFF</button>
+    <button class="sec" data-bulk="timer" id="timerGlobalBtn" title="Timer Global: mode ON/OFF + cakupan All atau negara tertentu + angka nyala/jeda">⏱ Timer Global</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" id="macroBulkBtn" title="Makro Spotify Web: ceklis Auto ON + 4 ceklis: Auto Play, Follow + Like list lagu, Shuffle + Looping, Penjaga untuk profil terpilih atau semua profil">🎵 Makro</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
@@ -736,27 +735,27 @@ const timerRandomOf = (p) => {
   const his = [p.randomOpenMax, p.randomCloseMax].map(Number).filter((n) => n > 0);
   return [los.length ? Math.min(...los) : 0, his.length ? Math.max(...his) : 0];
 };
-// Timer Global: setting lengkap seperti semula (cakupan All/negara,
-// ceklis Aktifkan timer, angka nyala/jeda/looping/random, riwayat
-// terakhir). Mode ON/OFF cepat adalah tombol tambahan terpisah di
-// sub menu (timerToggleBtn) dan tidak mengubah angka profil.
+// Timer Global: satu tombol di sub menu. Mode ON/OFF ada di dalam
+// dialognya (toggle besar di atas), bersama setting lengkap
+// (cakupan All/negara, angka nyala/jeda/looping/random, riwayat
+// terakhir). Label tombol menunjukkan mode terakhir.
 let timerModeState = null;
 const timerScopeLabel = (scope) => scope === 'all' ? 'All'
   : scope === '__none__' ? 'Tanpa Negara' : countryName(scope);
-function renderTimerToggle() {
-  const btn = $('#timerToggleBtn');
+function renderTimerGlobalBtn() {
+  const btn = $('#timerGlobalBtn');
   if (!btn) return;
-  if (!timerModeState) { btn.textContent = '⏱ Timer ON/OFF'; return; }
+  if (!timerModeState) { btn.textContent = '⏱ Timer Global'; return; }
   const state = timerModeState.timerOn === true ? 'ON'
     : timerModeState.timerOn === false ? 'OFF' : 'Campur';
-  btn.textContent = `⏱ Timer ${state} · ${timerScopeLabel(timerModeState.scope)}`;
-  btn.title = `Mode ON/OFF cepat timer ${timerScopeLabel(timerModeState.scope)} (${timerModeState.count} profil) — klik untuk membalik, angka settingan profil tidak diubah`;
+  btn.textContent = `⏱ Timer Global · ${state}`;
+  btn.title = `Timer Global ${timerScopeLabel(timerModeState.scope)} (${timerModeState.count} profil) ${state} — klik untuk mode ON/OFF + settingan`;
 }
 async function loadTimerMode() {
   try {
     const info = await api('/api/timer-global');
     timerModeState = info.mode || null;
-    renderTimerToggle();
+    renderTimerGlobalBtn();
   } catch (e) { /* tombol tetap tampil; klik berikutnya mencoba lagi */ }
 }
 async function timerGlobalDlg(selectedIds) {
@@ -779,12 +778,12 @@ async function timerGlobalDlg(selectedIds) {
     ? `Terakhir: ${esc(timerScopeLabel(history.scope))} · ${history.timerOn === null ? 'Campur' : history.timerOn ? 'ON' : 'OFF'} · ${esc(history.onMinutes)}/${esc(history.offMinutes)}`
     : '';
   d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">⏱ Timer Global</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">Simpan</button></span></div>
-    <label>Cakupan<select id="tgScope">
+    <label style="flex-direction:row;gap:10px;align-items:center;color:var(--txt);font-size:16px;font-weight:600"><input type="checkbox" id="tgOn" style="width:22px;height:22px"> Aktifkan timer <span id="tgOnState"></span></label>
+    <label style="margin-top:12px">Cakupan<select id="tgScope">
       <option value="all">All — semua profil (${esc(info.total)})</option>
       ${countries.map((c) => `<option value="${esc(c.code || '__none__')}">${c.code ? esc(flag(c.code)) + ' ' + esc(countryName(c.code)) : 'Tanpa Negara'} (${esc(c.count)} profil)</option>`).join('')}
     </select></label>
     ${histLine ? `<div class="mut" style="margin-top:8px;font-size:12px">${histLine}</div>` : ''}
-    <label style="flex-direction:row;gap:8px;align-items:center;color:var(--txt);margin-top:12px"><input type="checkbox" id="tgOn"> Aktifkan timer</label>
     <div style="display:flex;gap:8px;margin-top:10px">
       <label style="width:50%">Nyala (menit)<input id="tgOnM" type="number" min="1"></label>
       <label style="width:50%">Jeda (menit)<input id="tgOffM" type="number" min="1"></label>
@@ -799,8 +798,17 @@ async function timerGlobalDlg(selectedIds) {
   const onM = d.querySelector('#tgOnM'), offM = d.querySelector('#tgOffM');
   const loops = d.querySelector('#tgLoops'), rMin = d.querySelector('#tgRMin'), rMax = d.querySelector('#tgRMax');
   const mixedEl = d.querySelector('#tgMixed');
+  const onState = d.querySelector('#tgOnState');
+  const renderOnState = () => {
+    onState.textContent = on.indeterminate ? '· Campur' : on.checked ? '· ON' : '· OFF';
+  };
   let onTouched = false;
-  on.onchange = () => { onTouched = true; on.indeterminate = false; };
+  on.onchange = () => { onTouched = true; on.indeterminate = false; renderOnState(); };
+  // Nilai awal dialog: bila user hanya membalik ON/OFF (cakupan dan
+  // angka tidak berubah dari nilai awal), Simpan hanya mengubah
+  // timerOn — angka beda-beda tiap profil tidak ditimpa.
+  const originalScope = scope;
+  let initialVals = null;
   // Isi dialog dari riwayat bila cakupannya sama persis; cakupan lain
   // dari keadaan profil cakupan itu (seragam = nilai itu, campur =
   // ceklis tak tentu + tanda berbeda-beda). Simpan tanpa menyentuh
@@ -837,6 +845,11 @@ async function timerGlobalDlg(selectedIds) {
       if (cOn === null) mixed = true;
     }
     mixedEl.style.display = mixed ? '' : 'none';
+    renderOnState();
+    initialVals = {
+      scope, onM: String(onM.value), offM: String(offM.value),
+      loops: String(loops.value), rMin: String(rMin.value), rMax: String(rMax.value),
+    };
   };
   scopeSel.value = scope;
   fill();
@@ -848,11 +861,21 @@ async function timerGlobalDlg(selectedIds) {
     if (v !== '1') { close(); return; }
     try {
       const timerOn = on.indeterminate && !onTouched ? null : on.checked;
-      const r = await api('/api/profiles/timer', 'POST', {
-        scope, timerOn,
-        onMinutes: onM.value, offMinutes: offM.value,
-        loopCount: loops.value, randomMin: rMin.value, randomMax: rMax.value,
-      });
+      // Hanya ON/OFF dibalik (cakupan sama, angka sama seperti awal
+      // dialog): kirim toggleOnly agar angka tiap profil utuh.
+      const toggleOnly = scope === originalScope && initialVals
+        && String(onM.value) === initialVals.onM
+        && String(offM.value) === initialVals.offM
+        && String(loops.value) === initialVals.loops
+        && String(rMin.value) === initialVals.rMin
+        && String(rMax.value) === initialVals.rMax;
+      const r = await api('/api/profiles/timer', 'POST', toggleOnly
+        ? { scope, timerOn, toggleOnly: true }
+        : {
+          scope, timerOn,
+          onMinutes: onM.value, offMinutes: offM.value,
+          loopCount: loops.value, randomMin: rMin.value, randomMax: rMax.value,
+        });
       close();
       toast(timerOn === null
         ? `✅ Timer ${timerScopeLabel(scope)} disimpan untuk ${r.updated} profil (ON/OFF tiap profil tetap).`
@@ -1885,21 +1908,6 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
   } catch (e) { alert(e.message); }
   refresh();
 });
-
-// ⏱ Mode ON/OFF cepat Timer Global: sekali klik membalik timer
-// cakupan terakhir, tanpa dialog dan tanpa mengubah angka profil.
-$('#timerToggleBtn').onclick = async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    const r = await api('/api/timer-global/toggle', 'POST', {});
-    timerModeState = r.mode || { scope: r.scope, timerOn: r.timerOn, count: r.updated };
-    renderTimerToggle();
-    toast(`⏱ Timer ${timerScopeLabel(r.scope)} ${r.timerOn ? 'ON' : 'OFF'} untuk ${r.updated} profil (angka settingan tetap).`);
-  } catch (err) { alert(err.message); }
-  btn.disabled = false;
-  refresh();
-};
 
 // ■ Stop Semua: paksa tutup semua profil berjalan/terjadwal sekali
 // klik, tanpa menceklis satu-satu. Satu konfirmasi ringkas saja.

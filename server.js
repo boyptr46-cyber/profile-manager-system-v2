@@ -5351,7 +5351,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 77;
+const SERVER_VERSION = 78;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6328,8 +6328,9 @@ app.get('/api/timer-global', (req, res) => {
     },
   });
 });
-// Mode ON/OFF cepat Timer Global (tambahan v76, bukan pengganti
-// settingan): sekali klik membalik timerOn cakupan terakhir saja.
+// Mode ON/OFF Timer Global (sejak v78 tombolnya digabung ke dialog
+// Timer Global; endpoint ini dipertahankan): membalik timerOn
+// cakupan terakhir saja.
 // Angka nyala/jeda/looping/random tiap profil TIDAK disentuh sama
 // sekali; riwayat angka di settings juga dipertahankan persis.
 app.post('/api/timer-global/toggle', (req, res) => {
@@ -6392,6 +6393,27 @@ app.post('/api/profiles/timer', (req, res) => {
     if (!norm) return res.status(400).json({ error: 'Cakupan timer tidak dikenal' });
     const chosen = timerScopeProfiles(list, norm.scope);
     if (!chosen.length) return res.status(400).json({ error: 'Tidak ada profil di cakupan itu' });
+    // Hanya ON/OFF dibalik di dialog Timer Global: timerOn saja yang
+    // berubah, angka nyala/jeda/looping/random tiap profil utuh
+    // (riwayat angka di settings dipertahankan persis oleh norm di
+    // atas karena angka tidak dikirim).
+    if (body.toggleOnly) {
+      const apply = [];
+      for (const p of chosen) {
+        if (norm.timerOn !== null) {
+          const changed = !!p.timerOn !== norm.timerOn;
+          p.timerOn = norm.timerOn;
+          if (changed || (norm.timerOn && !timers.has(p.id))) apply.push(p);
+        }
+      }
+      save(list);
+      saveSettings({ timerGlobal: norm });
+      for (const p of apply) applyTimerSettings(p);
+      return res.json({
+        updated: chosen.length, scope: norm.scope, history: norm,
+        mode: { scope: norm.scope, timerOn: norm.timerOn, count: chosen.length },
+      });
+    }
     for (const p of chosen) {
       if (norm.timerOn !== null) p.timerOn = norm.timerOn;
       p.onMinutes = norm.onMinutes;
@@ -7407,14 +7429,16 @@ app.post('/api/activity/save', (req, res) => {
 // Play Aktivitas (tombol yang 49) langsung membuka profil tersimpan
 // TANPA jeda acak menit per profil: jadwal Start massal pending
 // ("Buka dalam ...") dan fase jeda timer profil tersimpan dibatalkan
-// di awal, lalu profil mulai dibuka bergantian jeda kecil yang SAMA
-// untuk semua (0,8 detik antar-mulai, maks 4 proses buka bersamaan
-// agar RDP tidak dihantam 49 browser serentak). Ini hanya jalur Play
-// Aktivitas — Start massal utama tetap jeda acak seperti sebelumnya.
+// di awal, lalu profil dibuka BERURUTAN dengan jeda acak 1-10 DETIK
+// antar profil (keputusan Noah; bukan menit, bukan jeda tetap,
+// bukan serentak). Ini hanya jalur Play Aktivitas — Start massal
+// utama sebaliknya tetap jeda acak MENIT antar profil.
 // Sesudah terbuka, timer ON masuk fase nyala normal (startTimer di
 // doStartProfile), jadi siklus nyala/jeda tetap jalan.
-const ACTIVITY_PLAY_STAGGER_MS = 800;
-const ACTIVITY_PLAY_PARALLEL = 4;
+const ACTIVITY_PLAY_DELAY_MIN_MS = 1000;
+const ACTIVITY_PLAY_DELAY_MAX_MS = 10000;
+const activityPlayDelayMs = () => ACTIVITY_PLAY_DELAY_MIN_MS
+  + Math.random() * (ACTIVITY_PLAY_DELAY_MAX_MS - ACTIVITY_PLAY_DELAY_MIN_MS);
 let activityPlayChain = Promise.resolve();
 app.post('/api/activity/play', (req, res) => {
   const a = loadSettings().activity;
@@ -7447,17 +7471,17 @@ app.post('/api/activity/play', (req, res) => {
     // Klik Play berulang diantrekan sesudah gelombang berjalan,
     // bukan dibuang: profil yang belum kebuka tetap dibuka.
     activityPlayChain = activityPlayChain.then(async () => {
-      let i = 0;
-      let lastStartAt = 0;
-      async function worker() {
-        while (i < todo.length) {
-          const id = todo[i++];
-          // Jeda kecil yang sama antar-mulai buka (bukan acak).
-          const wait = lastStartAt + ACTIVITY_PLAY_STAGGER_MS - Date.now();
-          lastStartAt = Date.now() + Math.max(0, wait);
-          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-          if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
-          pendingActions.delete(id);
+      const openings = [];
+      for (let i = 0; i < todo.length; i++) {
+        const id = todo[i];
+        if (i > 0) await new Promise((r) => setTimeout(r, activityPlayDelayMs()));
+        if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
+        pendingActions.delete(id);
+        // Mulai buka profil ini, lalu jeda acak 1-10 detik sebelum
+        // profil berikutnya mulai dibuka. Proses buka yang sedang
+        // berjalan tidak ditunggu selesai, jadi jeda antar-mulai
+        // persis di rentang 1-10 detik.
+        openings.push((async () => {
           try {
             // Dibaca segar dari data agar setting TERBARU yang masuk.
             const prof = load().find((x) => x.id === id);
@@ -7470,9 +7494,9 @@ app.post('/api/activity/play', (req, res) => {
             const prof = load().find((x) => x.id === id);
             if (prof && prof.timerOn && !running.has(id) && !timers.has(id)) applyTimerSettings(prof);
           }
-        }
+        })());
       }
-      await Promise.all(Array.from({ length: Math.min(ACTIVITY_PLAY_PARALLEL, todo.length) }, worker));
+      await Promise.all(openings);
     }).catch((e) => console.error('Play Aktivitas', e));
   }
   res.json({ scheduled: todo.length, alreadyRunning, blocked, total: ids.length });
