@@ -5,6 +5,27 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-22
 
+### Makro Penjaga + zoom asli (v73)
+- Ceklis makro ke-4 **🛡️ Penjaga** (sinkron Makro Global / sub
+  menu / Edit Profil, ada 🔄 Scan ulang sendiri, ikut 🔄 Sinkron
+  Makro; bawaan ON untuk profil makro lama). Patokan keluar
+  jalur: konteks putar now-playing bukan Liked Songs, atau lagu
+  yang play tidak ada di daftar like — harus terbaca 2x
+  berturut-turut; iklan/konteks tidak terbaca tidak divonis.
+- Tarik-balik cara manual: klik artis → putar di artis → klik
+  Liked Songs → putar dari sana. Iklan ditunggu selesai, banner
+  penawaran hanya ditutup tombol tutupnya, tombol play terhalang
+  banner = klik lagu barisan ke-2, tombol Next tidak dipakai.
+  Akhirnya diverifikasi: konteks Liked Songs, shuffle biasa ON,
+  repeat all ON. Penjaga OFF = tidak ada deteksi sama sekali.
+- **Zoom layar profil sekarang zoom asli Chrome**: set 75
+  otomatis teraplikasi tiap profil dibuka (indikator titik tiga
+  ikut 75%), profil berjalan langsung berubah saat diset.
+  Persen bebas dibulatkan ke langkah Chrome terdekat
+  (25/33/50/67/75/80/90/100/110/125/150/175/200) dan angka
+  tersimpan = angka yang benar-benar dipakai. Tombol dialog
+  Set Zoom pindah ke atas.
+
 ### Riwayat looping timer di Status (v72)
 - Profil yang timernya aktif menampilkan ringkas di Status:
   `Jeda dalam … · Looping: Nx` (fase jeda: `Nyala lagi …`).

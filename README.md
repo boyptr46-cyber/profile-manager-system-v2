@@ -431,17 +431,17 @@ terpilih tampil di kolom Status (🎲 acak X mnt / hitung mundur
 buka-tutup acak). Setting ikut tersimpan, ter-clone, dan masuk
 Backup/Restore (backup lama tanpa field ini terbaca 0–0).
 
-### Makro Spotify Web (3 ceklis: Auto Play, Follow + Like, Shuffle + Looping)
+### Makro Spotify Web (4 ceklis: Auto Play, Follow + Like, Shuffle + Looping, Penjaga)
 
 Tiap profil menampilkan badge **Makro ON/OFF** di barisnya (status
-saja, bukan ceklis). Popup 3 ceklis makro dibuka dari tombol
+saja, bukan ceklis). Popup 4 ceklis makro dibuka dari tombol
 **🎵 Makro** di **Aksi Massal**, **🎵 Makro Global** di header atas,
 atau Edit Profil — semuanya memakai pengaturan yang sama persis (simpan
 global = berlaku semua profil, sub menu/Edit Profil selalu sinkron).
 Tiap ceklis punya tombol **🔄 Scan ulang** manual di popup, Makro
 Global, dan Edit Profil — profil berjalan langsung menjalankannya
 tanpa Stop-Start (sesuai setting tersimpan), status tahap/error
-tampil di kolom Status. Pilihan makronya cuma tiga:
+tampil di kolom Status. Pilihan makronya cuma empat:
 
 - **⏯ Auto Play** — mengecek tombol pause/play: tanda **pause** =
   lagu sedang jalan, dibiarkan (tidak di-toggle); tanda **play** =
@@ -465,6 +465,14 @@ tampil di kolom Status. Pilihan makronya cuma tiga:
   Shuffle aktif (bukan Smart Shuffle) dan Repeat = **repeat all**.
   Bila error/tidak terbaca, statusnya jelas dan tinggal tekan
   🔄 Scan ulang ceklis ini. Bawaan ON untuk profil makro aktif.
+- **🛡️ Penjaga** — menjaga putaran tetap dari Liked Songs.
+  Keluar jalur = konteks putar bukan Liked Songs atau lagu play
+  tidak ada di daftar like (terbaca 2x berturut-turut; iklan dan
+  konteks tidak terbaca tidak divonis). Tarik-baliknya cara
+  manual: klik artis, putar di artis, klik Liked Songs, putar
+  dari sana; iklan ditunggu, banner penawaran hanya ditutup,
+  play terhalang banner = klik lagu barisan ke-2, Next tidak
+  dipakai. Bawaan ON untuk profil makro lama; OFF = diam total.
 
 Setting lama aman dimigrasi: Non-pause lama menjadi Auto Play,
 Auto play habis clean RAM lama ikut menjadi Auto Play ON, dan
