@@ -5351,7 +5351,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 75;
+const SERVER_VERSION = 76;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6314,7 +6314,55 @@ app.get('/api/timer-global', (req, res) => {
   const countries = [...counts.entries()]
     .map(([code, count]) => ({ code, count }))
     .sort((a, b) => (a.code === '' ? 1 : b.code === '' ? -1 : a.code.localeCompare(b.code)));
-  res.json({ history: loadSettings().timerGlobal, total: list.length, countries });
+  const history = loadSettings().timerGlobal;
+  const modeScope = history ? history.scope : 'all';
+  const modeProfiles = timerScopeProfiles(list, modeScope);
+  const modeOn = modeProfiles.filter((p) => p.timerOn).length;
+  res.json({
+    history, total: list.length, countries,
+    mode: {
+      scope: modeScope,
+      timerOn: modeProfiles.length && modeOn === modeProfiles.length ? true
+        : modeOn === 0 ? false : null,
+      count: modeProfiles.length,
+    },
+  });
+});
+// Mode ON/OFF cepat Timer Global (tambahan v76, bukan pengganti
+// settingan): sekali klik membalik timerOn cakupan terakhir saja.
+// Angka nyala/jeda/looping/random tiap profil TIDAK disentuh sama
+// sekali; riwayat angka di settings juga dipertahankan persis.
+app.post('/api/timer-global/toggle', (req, res) => {
+  const list = load();
+  const hist = loadSettings().timerGlobal;
+  const scope = hist ? hist.scope : 'all';
+  const chosen = timerScopeProfiles(list, scope);
+  if (!chosen.length) return res.status(400).json({ error: 'Tidak ada profil di cakupan timer terakhir' });
+  const target = !chosen.every((p) => p.timerOn);
+  const commonNum = (fn, fallback) => {
+    const vals = chosen.map(fn);
+    return vals.length && vals.every((v) => v === vals[0]) ? vals[0] : fallback;
+  };
+  const norm = normTimerGlobal({
+    scope,
+    timerOn: target,
+    onMinutes: hist ? hist.onMinutes : commonNum((p) => Number(p.onMinutes) || 720, 720),
+    offMinutes: hist ? hist.offMinutes : commonNum((p) => Number(p.offMinutes) || 180, 180),
+    loopCount: hist ? hist.loopCount : commonNum((p) => normLoops(p.loopCount), 0),
+    randomMin: hist ? hist.randomMin : commonNum((p) => Number(p.randomMin) || 0, 0),
+    randomMax: hist ? hist.randomMax : commonNum((p) => Number(p.randomMax) || 0, 0),
+    savedAt: new Date().toISOString(),
+  });
+  const apply = [];
+  for (const p of chosen) {
+    const changed = !!p.timerOn !== target;
+    p.timerOn = target; // hanya ini yang berubah; angka profil tetap
+    if (changed || (target && !timers.has(p.id))) apply.push(p);
+  }
+  save(list);
+  saveSettings({ timerGlobal: norm });
+  for (const p of apply) applyTimerSettings(p);
+  res.json({ updated: chosen.length, scope, timerOn: target, history: norm, mode: { scope, timerOn: target, count: chosen.length } });
 });
 app.post('/api/profiles/timer', (req, res) => {
   const body = req.body || {};
@@ -6325,10 +6373,10 @@ app.post('/api/profiles/timer', (req, res) => {
   // disentuh. timerOn null = ceklis campur tidak disentuh user:
   // ON/OFF tiap profil dipertahankan, angka tetap diterapkan.
   if (body.scope != null) {
-    // Dialog global sekarang murni ON/OFF + cakupan: angka nyala/jeda/
-    // looping/random memakai riwayat setting global terakhir; belum
+    // Dialog global mengirim setting lengkap (ceklis + angka).
+    // Angka yang tidak dikirim memakai riwayat terakhir; belum
     // pernah ada riwayat = bawaan 720/180, looping tak terbatas,
-    // random 0. Angka yang dikirim eksplisit (klien lama) tetap dipakai.
+    // random 0.
     const hist = loadSettings().timerGlobal;
     const numOr = (v, fallback) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : fallback);
     const norm = normTimerGlobal({

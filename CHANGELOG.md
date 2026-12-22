@@ -5,6 +5,21 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-22
 
+### Timer Global dikembalikan + mode ON/OFF cepat (v76)
+- Settingan **⏱ Timer Global** dikembalikan seperti semula:
+  Cakupan All/negara, ceklis **Aktifkan timer**, angka
+  Nyala/Jeda, Looping, Random dari–sampai, dan riwayat terakhir.
+  Simpan menerapkan setting lengkap ke cakupan; ceklis Edit
+  Profil tiap profil ikut terceklist.
+- Mode ON/OFF sekarang **ditambahkan** sebagai tombol cepat
+  **⏱ Timer ON/OFF** di sub menu, bukan mengganti settingan.
+  Sekali klik membalik timer cakupan terakhir dan menunjukkan
+  keadaan terakhirnya (mis. `Timer ON · All`); angka
+  nyala/jeda/looping/random profil tidak diubah sama sekali.
+- Perbaikan timer hidup v75 dipertahankan: ON pada profil
+  berhenti langsung jeda lalu nyala lagi sendiri, ON pada profil
+  jalan langsung fase nyala, OFF menghentikan siklus.
+
 ### Stop Paksa + Stop Semua, Timer Global ON/OFF (v75)
 - **■ Stop Paksa** di sub menu: profil yang diceklis sekali klik
   langsung berhenti bersamaan — tanpa jeda acak, tanpa berurutan
