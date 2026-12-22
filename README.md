@@ -413,10 +413,22 @@ timer sebentar lagi mematikan profil. Mode Ringan tidak menyentuh timer.
 belum tersimpan di tab itu bisa hilang (form terisi dideteksi dan dilewati
 di mode Ringan/Bertahap tahap pertama).
 
-### Timer acak buka/tutup (menit)
+### Timer Global + timer acak buka/tutup (menit)
 
-Di Edit Profil → Timer & Lainnya dan popup ⏱ Timer (per profil /
-Aksi Massal) ada isian manual dalam **menit** (boleh desimal, mis.
+Tombol **⏱ Timer Global** di Aksi Massal membuka dialog timer
+dengan pilihan **Cakupan: All** (semua profil) atau negara
+tertentu, tanpa perlu memilih profil dulu. Ceklis **Aktifkan
+timer** tidak diceklis = OFF untuk cakupan itu. Setting global
+terakhir disimpan sebagai riwayat (dialog dibuka lagi menampilkan
+ceklis + angka terakhir), dan simpan menulis field timer ke semua
+profil dalam cakupan sehingga ceklis timer di Edit Profil tiap
+profil ikut terceklist dengan angka yang sama; profil di luar
+cakupan tidak disentuh. Cakupan campur ON/OFF menampilkan ceklis
+tak tentu — simpan tanpa menyentuh ceklis tidak mengubah ON/OFF
+siapa pun. Edit timer per profil tetap bisa sesudahnya.
+
+Di Edit Profil → Timer & Lainnya dan dialog ⏱ Timer Global ada
+isian manual dalam **menit** (boleh desimal, mis.
 0.5): **Random buka dari–sampai** dan **Random tutup dari–sampai**.
 Bawaan **0–0 = mati**, perilaku lama tidak berubah sampai diisi.
 

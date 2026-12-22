@@ -5,6 +5,28 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-22
 
+### Timer Global All / negara + riwayat ceklis (v74)
+- Tombol **⏱ Timer Global** di sub menu (Aksi Massal) sekarang
+  membuka dialog walau tidak ada profil dipilih. Di dialog ada
+  pilihan **Cakupan: All** (semua profil) atau **negara tertentu**
+  (negara yang benar-benar ada, tampil jumlah profilnya).
+- Setting global terakhir disimpan sebagai **riwayat**: dialog
+  dibuka lagi menampilkan ceklis **Aktifkan timer** + angka
+  nyala/jeda persis seperti terakhir disetting (baris ringkas
+  "Terakhir: All · ON · 720/180"), bukan kosong/OFF.
+- Simpan menulis ke **semua profil dalam cakupan**: buka Edit
+  Profil profil mana pun di cakupan itu, ceklis timernya
+  terceklist dengan angka yang sama. Profil di luar cakupan tidak
+  disentuh. Tidak diceklis = OFF untuk cakupan itu.
+- Cakupan yang isinya campur ON/OFF: ceklis tampil tak tentu;
+  simpan tanpa menyentuh ceklis tidak mematikan/menyalakan siapa
+  pun, angka tetap diterapkan. Ganti cakupan di dialog menyesuaikan
+  ceklis/angka dengan keadaan profil cakupan itu.
+- Profil berjalan langsung menerapkan timer baru tanpa Stop-Start;
+  simpan ulang mereset riwayat Looping: Nx seperti sebelumnya.
+  Edit timer per profil tetap bisa dan tidak mengubah riwayat
+  global. Riwayat ikut Backup/Restore; backup lama tetap terbaca.
+
 ### Makro Penjaga + zoom asli (v73)
 - Ceklis makro ke-4 **🛡️ Penjaga** (sinkron Makro Global / sub
   menu / Edit Profil, ada 🔄 Scan ulang sendiri, ikut 🔄 Sinkron

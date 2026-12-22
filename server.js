@@ -744,6 +744,29 @@ const ramStateOf = (id) => {
   if (!st) { st = { bytes: null, at: 0, overCount: 0, restarting: false, acting: false, cancelRestart: false, lastRestartAt: 0, restartTimes: [], actionTimes: [], peakBytes: null, peakAt: 0, overSince: 0, metric: '', stagedLightAt: 0, lastActionAt: 0, lastActionKind: '', lastActionMode: '', lastActionBytes: null, lastError: '', rootPids: [] }; ramState.set(id, st); }
   return st;
 };
+// Riwayat Timer Global terakhir (cakupan All/negara + ceklis + angka):
+// tersimpan di settings.json, jadi dialog Timer Global dibuka lagi
+// menampilkan persis setting terakhir, bukan kosong/OFF. timerOn null
+// = cakupan campur ON/OFF dan user tidak menyentuh ceklis saat simpan
+// (keadaan tiap profil dipertahankan). Scope: 'all', '__none__'
+// (tanpa negara), atau kode negara 2 huruf.
+const normTimerGlobal = (v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const rawScope = String(v.scope || 'all').trim();
+  const scope = rawScope === 'all' || rawScope === '__none__' ? rawScope
+    : (/^[A-Za-z]{2}$/.test(rawScope) ? rawScope.toUpperCase() : null);
+  if (!scope) return null;
+  const [randomMin, randomMax] = normRandomRange(v.randomMin, v.randomMax);
+  return {
+    scope,
+    timerOn: v.timerOn === true ? true : v.timerOn === false ? false : null,
+    onMinutes: Number(v.onMinutes) > 0 ? Number(v.onMinutes) : 600,
+    offMinutes: Number(v.offMinutes) > 0 ? Number(v.offMinutes) : 300,
+    loopCount: Math.max(0, Math.floor(Number(v.loopCount) || 0)),
+    randomMin, randomMax,
+    savedAt: typeof v.savedAt === 'string' && v.savedAt ? v.savedAt : null,
+  };
+};
 const normActivity = (a) => {
   if (!a || !Array.isArray(a.ids)) return null;
   const ids = [...new Set(a.ids.filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 500);
@@ -752,10 +775,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal), macroGlobalUnified: j.macroGlobalUnified === true, activity: normActivity(j.activity) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), macroGlobal: normMacroGlobal(j.macroGlobal), macroGlobalUnified: j.macroGlobalUnified === true, activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null, macroGlobalUnified: false, activity: null };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), macroGlobal: null, macroGlobalUnified: false, activity: null, timerGlobal: null };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -769,8 +792,10 @@ function saveSettings(st) {
     macroGlobal: st && st.macroGlobal ? normMacroGlobal(st.macroGlobal) : cur.macroGlobal,
     macroGlobalUnified: st && 'macroGlobalUnified' in st ? !!st.macroGlobalUnified : cur.macroGlobalUnified,
     activity: st && 'activity' in st ? normActivity(st.activity) : cur.activity,
+    timerGlobal: st && 'timerGlobal' in st ? normTimerGlobal(st.timerGlobal) : cur.timerGlobal,
   };
   if (!next.macroGlobal) { delete next.macroGlobal; delete next.macroGlobalUnified; }
+  if (!next.timerGlobal) delete next.timerGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
   macroGlobalCache = next.macroGlobal || null;
   return next;
@@ -5316,7 +5341,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 73;
+const SERVER_VERSION = 74;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6256,15 +6281,65 @@ app.post('/api/profiles/randomize', (req, res) => {
   res.json({ randomized: n, runningNeedRestart: live, version: SERVER_VERSION });
 });
 
+// Negara profil untuk cakupan Timer Global: sama seperti pengelompokan
+// dashboard (country profil, fallback hasil cek IP/geo yang bukan direct).
+const timerCountryOf = (p) => normCountry((p && p.country)
+  || (p && p.lastCheck && p.lastCheck.ok && !p.lastCheck.direct && p.lastCheck.country)
+  || (p && p.lastGeo && !p.lastGeo.direct && p.lastGeo.country) || '');
+const timerScopeProfiles = (list, scope) => scope === 'all' ? list
+  : list.filter((p) => (scope === '__none__' ? !timerCountryOf(p) : timerCountryOf(p) === scope));
+// Riwayat Timer Global terakhir + negara yang benar-benar ada (beserta
+// jumlah profilnya) untuk dropdown cakupan di dialog.
+app.get('/api/timer-global', (req, res) => {
+  const list = load();
+  const counts = new Map();
+  for (const p of list) {
+    const c = timerCountryOf(p);
+    counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  const countries = [...counts.entries()]
+    .map(([code, count]) => ({ code, count }))
+    .sort((a, b) => (a.code === '' ? 1 : b.code === '' ? -1 : a.code.localeCompare(b.code)));
+  res.json({ history: loadSettings().timerGlobal, total: list.length, countries });
+});
 app.post('/api/profiles/timer', (req, res) => {
-  const ids = new Set(req.body.ids || []), list = load();
+  const body = req.body || {};
+  const list = load();
+  // Mode global: cakupan All / negara / tanpa negara. Semua profil
+  // dalam cakupan ditulis field timernya (ceklis di Edit Profil tiap
+  // profil jadi bukti/riwayatnya), profil di luar cakupan tidak
+  // disentuh. timerOn null = ceklis campur tidak disentuh user:
+  // ON/OFF tiap profil dipertahankan, angka tetap diterapkan.
+  if (body.scope != null) {
+    const norm = normTimerGlobal({ ...body, savedAt: new Date().toISOString() });
+    if (!norm) return res.status(400).json({ error: 'Cakupan timer tidak dikenal' });
+    const chosen = timerScopeProfiles(list, norm.scope);
+    if (!chosen.length) return res.status(400).json({ error: 'Tidak ada profil di cakupan itu' });
+    for (const p of chosen) {
+      if (norm.timerOn !== null) p.timerOn = norm.timerOn;
+      p.onMinutes = norm.onMinutes;
+      p.offMinutes = norm.offMinutes;
+      p.loopCount = norm.loopCount;
+      p.randomMin = norm.randomMin;
+      p.randomMax = norm.randomMax;
+      delete p.randomOpenMin; delete p.randomOpenMax;
+      delete p.randomCloseMin; delete p.randomCloseMax;
+    }
+    save(list);
+    saveSettings({ timerGlobal: norm });
+    // Profil berjalan langsung menerapkan timer baru (applyTimerSettings
+    // juga mereset riwayat Looping: Nx sesuai aturan simpan ulang v72).
+    for (const p of chosen) applyTimerSettings(p);
+    return res.json({ updated: chosen.length, scope: norm.scope, history: norm });
+  }
+  const ids = new Set(body.ids || []);
   const chosen = list.filter((p) => ids.has(p.id));
   for (const p of chosen) {
-    p.timerOn = !!req.body.timerOn;
-    p.onMinutes = Number(req.body.onMinutes) || 600;
-    p.offMinutes = Number(req.body.offMinutes) || 300;
-    p.loopCount = normLoops(req.body.loopCount);
-    applyTimerRandomFields(p, req.body);
+    p.timerOn = !!body.timerOn;
+    p.onMinutes = Number(body.onMinutes) || 600;
+    p.offMinutes = Number(body.offMinutes) || 300;
+    p.loopCount = normLoops(body.loopCount);
+    applyTimerRandomFields(p, body);
   }
   save(list);
   for (const p of chosen) applyTimerSettings(p);
@@ -7795,6 +7870,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (normMacroGlobal(b.settings.macroGlobal)) { patch.macroGlobal = normMacroGlobal(b.settings.macroGlobal); patch.macroGlobalUnified = true; }
     if (b.settings.ramGuard) patch.ramGuard = normRamGuardSettings(b.settings.ramGuard);
     if (normActivity(b.settings.activity)) patch.activity = normActivity(b.settings.activity);
+    if (normTimerGlobal(b.settings.timerGlobal)) patch.timerGlobal = normTimerGlobal(b.settings.timerGlobal);
     if (Object.keys(patch).length) saveSettings(patch);
     // Makro global dari backup setara semua setting: terapkan ke
     // semua profil agar sub menu Makro langsung terisi sama.
