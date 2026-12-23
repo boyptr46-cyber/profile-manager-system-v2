@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-23
 
+### Klik badge proxy mati memunculkan kliennya (v82)
+- Klik badge merah "proxy mati tanpa pengganti" sekarang
+  benar-benar memunculkan profil/klien yang mati: filter negara
+  dilepas ke Semua, grup negara yang terlipat dibuka, daftar
+  hanya menampilkan profil bermasalah, dan layar digeser ke
+  profil pertama. Baris profilnya juga berlabel
+  `🔴 proxy mati tanpa pengganti`. Klik badge sekali lagi
+  untuk menampilkan semua profil lagi.
+
 ### Tombol Makro Global jadi Audit Makro (v81)
 - Tombol **🎵 Makro Global** di menu global diganti nama jadi
   **🧾 Audit Makro**, sesuai perannya: audit Chrome aktif

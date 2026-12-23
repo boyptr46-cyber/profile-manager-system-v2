@@ -1225,7 +1225,22 @@ const spotifyProblem = (p) => !!(p.running && p.macroAutoOn && (p.macroNonPause 
 const ytProblem = (p) => !!(p.running && p.playStates && ((p.playStates.youtube && p.playStates.youtube.state === 'paused') || (p.playStates.ytmusic && p.playStates.ytmusic.state === 'paused')));
 const proxyDeadProblem = (p) => !!(!p.running && p.lastKill && p.lastKill.noReplacement);
 const playProblem = (p) => spotifyProblem(p) || ytProblem(p) || proxyDeadProblem(p);
-function toggleProblemOnly() { problemOnly = !problemOnly; renderDashboard(); }
+function toggleProblemOnly() {
+  problemOnly = !problemOnly;
+  if (problemOnly) {
+    // Klik badge masalah harus benar-benar memunculkan klien yang
+    // bermasalah: lepas filter negara dan buka semua grup negara
+    // yang terlipat, kalau tidak profil matinya tersembunyi.
+    activeCountry = 'ALL';
+    try { localStorage.setItem('pm-country-filter', 'ALL'); } catch (e) {}
+    collapsedGroups.clear(); saveCollapsed();
+  }
+  renderDashboard(); renderStats();
+  if (problemOnly) {
+    const first = document.querySelector('tr.play-problem');
+    if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
 function renderStats() {
   const el = $('#statsBar'); if (!el) return;
   const active = profiles.filter(isActiveProfile).length;
@@ -1446,7 +1461,7 @@ function profileRow(p) {
   return `<tr id="row-${p.id}" class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
     <td><span class="tag"><span class="av" style="background:hsl(${hue(p.name)} 60% 45%)">${esc(p.name.slice(0, 2).toUpperCase())}</span>
-      <span>${esc(p.name)}<span id="badges-${p.id}">${playBadges(p)}${accountLoginBadges(p)}</span>${displayNotes(p.notes) ? `<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}</div>` : ''}</span></span></td>
+      <span>${esc(p.name)}<span id="badges-${p.id}">${playBadges(p)}${accountLoginBadges(p)}${proxyDeadProblem(p) ? '<span class="spbadge out">🔴 proxy mati tanpa pengganti</span>' : ''}</span>${displayNotes(p.notes) ? `<div class="mut" style="font-weight:400">${esc(displayNotes(p.notes))}</div>` : ''}</span></span></td>
     <td class="ip-col" id="ip-${p.id}">${ipCell(p)}</td>
     <td class="fp-col">${fpCell(p)}</td>
     <td class="status-col"><span id="timer-${p.id}">${timerInfo(p)}</span><span id="ram-${p.id}">${ramInfo(p)}</span><span id="macro-${p.id}">${p.macroAutoOn ? macroInfo(p) : ''}</span></td>
