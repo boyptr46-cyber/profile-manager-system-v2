@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-23
 
+### Tombol Makro Global jadi Audit Makro (v81)
+- Tombol **🎵 Makro Global** di menu global diganti nama jadi
+  **🧾 Audit Makro**, sesuai perannya: audit Chrome aktif
+  satu-satu sesuai perintah. Judul dialog dan ceklis
+  "Ikuti Audit Makro" di Edit Profil ikut diganti.
+  Settingan dan cara kerjanya tidak berubah.
+
 ### Hasil audit semua makro tampil per profil (v80)
 - Sesudah audit satu profil selesai, kolom Status menampilkan
   hasil semua makro yang dicek, mis.

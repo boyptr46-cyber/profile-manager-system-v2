@@ -381,7 +381,7 @@
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
-      <button class="sec" id="macroGlobalBtn" title="Makro global: satu pengaturan makro untuk SEMUA profil, sama persis dengan sub menu Makro">🎵 Makro Global</button>
+      <button class="sec" id="macroGlobalBtn" title="Audit Makro: audit Chrome aktif satu-satu sesuai perintah, satu pengaturan makro untuk SEMUA profil">🧾 Audit Makro</button>
       <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Play lagi profil tersimpan dengan setting terbaru">▶ Play Aktivitas</button>
@@ -588,7 +588,7 @@
             <input name="ramLimitMB" type="number" min="256" max="16384" step="1" placeholder="mis. 1750">
           </label>
           <h3>🎵 Makro Spotify Web</h3>
-          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox"> 🎵 Ikuti makro global</label>
+          <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroFollowGlobal" type="checkbox"> 🧾 Ikuti Audit Makro</label>
           <label class="full" style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroAutoOn" type="checkbox"> Auto ON Makro</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroNonPause" type="checkbox"> ⏯ Auto Play</label>
           <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input name="macroSearchTitle" type="checkbox"> 🎤 Follow + Like list lagu</label>
@@ -2059,7 +2059,7 @@ async function macroGlobalDlg() {
   const g = data.global;
   const d = document.createElement('dialog');
   d.style.width = '560px';
-  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🎵 Makro Global</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan ke semua profil</button></span></div>
+  d.innerHTML = `<div class="dlg-hdr"><span class="dlg-title">🧾 Audit Makro</span><span class="dlg-acts"><button class="sec" data-v="0">Batal</button><button data-v="1">💾 Simpan ke semua profil</button></span></div>
     <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-bottom:6px"><input type="checkbox" id="mgAutoOn" ${g.macroAutoOn ? 'checked' : ''}> <b>Auto ON Makro</b></label>
     <div id="mgChoices" class="dlg-choices">
       <div style="display:flex;align-items:center;gap:6px"><label style="flex:1;flex-direction:row;align-items:center;gap:8px;color:var(--txt)"><input type="checkbox" id="mgNonPause" ${g.macroNonPause ? 'checked' : ''}><span>⏯ <b>Auto Play</b></span></label><button type="button" class="sec" data-rescan="auto-play" style="font-size:11px;padding:3px 8px" title="Scan ulang Auto Play semua profil sekarang (setting tersimpan)">🔄 Scan ulang</button></div>
@@ -2097,16 +2097,16 @@ async function macroGlobalDlg() {
       macroLikeSongs: d.querySelector('#mgLikeSongs').value.trim(),
     };
     if (global.macroAutoOn && !global.macroNonPause && !global.macroSearchTitle && !global.macroShuffleLoop && !global.macroPenjaga) {
-      alert('Ceklis minimal satu makro, atau matikan Auto ON Makro global.'); return;
+      alert('Ceklis minimal satu makro, atau matikan Auto ON Audit Makro.'); return;
     }
     if (global.macroAutoOn && global.macroSearchTitle && !global.macroSongTitle && !global.macroLikeSongs) {
-      alert('Follow + Like butuh daftar artis atau daftar lagu di makro global.'); return;
+      alert('Follow + Like butuh daftar artis atau daftar lagu di Audit Makro.'); return;
     }
     try {
       const r = await api('/api/macro-global', 'POST', { global, applyAll: true });
       macroGlobalCfg = r.global;
       close();
-      toast(`🎵 Makro global tersimpan ke semua ${r.counts.total} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}. Sub menu Makro sekarang sama persis.`);
+      toast(`🧾 Audit Makro tersimpan ke semua ${r.counts.total} profil${r.live ? ` (${r.live} berjalan langsung menjalankan makro)` : ''}. Sub menu Makro sekarang sama persis.`);
       refresh();
     } catch (err) { alert(err.message); }
   };
@@ -2193,7 +2193,7 @@ function macroSyncDlg() {
       const parts = [`${names} tersinkron ke ${r.total} profil`];
       if (r.live) parts.push(`${r.live} berjalan antre menjalankannya`);
       if (r.skippedStopped) parts.push(`${r.skippedStopped} berhenti`);
-      if (r.offKinds && r.offKinds.length) parts.push(`${r.offKinds.map((k) => MACRO_KIND_LABEL[k]).join(', ')} OFF di Makro Global, tidak dijalankan`);
+      if (r.offKinds && r.offKinds.length) parts.push(`${r.offKinds.map((k) => MACRO_KIND_LABEL[k]).join(', ')} OFF di Audit Makro, tidak dijalankan`);
       toast(`🔄 ${parts.join(', ')}.`);
       refresh();
     } catch (err) { toastErr(err.message); go.disabled = false; go.textContent = 'Sinkron'; }
