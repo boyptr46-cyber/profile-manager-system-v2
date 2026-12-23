@@ -2208,8 +2208,8 @@ function macroInfo(p) {
   if (rt.playStatus === 'logged-out') return '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>';
   if (q.busy || q.current || (q.queued && q.queued.length) || rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
     const what = q.current || (q.queued && q.queued[0]) || 'makro';
-    const pos = q.position ? `Antre #${q.position} · ` : '';
-    return `<div style="font-size:11px;color:var(--warn)">⏳ ${pos}Makro: ${esc(what)}…</div>`;
+    if (q.position) return `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>`;
+    return `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>`;
   }
   if (q.result && q.doneAt && Date.now() - q.doneAt < 8000) {
     const ok = !String(q.result).startsWith('gagal');

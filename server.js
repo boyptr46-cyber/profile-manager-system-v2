@@ -4507,9 +4507,10 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
 // Sinkron menjalankan makro SEMUA profil nyaris serentak sehingga
 // RDP berat, tahap timeout, makro terasa tidak jalan sampai
 // Stop-Start. Sekarang: perintah antre per profil (dedupe per
-// perintah, prioritas Simpan/Sinkron), maks 3 makro penuh jalan
-// bersamaan, sisanya antre dengan status jelas di dashboard.
-const MACRO_MAX_PARALLEL = 3;
+// perintah, prioritas Simpan/Sinkron), maks 1 makro penuh jalan
+// (cek Chrome aktif satu-satu sesuai perintah, permintaan Noah
+// 2026-12-23), sisanya antre dengan status jelas di dashboard.
+const MACRO_MAX_PARALLEL = 1;
 let macroRunningCount = 0;
 const macroSlotWaiters = [];
 const macroPriority = (reason) => reason === 'settings' || reason === 'rescan' ? 0
@@ -4560,7 +4561,7 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   const waitersBefore = macroSlotWaiters.length;
   if (macroRunningCount >= MACRO_MAX_PARALLEL) {
     macroPlayNote(id, 'queued',
-      `Antre #${waitersBefore + 1}: ${st.currentCommand} (maks ${MACRO_MAX_PARALLEL} profil bersamaan di RDP)…`, '');
+      `Antre #${waitersBefore + 1}: ${st.currentCommand} (cek satu-satu)…`, '');
   } else {
     macroPlayNote(id, 'running', `Menjalankan: ${st.currentCommand}…`, st.lastError || '');
   }
@@ -5351,7 +5352,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 78;
+const SERVER_VERSION = 79;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

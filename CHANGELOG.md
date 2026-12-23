@@ -5,6 +5,16 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-23
 
+### Makro cek satu-satu, tampil di Status (v79)
+- Perintah makro (Makro Global, Scan ulang, Sinkron Makro)
+  sekarang mengecek Chrome yang aktif **satu-satu** sesuai
+  perintah: satu profil selesai, baru lanjut profil berikutnya
+  (sebelumnya maks 3 bersamaan).
+- Kelihatan di kolom Status: profil yang sedang dicek tampil
+  `🔍 Mengecek: <perintah>…`, yang menunggu tampil
+  `⏳ Antre #<nomor> · cek satu-satu: <perintah>…`, selesai
+  tampil hasil makronya.
+
 ### Timer ON/OFF masuk Timer Global (v78)
 - Tombol **⏱ Timer ON/OFF** terpisah di sub menu digabung ke
   **⏱ Timer Global**: sekarang satu tombol saja, labelnya
