@@ -2204,18 +2204,24 @@ function macroSyncDlg() {
 $('#macroSyncBtn').onclick = () => macroSyncDlg();
 function macroInfo(p) {
   const rt = p.macro || {}, q = rt.queue || {};
-  if (rt.playStatus === 'failed') return '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>';
-  if (rt.playStatus === 'logged-out') return '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>';
+  const auditLine = (() => {
+    const a = q.audit || {};
+    const parts = [['auto-play', 'Play'], ['follow-like', 'Follow+Like'], ['shuffle', 'Shuffle'], ['penjaga', 'Penjaga']]
+      .filter(([k]) => a[k]).map(([k, lbl]) => `${a[k].ok ? '✅' : '⚠'} ${lbl}`);
+    return parts.length ? `<div style="font-size:11px;color:var(--mut)">🧾 Audit: ${parts.join(' · ')}</div>` : '';
+  })();
+  if (rt.playStatus === 'failed') return '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>' + auditLine;
+  if (rt.playStatus === 'logged-out') return '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>' + auditLine;
   if (q.busy || q.current || (q.queued && q.queued.length) || rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
     const what = q.current || (q.queued && q.queued[0]) || 'makro';
-    if (q.position) return `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>`;
-    return `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>`;
+    if (q.position) return `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>` + auditLine;
+    return `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>` + auditLine;
   }
   if (q.result && q.doneAt && Date.now() - q.doneAt < 8000) {
     const ok = !String(q.result).startsWith('gagal');
-    return `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>`;
+    return `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>` + auditLine;
   }
-  return '';
+  return auditLine;
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,

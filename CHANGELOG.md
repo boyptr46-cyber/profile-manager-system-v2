@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-23
 
+### Hasil audit semua makro tampil per profil (v80)
+- Sesudah audit satu profil selesai, kolom Status menampilkan
+  hasil semua makro yang dicek, mis.
+  `🧾 Audit: ✅ Play · ✅ Follow+Like · ✅ Shuffle · ✅ Penjaga`.
+  Makro yang gagal tampil ⚠. Perintah per ceklis mencatat
+  makro itu saja, perintah penuh mencatat semua makro yang ON.
+
 ### Makro cek satu-satu, tampil di Status (v79)
 - Perintah makro (Makro Global, Scan ulang, Sinkron Makro)
   sekarang mengecek Chrome yang aktif **satu-satu** sesuai

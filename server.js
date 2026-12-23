@@ -4538,6 +4538,7 @@ function macroQueueInfo(id) {
     position: slotIdx >= 0 ? slotIdx + 1 : 0,
     stage: st.lastAction || '',
     result: st.lastCommandResult || '', doneAt: st.lastCommandDoneAt || 0,
+    audit: st.audit || {},
   };
 }
 function acquireMacroSlot(reason, id, label) {
@@ -4580,6 +4581,20 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     st.lastCommandResult = `gagal: ${st.currentCommand}`;
     macroPlayNote(id, 'failed', '', 'Makro gagal: ' + String(e.message || e).split('\n')[0]);
   } finally {
+    // Hasil audit per makro untuk Status: perintah per ceklis
+    // mencatat makro itu saja; perintah penuh mencatat semua makro
+    // yang ON di profil ini.
+    try {
+      const prof = load().find((x) => x.id === id);
+      const cfg = prof ? macroSettings(prof) : null;
+      const okAudit = !String(st.lastCommandResult || '').startsWith('gagal');
+      const kinds = opts.only ? [opts.only === 'context' ? 'penjaga' : opts.only]
+        : cfg ? [['auto-play', cfg.autoPlay], ['follow-like', cfg.followLike],
+          ['shuffle', cfg.shuffleLoop], ['penjaga', cfg.penjaga]]
+          .filter(([, on]) => on).map(([k]) => k) : [];
+      st.audit = st.audit || {};
+      for (const k of kinds) st.audit[k] = { ok: okAudit, at: Date.now() };
+    } catch (e) {}
     releaseMacroSlot();
     st.busy = false;
     const doneLabel = st.currentCommand;
@@ -5352,7 +5367,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 79;
+const SERVER_VERSION = 80;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
