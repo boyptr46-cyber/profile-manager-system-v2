@@ -2147,8 +2147,17 @@ function observeSpotifyPlayState(st, state, now = Date.now()) {
   const progressMoved = !!(freshPrev && prev.progress != null && s.progress != null && s.progress > prev.progress);
   const prevSec = parsePlaybackSeconds(prev ? prev.positionText : '');
   const curSec = parsePlaybackSeconds(s.positionText);
-  const positionMoved = !!(freshPrev && prevSec != null && curSec != null && curSec > prevSec);
-  const evidencePlaying = !s.paused && !!(s.playing || s.mediaState === 'playing' || progressMoved || positionMoved);
+  // Lompatan posisi besar (restore/seek sesudah profil dibuka ulang)
+  // bukan bukti bunyi; posisi lagu yang jalan naik seiring waktu.
+  const positionMoved = !!(freshPrev && prevSec != null && curSec != null && curSec > prevSec
+    && curSec - prevSec <= (now - prev.at) / 1000 + 2);
+  // Bukti bunyi yang tegas hanya label Pause di tombol player, atau
+  // progress/posisi bergerak TANPA label Play. mediaSession bisa
+  // nyangkut 'playing' sesudah profil dibuka ulang padahal tombolnya
+  // masih Play dan lagu diam — v92 percaya itu, klik Play dilewati,
+  // tombol Play jadi tidak jalan. Label tombol yang menentukan.
+  const evidencePlaying = !!s.pauseLabel
+    || !!((progressMoved || positionMoved) && !s.playLabel);
   st.playObs = { at: now, progress: s.progress != null ? s.progress : null, positionText: s.positionText || '', title: s.currentTitle || '' };
   return { ...s, playing: evidencePlaying, evidencePlaying, progressMoved, positionMoved,
     verdict: evidencePlaying ? 'playing' : s.paused ? 'paused' : 'unknown' };
@@ -2217,8 +2226,8 @@ async function spotifyPageState(page) {
       // tombol berlabel Pause/Pausa/Pausar = lagu SEDANG jalan.
       const pauseLabel = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i.test(label);
       const playLabel = /^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i.test(label);
-      const playing = pauseLabel || ms === 'playing';
-      const paused = !playing && (playLabel || ms === 'paused');
+      const playing = pauseLabel;
+      const paused = playLabel || (!pauseLabel && ms === 'paused');
       const hasMain = !!document.querySelector('main, [data-testid="root"]');
       const hasContent = hasMain && document.body && document.body.innerText.trim().length > 40;
       const nowBar = document.querySelector('[data-testid="now-playing-bar"], footer');
@@ -2229,7 +2238,7 @@ async function spotifyPageState(page) {
         || /(^|\n)\s*(advertisement|iklan)\s*(\n|·|$)/i.test(nowText));
       const durEl = document.querySelector('[data-testid="playback-duration"]');
       return {
-        adPlaying, playing, paused, mediaState: ms, hasPlayer: !!btn,
+        adPlaying, playing, paused, pauseLabel, playLabel, mediaState: ms, hasPlayer: !!btn,
         currentTitle: cur ? String(cur.textContent || '').trim() : String(metaTitle || '').trim(),
         progress: Number.isFinite(progress) ? progress : null,
         positionText: posEl ? String(posEl.textContent || '').trim() : '',
@@ -2405,7 +2414,16 @@ async function clickSpotifyPlayOnce(page) {
     if (!btn) return { error: 'Play Button tidak ditemukan' };
     const label = String(btn.getAttribute('aria-label') || btn.title || '').trim();
     if (pauseRe.test(label)) return { alreadyPlaying: true };
-    if (!playRe.test(label)) return { error: 'Play Button tidak terbaca' };
+    if (!playRe.test(label)) {
+      // Label bahasa locale yang tidak dikenal: tombol
+      // control-button-playpause tetap tombol Play/Pause yang
+      // sebenarnya. Klik kecuali mediaSession bilang sedang jalan
+      // (klik saat jalan malah pause).
+      const ms = (navigator.mediaSession && navigator.mediaSession.playbackState) || 'none';
+      if (btn.getAttribute('data-testid') !== 'control-button-playpause' || ms === 'playing') {
+        return { error: 'Play Button tidak terbaca' };
+      }
+    }
     btn.click();
     return { clicked: 'player' };
   }), 10000);
@@ -3009,7 +3027,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 92;
+const SERVER_VERSION = 93;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

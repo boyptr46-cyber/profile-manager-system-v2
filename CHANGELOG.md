@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Tombol Play jalan lagi (v93)
+- Perbaiki regresi v92: profil yang tombolnya masih Play tapi
+  mediaSession nyangkut "playing" sesudah dibuka ulang tidak lagi
+  dianggap sudah bunyi, jadi Makro Play benar-benar klik Play lagi.
+- Bukti bunyi sekarang label Pause di tombol player, atau
+  progress/posisi bergerak tanpa label Play; lompatan posisi
+  restore/seek bukan bukti bunyi. Status berhasil/tidak berhasil
+  tetap mengikuti bunyi asli.
+- Tombol player yang label bahasanya tidak dikenal tetap diklik
+  (kecuali mediaSession bilang sedang jalan).
+
 ### Status Makro Play mengikuti bunyi asli (v92)
 - Vonis **⚠ Makro Play tidak berhasil** tidak lagi nyangkut padahal
   profilnya sudah bunyi: cek badge berkala yang membuktikan lagu
