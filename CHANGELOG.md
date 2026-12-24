@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Makro Play saja + Disable paksa (v88)
+- Makro dibuat lagi, tapi cuma satu: **🎵 Makro Play ON/OFF**
+  global semua profil di menu global.
+- ON cuma klik Play Button Spotify **sekali** per profil
+  (sekali pakai, tidak looping, tidak ada perintah lain).
+  Sudah play tidak diklik lagi.
+- Kalau error, keterangannya tampil di kolom Status dashboard
+  profilnya (⚠ Makro Play: ...).
+- **🛑 Disable Makro** paksa: langsung diterapkan dan
+  tersimpan, attempt yang lagi menunggu batal.
+
 ### Semua makro dihapus (v87)
 - Semua yang berhubungan dengan makro dihapus dari aplikasi:
   Audit Makro, Sinkron Makro, Batalkan Makro, Stop Paksa Makro,

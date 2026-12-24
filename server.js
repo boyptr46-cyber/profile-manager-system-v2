@@ -389,6 +389,11 @@ const LOGIN_RUNTIME = { spotifyLogin: spotifyLoginRuntime, ytLogin: ytLoginRunti
 // Status play per layanan (runtime saja): hanya dari tab yang memang
 // terbuka, tidak pernah membuka tab baru untuk cek. null = tab tidak ada.
 const playRuntime = new Map(); // id -> { spotify, youtube, ytmusic } tiap {state,at}|null
+// Status Makro Play per profil (runtime): pending/ok/error/disabled +
+// keterangan error untuk kolom Status dashboard profilnya.
+const macroPlayStatus = new Map(); // id -> {state,error,at,gen}
+let macroPlayGen = 0; // naik tiap ON/OFF/Disable: attempt lama batal
+const macroPlayAttempted = new Set(); // `${gen}:${id}:${startedAt}` sekali pakai
 function notePlayState(id, service, state) {
   if (!id || !['spotify','youtube','ytmusic'].includes(service)) return;
   const cur = playRuntime.get(id) || { spotify: null, youtube: null, ytmusic: null };
@@ -526,6 +531,11 @@ const normTimerGlobal = (v) => {
     savedAt: typeof v.savedAt === 'string' && v.savedAt ? v.savedAt : null,
   };
 };
+// Makro Play global (v88): satu-satunya makro. ON = tiap profil yang
+// terbuka diklik Play Button Spotify SEKALI saja (sekali pakai per
+// pembukaan profil / per penyalaan ON), tidak looping, tidak ada
+// perintah lain. OFF/Disable paksa tersimpan di settings.json.
+const normMacroPlay = (v) => ({ enabled: !!(v && v.enabled === true) });
 const normActivity = (a) => {
   if (!a || !Array.isArray(a.ids)) return null;
   const ids = [...new Set(a.ids.filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 500);
@@ -534,10 +544,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), macroPlay: normMacroPlay(j.macroPlay) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, macroPlay: normMacroPlay(null) };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -550,6 +560,7 @@ function saveSettings(st) {
     ramGuard: st && st.ramGuard ? normRamGuardSettings(st.ramGuard) : cur.ramGuard,
     activity: st && 'activity' in st ? normActivity(st.activity) : cur.activity,
     timerGlobal: st && 'timerGlobal' in st ? normTimerGlobal(st.timerGlobal) : cur.timerGlobal,
+    macroPlay: st && 'macroPlay' in st ? normMacroPlay(st.macroPlay) : cur.macroPlay,
   };
   if (!next.timerGlobal) delete next.timerGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
@@ -2089,6 +2100,9 @@ async function launchInner(profile, opts = {}) {
       })();
     }
   }
+  // Makro Play global ON: klik Play sekali untuk pembukaan ini.
+  // Async, tidak menahan Start; gagal tampil di Status profil.
+  try { maybeRunMacroPlay(profile.id); } catch (e) {}
   return ctx;
 }
 
@@ -2325,6 +2339,128 @@ async function badgeTick() {
   } finally { badgeTickBusy = false; }
 }
 setInterval(() => badgeTick().catch((e) => console.error('[badge]', e.message)), 5000);
+
+// ---------- Makro Play global (satu-satunya makro) ----------
+// ON global semua profil: cuma klik Play Button Spotify SEKALI per
+// profil per pembukaan/penyalaan. Tidak looping, tidak shuffle, tidak
+// follow/like, tidak perintah lain. Sudah play = tidak diklik (klik
+// lagi malah pause). Error ditulis ke Status dashboard profilnya.
+const macroPlaySleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function setMacroPlayStatus(id, state, error, gen) {
+  macroPlayStatus.set(id, { state, error: error || '', at: Date.now(), gen });
+}
+async function clickSpotifyPlayOnce(page) {
+  const stg = await badgeStage(page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const r = el.getClientRects && el.getClientRects();
+      return !!(r && r.length) && getComputedStyle(el).visibility !== 'hidden'
+        && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+    };
+    const pauseRe = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i;
+    const playRe = /^(play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i;
+    // 1) Tombol Play Liked Songs (hijau) bila halaman itu yang terbuka.
+    const liked = document.querySelector('button[data-testid="play-button"][aria-label="Play Liked Songs"]');
+    if (visible(liked)) { liked.click(); return { clicked: 'liked-songs' }; }
+    const likedPause = document.querySelector('button[data-testid="play-button"][aria-label="Pause Liked Songs"]');
+    if (visible(likedPause)) return { alreadyPlaying: true };
+    // 2) Play Button player bawah.
+    let btn = document.querySelector('[data-testid="control-button-playpause"]');
+    if (!visible(btn)) {
+      btn = [...document.querySelectorAll('[data-testid="now-playing-bar"] button[aria-label], footer button[aria-label]')]
+        .find((b) => visible(b) && (pauseRe.test(String(b.getAttribute('aria-label') || '').trim())
+          || playRe.test(String(b.getAttribute('aria-label') || '').trim()))) || null;
+    }
+    if (!btn) return { error: 'Play Button tidak ditemukan' };
+    const label = String(btn.getAttribute('aria-label') || btn.title || '').trim();
+    if (pauseRe.test(label)) return { alreadyPlaying: true };
+    if (!playRe.test(label)) return { error: 'Play Button tidak terbaca' };
+    btn.click();
+    return { clicked: 'player' };
+  }), 10000);
+  if (!stg.ok) return { error: 'klik Play Button timeout' };
+  return stg.value || { error: 'Play Button tidak ditemukan' };
+}
+async function runMacroPlayOnce(id, gen) {
+  const ctx = running.get(id);
+  if (!ctx) return;
+  const key = `${gen}:${id}:${ctx.startedAt || 0}`;
+  if (macroPlayAttempted.has(key)) return; // sekali pakai
+  macroPlayAttempted.add(key);
+  setMacroPlayStatus(id, 'pending', '', gen);
+  const deadline = Date.now() + 45000;
+  let lastError = 'tab Spotify tidak terbuka';
+  try {
+    while (Date.now() < deadline) {
+      if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
+        setMacroPlayStatus(id, 'disabled', '', gen); return;
+      }
+      const cur = running.get(id);
+      if (!cur) { setMacroPlayStatus(id, 'error', 'profil tertutup sebelum Play diklik', gen); return; }
+      const page = cur.pages().find((pg) => !pg.isClosed() && SPOTIFY_URL_RE.test(pg.url() || ''));
+      if (!page) {
+        if (cur.pages().some((pg) => /accounts\.spotify\.com/i.test(pg.url() || ''))) {
+          setMacroPlayStatus(id, 'error', 'Spotify belum login', gen); return;
+        }
+        lastError = 'tab Spotify tidak terbuka';
+        await macroPlaySleep(2000); continue;
+      }
+      const state = await spotifyPageState(page);
+      if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
+        setMacroPlayStatus(id, 'disabled', '', gen); return;
+      }
+      if (state.loggedOut) { setMacroPlayStatus(id, 'error', 'Spotify belum login', gen); return; }
+      if (state.adPlaying) { lastError = 'iklan sedang jalan'; await macroPlaySleep(3000); continue; }
+      if (!state.pageReady && !state.hasPlayer) { lastError = 'halaman Spotify belum siap'; await macroPlaySleep(2000); continue; }
+      const res = await clickSpotifyPlayOnce(page);
+      if (res.alreadyPlaying) { setMacroPlayStatus(id, 'ok', '', gen); return; }
+      if (res.error) {
+        // Tombol belum muncul (halaman masih loading): tunggu sebentar,
+        // tetap hanya SATU klik bila tombolnya ketemu.
+        lastError = res.error;
+        await macroPlaySleep(2000); continue;
+      }
+      // Sudah diklik sekali. Verifikasi bunyi; tidak klik lagi apa pun
+      // hasilnya (sekali pakai, tidak looping).
+      await macroPlaySleep(2500);
+      const after = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
+      notePlayState(id, 'spotify', after.adPlaying ? 'ad' : after.evidencePlaying ? 'playing' : after.paused ? 'paused' : 'unknown');
+      if (after.evidencePlaying || after.adPlaying) setMacroPlayStatus(id, 'ok', '', gen);
+      else setMacroPlayStatus(id, 'error', 'sudah diklik Play tapi belum bunyi', gen);
+      return;
+    }
+    setMacroPlayStatus(id, 'error', lastError, gen);
+  } catch (e) {
+    setMacroPlayStatus(id, 'error', String(e.message || e).split('\n')[0], gen);
+  }
+}
+function maybeRunMacroPlay(id) {
+  if (!loadSettings().macroPlay.enabled) return false;
+  runMacroPlayOnce(id, macroPlayGen).catch((e) => console.error('[makro-play]', id, e.message));
+  return true;
+}
+// Terapkan ON ke semua profil yang sedang terbuka (sekali tiap profil).
+function applyMacroPlayToRunning() {
+  const gen = macroPlayGen;
+  const ids = [...running.keys()];
+  let idx = 0;
+  const worker = async () => {
+    while (idx < ids.length) {
+      const id = ids[idx++];
+      await runMacroPlayOnce(id, gen).catch((e) => console.error('[makro-play]', id, e.message));
+    }
+  };
+  Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker)).catch(() => {});
+  return ids.length;
+}
+// OFF biasa / Disable paksa: generation naik = attempt yang lagi
+// menunggu langsung batal sebelum klik berikutnya; setting disimpan.
+function disableMacroPlay(force) {
+  macroPlayGen++;
+  const saved = saveSettings({ macroPlay: { enabled: false } });
+  for (const id of running.keys()) setMacroPlayStatus(id, 'disabled', '', macroPlayGen);
+  return saved.macroPlay;
+}
 
 // ---------- Random fingerprint generator ----------
 const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -2793,7 +2929,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 87;
+const SERVER_VERSION = 88;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -2956,6 +3092,23 @@ app.put('/api/settings', (req, res) => {
   }
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'Tidak ada pengaturan yang diubah' });
   res.json(saveSettings(patch));
+});
+// Makro Play global ON/OFF semua profil + Disable paksa.
+// ON: simpan enabled, lalu tiap profil terbuka diklik Play SEKALI.
+// OFF: simpan disabled, attempt menunggu batal. Disable paksa sama
+// tapi langsung terapkan + simpan saat itu juga (generation naik).
+app.get('/api/macro-play', (req, res) => res.json(loadSettings().macroPlay));
+app.post('/api/macro-play', (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  if (!enabled) return res.json({ ...disableMacroPlay(false), applied: 0 });
+  macroPlayGen++;
+  const saved = saveSettings({ macroPlay: { enabled: true } });
+  const applied = applyMacroPlayToRunning();
+  res.json({ ...saved.macroPlay, applied });
+});
+app.post('/api/macro-play/disable', (req, res) => {
+  res.json({ ...disableMacroPlay(true), applied: running.size, forced: true });
 });
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
@@ -3591,6 +3744,7 @@ const withStatus = (p) => {
     spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
     ytLogin: loginStatusOut(p, 'ytLogin'),
     ytmLogin: loginStatusOut(p, 'ytmLogin'),
+    macroPlay: macroPlayStatus.get(p.id) || null,
     startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
     cookieCount: readCookies(p.id).length,
     lastCheck: p.lastCheck ? { ...p.lastCheck, username: undefined } : p.lastCheck,
@@ -3633,6 +3787,7 @@ app.get('/api/live-status', (req, res) => {
       spotifyLogin: loginStatusOut(p, 'spotifyLogin'),
       ytLogin: loginStatusOut(p, 'ytLogin'),
       ytmLogin: loginStatusOut(p, 'ytmLogin'),
+      macroPlay: macroPlayStatus.get(p.id) || null,
       lastKill: p.lastKill || null,
       proxyHealth: proxyHealthState.get(p.id) || null,
     };
@@ -5355,6 +5510,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (b.settings.ramGuard) patch.ramGuard = normRamGuardSettings(b.settings.ramGuard);
     if (normActivity(b.settings.activity)) patch.activity = normActivity(b.settings.activity);
     if (normTimerGlobal(b.settings.timerGlobal)) patch.timerGlobal = normTimerGlobal(b.settings.timerGlobal);
+    if (b.settings.macroPlay && typeof b.settings.macroPlay.enabled === 'boolean') patch.macroPlay = normMacroPlay(b.settings.macroPlay);
     if (Object.keys(patch).length) saveSettings(patch);
   }
   // Daftar proxy tersimpan ikut restore; backup lama tanpa pool:

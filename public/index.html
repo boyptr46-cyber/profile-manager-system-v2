@@ -379,6 +379,8 @@
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
+      <button class="sec" id="macroPlayBtn" title="Makro global semua profil: ON cuma klik Play Button Spotify sekali per profil, tidak looping, tidak perintah lain">🎵 Makro Play: OFF</button>
+      <button class="sec" id="macroPlayDisableBtn" title="Disable makro paksa: langsung terapkan dan simpan, attempt yang menunggu batal">🛑 Disable Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -1518,10 +1520,36 @@ $('#playActivityBtn').onclick = async () => {
     setTimeout(refresh, 1500);
   } catch (e) { alert(e.message); }
 };
+let macroPlayEnabled = false;
+function renderMacroPlay() {
+  const b = $('#macroPlayBtn');
+  if (b) b.textContent = `🎵 Makro Play: ${macroPlayEnabled ? 'ON' : 'OFF'}`;
+}
+async function loadMacroPlay() {
+  try { const r = await api('/api/macro-play'); macroPlayEnabled = !!r.enabled; renderMacroPlay(); } catch (e) {}
+}
+$('#macroPlayBtn').onclick = async () => {
+  try {
+    const next = !macroPlayEnabled;
+    const r = await api('/api/macro-play', 'POST', { enabled: next });
+    macroPlayEnabled = !!r.enabled; renderMacroPlay();
+    toast(next ? `🎵 Makro Play ON: ${r.applied || 0} profil terbuka diklik Play sekali.` : '🎵 Makro Play OFF dan tersimpan.');
+    setTimeout(refresh, 1200);
+  } catch (e) { alert(e.message); }
+};
+$('#macroPlayDisableBtn').onclick = async () => {
+  try {
+    const r = await api('/api/macro-play/disable', 'POST');
+    macroPlayEnabled = !!r.enabled; renderMacroPlay();
+    toast('🛑 Makro di-disable paksa, langsung diterapkan dan tersimpan.');
+    setTimeout(refresh, 800);
+  } catch (e) { alert(e.message); }
+};
 async function refresh(opts) {
   if (opts && opts.browsers) await loadBrowsers();
   profiles = await api('/api/profiles');
   loadActivity();
+  loadMacroPlay();
   loadTimerMode();
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   renderDashboard();
@@ -1703,7 +1731,7 @@ async function pollLiveStatus() {
     for (const r of rows) {
       const p = profiles.find((x) => x.id === r.id);
       if (!p) continue;
-      const before = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin]);
+      const before = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
       p.running = r.running; p.manualLogin = r.manualLogin;
       if (r.timer !== undefined) p.timer = r.timer;
       if (r.startedAt !== undefined) p.startedAt = r.startedAt;
@@ -1712,7 +1740,8 @@ async function pollLiveStatus() {
       p.spotifyLogin = r.spotifyLogin; p.ytLogin = r.ytLogin; p.ytmLogin = r.ytmLogin;
       if (r.lastKill !== undefined) p.lastKill = r.lastKill;
       if (r.proxyHealth !== undefined) p.proxyHealth = r.proxyHealth;
-      const after = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin]);
+      if (r.macroPlay !== undefined) p.macroPlay = r.macroPlay;
+      const after = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
       if (before === after) continue;
       changed = true;
       const timerEl = document.getElementById('timer-' + p.id);
@@ -1742,6 +1771,13 @@ function timerInfo(p) {
   if (p.pendingAction) {
     const lbl = p.pendingAction.action === 'start' ? 'Buka dalam' : 'Tutup dalam';
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b></div>`);
+  }
+  if (p.macroPlay && p.macroPlay.state === 'error') {
+    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Makro Play: ${esc(p.macroPlay.error || 'error')}</div>`);
+  } else if (p.macroPlay && p.macroPlay.state === 'pending') {
+    parts.push('<div class="mut" style="font-size:11px">🎵 Makro Play: klik Play sekali…</div>');
+  } else if (p.macroPlay && p.macroPlay.state === 'ok') {
+    parts.push('<div class="mut" style="font-size:11px">✅ Makro Play</div>');
   }
   return parts.join('');
 }
