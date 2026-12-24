@@ -3,6 +3,21 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-24
+
+### Urutan Audit Makro dibetulkan + tombol Batalkan Makro (v83)
+- Penjaga tidak lagi ✅ sebelum Play bunyi. Urutan audit sekarang:
+  Play ditekan + progress terverifikasi bergerak dulu, baru
+  Penjaga cek konteks Liked Songs. Play tetap tidak bunyi =
+  Play ⚠ dan Penjaga ⚠ juga. Hasil audit tiap makro dicatat dari
+  tahapnya sendiri, bukan satu vonis untuk semua.
+- Tombol baru **⛔ Batalkan Makro** di menu global, sebelah
+  Sinkron Makro: kosongkan antre audit/makro semua profil,
+  perintah yang sedang jalan berhenti di tahap berikutnya.
+  Setting makro tidak berubah; watcher otomatis diam 60 detik
+  agar antre tidak langsung penuh lagi, perintah manual
+  (Simpan/Sinkron/scan ulang) tetap boleh jalan kapan pun.
+
 ## 2026-12-23
 
 ### Klik badge proxy mati memunculkan kliennya (v82)

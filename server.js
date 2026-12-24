@@ -4216,24 +4216,64 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         initial = observeSpotifyPlayState(st, await spotifyPageState(page));
       }
       if (!initial.evidencePlaying) {
-        macroPlayNote(id, 'retrying', 'Penjaga: belum ada lagu play, tidak ada yang ditarik.', '');
-        return;
+        // Urutan audit (Noah 2026-12-24): Play sampai benar-benar
+        // bunyi DULU, baru Penjaga divonis. Dulu Penjaga langsung
+        // "selesai" walau musik belum play, jadi audit tampil
+        // ⚠ Play tapi ✅ Penjaga. Sekarang: Auto Play ON = tekan
+        // play + verifikasi progress dulu; tetap tidak bunyi =
+        // Penjaga ⚠ juga, bukan ✅.
+        if (!freshCfg.autoPlay) {
+          st.auditRun = { ...(st.auditRun || {}), penjaga: false };
+          macroPlayNote(id, 'failed', '',
+            'Penjaga belum bisa dicek: musik belum play dan Auto Play OFF. Nyalakan Auto Play / tekan scan ulang Auto Play dulu.');
+          return;
+        }
+        macroNote(id, 'Penjaga: Play dulu sampai bunyi, baru cek Penjaga…', '');
+        let playedFirst = await ensureSpotifyPlaying(page, id, {
+          liked: freshCfg.followLike, fallbackLiked: true, prefix: 'Penjaga: ',
+          profileName: profile.name,
+          shouldContinue: () => !macroCancelRequested(id)
+            && macroSettings(load().find((x) => x.id === id) || {}).autoOn,
+        }).catch(() => 'not-playing');
+        if (playedFirst === 'playing') {
+          const v = await verifyPlayProgress(page, id).catch(() => ({ verified: false, ad: false }));
+          if (!v.verified && !v.ad) playedFirst = 'not-playing';
+        }
+        if (macroCancelRequested(id)) return;
+        initial = observeSpotifyPlayState(st, await spotifyPageState(page));
+        st.playing = initial.playing;
+        if (playedFirst !== 'playing' || !initial.evidencePlaying) {
+          st.auditRun = { ...(st.auditRun || {}), 'auto-play': false, penjaga: false };
+          macroPlayNote(id, 'failed', '',
+            'Penjaga belum dicek: Play belum bunyi (progress tidak bergerak). Watcher Auto Play tetap menjaga; tekan scan ulang Auto Play bila tetap diam.');
+          return;
+        }
+        st.auditRun = { ...(st.auditRun || {}), 'auto-play': true };
+        macroNote(id, 'Penjaga: Play sudah bunyi, lanjut cek konteks…', '');
       }
       const inList = !freshCfg.likeSongs.length
         || trackInLikeList(freshCfg.likeSongs, initial.currentTitle, initial.currentArtists);
       if (initial.contextKind === 'liked' && inList) {
+        st.auditRun = { ...(st.auditRun || {}), penjaga: true };
         macroPlayNote(id, 'playing', 'Penjaga: konteks Liked Songs, dibiarkan.', '');
         return;
       }
       if (initial.contextKind === 'unknown' && inList && reason === 'context') {
         // Vonis watcher butuh konteks terbaca; scan manual Penjaga
         // (reason rescan/settings) tetap memeriksa dengan tarik-balik.
+        // Konteks belum terbaca = belum ada vonis, audit Penjaga
+        // tidak diubah (bukan ✅ baru).
+        st.auditRun = { ...(st.auditRun || {}), penjaga: null };
         return;
       }
-      await pullBackToLikedSongs(page, id, profile, freshCfg, {
+      const pulled = await pullBackToLikedSongs(page, id, profile, freshCfg, {
         artistName: (initial.currentArtists || [])[0] || '',
         artistHref: initial.currentArtistHref || '',
       });
+      st.auditRun = { ...(st.auditRun || {}), penjaga: !!pulled };
+      if (!pulled && !macroCancelRequested(id)) {
+        macroPlayNote(id, 'failed', '', 'Penjaga: tarik balik ke Liked Songs belum terverifikasi.');
+      }
       return;
     }
     let summary = '';
@@ -4245,7 +4285,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
       // mode daftar spesifik tetap lanjut verifikasi Liked Songs.
       for (const artist of ((scanDone && !forceSettings) ? [] : cfg.artists)) {
         if (!running.has(id) || page.isClosed()) return;
-        if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
+        if (macroCancelRequested(id) || !macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
         macroNote(id, `Makro tahap artis: mencari/membuka "${artist}" (maks 45 dtk, stuck = dilewati ke Liked Songs)…`, '');
         const openStage = await macroStage(spotifyOpenArtist(page, artist, 45000), 50000);
         const opened = openStage.ok ? openStage.value : 'error';
@@ -4313,7 +4353,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
           }
           for (const song of missing) {
             if (!running.has(id) || page.isClosed()) return;
-            if (!macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
+            if (macroCancelRequested(id) || !macroSettings(load().find((x) => x.id === id) || {}).autoOn) return;
             macroNote(id, `Makro: mencari lagu "${song.label}"…`, '');
             const songStage = await macroStage(spotifyLikeSpecificSong(page, song, 60000), 70000);
             const r = songStage.ok ? songStage.value : 'not-found';
@@ -4380,6 +4420,8 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         macroNote(id, summary, 'Makro artis: ' + problems.join('; ') + '.');
         console.log(`[makro] profil "${profile.name}": ${summary} Masalah: ${problems.join('; ')}`);
       }
+      st.auditRun = { ...(st.auditRun || {}),
+        'follow-like': !scanFatal && !songNotFound.length && (!listMode || likedVerified) };
     }
     const prefix = (summary ? summary + ' ' : '')
       + (fromRam ? 'Auto Play habis clean RAM: ' : '');
@@ -4410,7 +4452,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         fallbackLiked: wantLikedPlay || cfg.followLike,
         prefix,
         profileName: profile.name,
-        shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
+        shouldContinue: () => !macroCancelRequested(id) && macroSettings(load().find((x) => x.id === id) || {}).autoOn,
       }).catch(() => 'not-playing')
       : (initial.evidencePlaying ? 'playing' : 'not-playing');
     // Verifikasi akhir WAJIB: progress harus bergerak. Belum jalan =
@@ -4428,7 +4470,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
           played = await ensureSpotifyPlaying(page, id, {
             liked: wantLikedPlay, fallbackLiked: true, prefix,
             profileName: profile.name,
-            shouldContinue: () => macroSettings(load().find((x) => x.id === id) || {}).autoOn,
+            shouldContinue: () => !macroCancelRequested(id) && macroSettings(load().find((x) => x.id === id) || {}).autoOn,
           }).catch(() => 'not-playing');
           if (played !== 'playing') break;
         }
@@ -4460,6 +4502,7 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
           if (Date.now() < (st.shuffleCooldownUntil || 0)) break; // tunggu cooldown, jangan klik paksa
         }
         st.shuffleEnsuredFor = sessionKey;
+        st.auditRun = { ...(st.auditRun || {}), shuffle: !!(modes && modes.ok) };
         if (modes && modes.ok) {
           st.modeRetryCount = 0;
           macroPlayNote(id, 'playing',
@@ -4481,6 +4524,35 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
         macroPlayNote(id, 'playing',
           prefix + 'Musik play terverifikasi (progress bergerak).',
           st.lastError && wantArtistFlow ? st.lastError : '');
+      }
+      st.auditRun = { ...(st.auditRun || {}), 'auto-play': true };
+      // Penjaga dicek TERAKHIR, sesudah Play benar-benar bunyi
+      // (urutan audit Noah 2026-12-24): konteks Liked Songs +
+      // lagu di daftar = ✅; keluar konteks = tarik balik dulu,
+      // ✅ hanya bila tarik-balik terverifikasi.
+      if (freshCfg.penjaga && !only && running.has(id) && !page.isClosed()
+        && !macroCancelRequested(id)) {
+        macroNote(id, 'Makro tahap Penjaga: Play sudah bunyi, cek konteks Liked Songs…', st.lastError || '');
+        let nowState = observeSpotifyPlayState(st, await spotifyPageState(page));
+        if (nowState.adPlaying) {
+          await waitOutSpotifyAd(page, id);
+          nowState = observeSpotifyPlayState(st, await spotifyPageState(page));
+        }
+        const inListNow = !freshCfg.likeSongs.length
+          || trackInLikeList(freshCfg.likeSongs, nowState.currentTitle, nowState.currentArtists);
+        if (!nowState.evidencePlaying) {
+          st.auditRun.penjaga = false;
+          macroNote(id, 'Penjaga: Play berhenti lagi sebelum konteks dicek, Penjaga ⚠.', st.lastError || '');
+        } else if ((nowState.contextKind === 'liked' || nowState.contextKind === 'unknown') && inListNow) {
+          st.auditRun.penjaga = true;
+          macroNote(id, 'Penjaga: konteks Liked Songs, dibiarkan.', st.lastError || '');
+        } else {
+          const pulledNow = await pullBackToLikedSongs(page, id, profile, freshCfg, {
+            artistName: (nowState.currentArtists || [])[0] || '',
+            artistHref: nowState.currentArtistHref || '',
+          });
+          st.auditRun.penjaga = !!pulledNow;
+        }
       }
       console.log(`[makro] profil "${profile.name}": play (${reason}) terverifikasi.`);
     } else if (played === 'login-unknown' && reason !== 'login') {
@@ -4542,7 +4614,7 @@ function macroQueueInfo(id) {
   };
 }
 function acquireMacroSlot(reason, id, label) {
-  if (macroRunningCount < MACRO_MAX_PARALLEL) { macroRunningCount++; return Promise.resolve(); }
+  if (macroRunningCount < MACRO_MAX_PARALLEL) { macroRunningCount++; return Promise.resolve(true); }
   return new Promise((resolve) => {
     macroSlotWaiters.push({ id, label, pri: macroPriority(reason), seq: ++macroQueueSeq, resolve });
   });
@@ -4550,13 +4622,50 @@ function acquireMacroSlot(reason, id, label) {
 function releaseMacroSlot() {
   macroSlotWaiters.sort((a, b) => a.pri - b.pri || a.seq - b.seq);
   const next = macroSlotWaiters.shift();
-  if (next) next.resolve(); // slot langsung diteruskan, count tetap
+  if (next) next.resolve(true); // slot langsung diteruskan, count tetap
   else macroRunningCount = Math.max(0, macroRunningCount - 1);
+}
+// Batalkan Makro (Noah 2026-12-24): kosongkan antre per profil +
+// antre slot global, perintah yang sedang jalan berhenti di batas
+// tahap berikutnya. Watcher otomatis tidak langsung antre ulang
+// selama 60 detik; perintah manual (Simpan/Sinkron/scan ulang)
+// tetap boleh jalan kapan pun.
+function macroCancelRequested(id) {
+  const st = macroState.get(id);
+  return !!(st && st.busy && st.cancelRunSeq && st.cancelRunSeq === st.activeRunSeq);
+}
+function cancelAllMacros() {
+  let queued = 0, runningCmds = 0, profiles = 0;
+  const waiters = macroSlotWaiters.splice(0, macroSlotWaiters.length);
+  queued += waiters.length;
+  for (const w of waiters) w.resolve(false); // tidak pernah dapat slot
+  for (const [id, st] of macroState) {
+    let touched = false;
+    if (st.queue && st.queue.length) { queued += st.queue.length; st.queue = []; touched = true; }
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; st.timerReason = ''; }
+    if (st.busy) {
+      st.cancelRunSeq = st.activeRunSeq;
+      runningCmds++; touched = true;
+    }
+    st.macroCancelUntil = Date.now() + 60000;
+    if (touched) {
+      profiles++;
+      if (!st.busy && (st.playStatus === 'queued' || st.playStatus === 'running')) {
+        macroPlayNote(id, st.playing ? 'playing' : 'retrying', 'Makro dibatalkan, antre kosong.', '');
+      } else if (st.busy) {
+        macroNote(id, 'Membatalkan makro… berhenti di tahap berikutnya.', st.lastError || '');
+      }
+    }
+  }
+  console.log(`[makro] Batalkan Makro: ${queued} antre dibuang, ${runningCmds} perintah jalan diminta berhenti.`);
+  return { queued, running: runningCmds, profiles };
 }
 async function runSpotifyMacro(id, reason, opts = {}) {
   const st = macroStateOf(id);
   if (st.busy) { scheduleSpotifyMacro(id, reason, 500, opts); return; }
   st.busy = true;
+  st.activeRunSeq = ++macroQueueSeq;
+  st.auditRun = {};
   st.currentCommand = macroCommandLabel(reason, opts);
   st.lastCommandResult = ''; st.lastCommandDoneAt = 0;
   const waitersBefore = macroSlotWaiters.length;
@@ -4566,14 +4675,22 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   } else {
     macroPlayNote(id, 'running', `Menjalankan: ${st.currentCommand}…`, st.lastError || '');
   }
-  await acquireMacroSlot(reason, id, st.currentCommand);
+  const gotSlot = await acquireMacroSlot(reason, id, st.currentCommand);
+  let cancelled = !gotSlot || macroCancelRequested(id);
   try {
+    if (cancelled) {
+      st.lastCommandResult = `dibatalkan: ${st.currentCommand}`;
+      return;
+    }
     if (!running.has(id)) {
       st.lastCommandResult = 'gagal: profil tidak berjalan';
       return;
     }
     await runSpotifyMacroInner(id, reason, opts);
-    if (!st.lastCommandResult) {
+    cancelled = macroCancelRequested(id);
+    if (cancelled) {
+      st.lastCommandResult = `dibatalkan: ${st.currentCommand}`;
+    } else if (!st.lastCommandResult) {
       st.lastCommandResult = st.playStatus === 'failed' || st.playStatus === 'logged-out'
         ? `gagal: ${st.currentCommand}` : `selesai: ${st.currentCommand}`;
     }
@@ -4581,26 +4698,51 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     st.lastCommandResult = `gagal: ${st.currentCommand}`;
     macroPlayNote(id, 'failed', '', 'Makro gagal: ' + String(e.message || e).split('\n')[0]);
   } finally {
-    // Hasil audit per makro untuk Status: perintah per ceklis
-    // mencatat makro itu saja; perintah penuh mencatat semua makro
-    // yang ON di profil ini.
-    try {
-      const prof = load().find((x) => x.id === id);
-      const cfg = prof ? macroSettings(prof) : null;
-      const okAudit = !String(st.lastCommandResult || '').startsWith('gagal');
-      const kinds = opts.only ? [opts.only === 'context' ? 'penjaga' : opts.only]
-        : cfg ? [['auto-play', cfg.autoPlay], ['follow-like', cfg.followLike],
-          ['shuffle', cfg.shuffleLoop], ['penjaga', cfg.penjaga]]
-          .filter(([, on]) => on).map(([k]) => k) : [];
-      st.audit = st.audit || {};
-      for (const k of kinds) st.audit[k] = { ok: okAudit, at: Date.now() };
-    } catch (e) {}
-    releaseMacroSlot();
+    // Hasil audit per makro untuk Status: tiap makro dicatat dari
+    // hasil tahapnya sendiri (st.auditRun), bukan satu vonis untuk
+    // semua. Play/Penjaga tidak pernah ✅ bila musik belum bunyi
+    // (Noah 2026-12-24: dulu ⚠ Play tapi ✅ Penjaga). Dibatalkan =
+    // audit lama tidak diubah.
+    if (!cancelled) {
+      try {
+        const prof = load().find((x) => x.id === id);
+        const cfg = prof ? macroSettings(prof) : null;
+        const okAudit = !String(st.lastCommandResult || '').startsWith('gagal');
+        let kinds = opts.only ? [opts.only === 'context' ? 'penjaga' : opts.only]
+          : cfg ? [['auto-play', cfg.autoPlay], ['follow-like', cfg.followLike],
+            ['shuffle', cfg.shuffleLoop], ['penjaga', cfg.penjaga]]
+            .filter(([, on]) => on).map(([k]) => k) : [];
+        // Penjaga yang memaksa Play dulu ikut mencatat hasil Play.
+        if (kinds.includes('penjaga') && st.auditRun
+          && Object.prototype.hasOwnProperty.call(st.auditRun, 'auto-play')
+          && cfg && cfg.autoPlay && !kinds.includes('auto-play')) {
+          kinds = ['auto-play', ...kinds];
+        }
+        st.audit = st.audit || {};
+        for (const k of kinds) {
+          let ok;
+          if (st.auditRun && Object.prototype.hasOwnProperty.call(st.auditRun, k)) {
+            if (st.auditRun[k] === null) continue; // belum ada vonis
+            ok = !!st.auditRun[k];
+          } else if (k === 'auto-play' || k === 'penjaga') {
+            ok = okAudit && st.playing === true;
+          } else {
+            ok = okAudit;
+          }
+          st.audit[k] = { ok, at: Date.now() };
+        }
+      } catch (e) {}
+    }
+    if (gotSlot) releaseMacroSlot();
     st.busy = false;
+    st.activeRunSeq = 0; st.cancelRunSeq = 0;
     const doneLabel = st.currentCommand;
     st.currentCommand = '';
     st.lastCommandDoneAt = Date.now();
-    if (!st.queue.length && (st.playStatus === 'queued' || st.playStatus === 'running')) {
+    if (cancelled) {
+      macroPlayNote(id, st.playing ? 'playing' : 'retrying',
+        `Makro dibatalkan: ${doneLabel}. Antre kosong.`, '');
+    } else if (!st.queue.length && (st.playStatus === 'queued' || st.playStatus === 'running')) {
       macroPlayNote(id, st.lastCommandResult.startsWith('gagal') ? 'failed' : 'playing',
         `Perintah ${st.lastCommandResult || ('selesai: ' + doneLabel)}.`, st.lastError || '');
     }
@@ -4626,6 +4768,11 @@ let macroQueueSeq = 0;
 function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
   const st = macroStateOf(id);
   const only = (opts && opts.only) || '';
+  // Habis Batalkan Makro, watcher otomatis (context/start/login/
+  // ram) diam 60 detik agar antre tidak langsung penuh lagi.
+  // Perintah manual user (settings/rescan) selalu boleh.
+  if (reason !== 'settings' && reason !== 'rescan'
+    && Date.now() < (st.macroCancelUntil || 0)) return;
   // Simpan setting penuh menggantikan antrean start/login/ram lama.
   if (reason === 'settings') {
     st.queue = st.queue.filter((q) => q.reason === 'settings' || q.reason === 'rescan' || q.reason === 'context');
@@ -5367,7 +5514,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 82;
+const SERVER_VERSION = 83;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6568,6 +6715,14 @@ app.post('/api/macro-global', (req, res) => {
 // Field perintah terpilih dari Makro Global tersimpan ditulis ke
 // profil cakupan saja, perintahnya antre dijalankan di profil
 // berjalan (status antrian terlihat). Kompatibel lama: {kind}.
+// Batalkan Makro: kosongkan antre audit/makro semua profil,
+// perintah yang sedang jalan berhenti di tahap berikutnya.
+// Setting makro tidak berubah; watcher otomatis diam 60 detik.
+app.post('/api/macro-global/cancel', (req, res) => {
+  const r = cancelAllMacros();
+  res.json({ ok: true, ...r });
+});
+
 app.post('/api/macro-global/sync', (req, res) => {
   const body = req.body || {};
   let kinds = Array.isArray(body.kinds) ? body.kinds.filter((k) => ['auto-play', 'follow-like', 'shuffle', 'penjaga'].includes(k)) : [];
@@ -8671,7 +8826,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, parseRepeatState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, trackInLikeList, observeContextGuard, classifyPlaybackContext, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, pullBackToLikedSongs, dismissOfferBanner, waitOutSpotifyAd, macroSettings, macroQueueInfo, macroCommandLabel, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, cancelAllMacros, macroCancelRequested, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, parseRepeatState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, trackInLikeList, observeContextGuard, classifyPlaybackContext, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, pullBackToLikedSongs, dismissOfferBanner, waitOutSpotifyAd, macroSettings, macroQueueInfo, macroCommandLabel, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -383,6 +383,7 @@
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroGlobalBtn" title="Audit Makro: audit Chrome aktif satu-satu sesuai perintah, satu pengaturan makro untuk SEMUA profil">🧾 Audit Makro</button>
       <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
+      <button class="sec" id="macroCancelBtn" title="Batalkan Makro: kosongkan antre audit/makro semua profil, perintah yang sedang jalan berhenti di tahap berikutnya">⛔ Batalkan Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Play lagi profil tersimpan dengan setting terbaru">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -2217,6 +2218,18 @@ function macroSyncDlg() {
   document.body.appendChild(d); d.showModal();
 }
 $('#macroSyncBtn').onclick = () => macroSyncDlg();
+$('#macroCancelBtn').onclick = async () => {
+  const btn = $('#macroCancelBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/macro-global/cancel', 'POST', {});
+    toast(r.queued || r.running
+      ? `⛔ Makro dibatalkan: ${r.queued} antre dibuang${r.running ? `, ${r.running} perintah jalan berhenti` : ''}.`
+      : '⛔ Tidak ada antre makro.');
+    refresh();
+  } catch (err) { toastErr(err.message); }
+  btn.disabled = false;
+};
 function macroInfo(p) {
   const rt = p.macro || {}, q = rt.queue || {};
   const auditLine = (() => {
