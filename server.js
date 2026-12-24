@@ -2415,7 +2415,39 @@ async function launchInner(profile, opts = {}) {
 // dari waktu ke waktu; gagal menemukan elemen = berhenti rapi + catat
 // error untuk dashboard, tidak loop klik tanpa batas.
 const SPOTIFY_URL_RE = /^https:\/\/open\.spotify\.com\//i;
-const macroSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Stop Paksa Makro (Noah 2026-12-24): beda dari Batalkan Makro.
+// Batalkan = antre kosong, perintah jalan berhenti di batas tahap,
+// watcher diam 60 detik. Stop Paksa = SEMUA makro yang lagi
+// berjalan dihentikan paksa SAAT ITU JUGA (tidur/tahap yang lagi
+// menunggu langsung diputus), antre dikosongkan, watcher Auto
+// Play/Penjaga tidak mengklik/mengantre lagi, dan makro tetap
+// berhenti sampai Noah menjalankan perintah manual lagi
+// (Sinkron Makro / Scan ulang / Simpan makro / Play Aktivitas /
+// Start manual). Profil TIDAK ditutup, setting makro tidak
+// berubah, musik yang sudah bunyi dibiarkan bunyi.
+let macroForceStopped = false;
+let macroForceStopWaiters = [];
+const macroForceStopActive = () => macroForceStopped;
+function macroForceStopError() {
+  const e = new Error('makro-distop-paksa');
+  e.macroForceStop = true;
+  return e;
+}
+function clearMacroForceStop() {
+  if (!macroForceStopped) return false;
+  macroForceStopped = false;
+  console.log('[makro] Stop Paksa Makro dilepas oleh perintah manual, makro boleh jalan lagi.');
+  return true;
+}
+const macroSleep = (ms) => new Promise((resolve, reject) => {
+  if (macroForceStopped) { reject(macroForceStopError()); return; }
+  const timer = setTimeout(() => {
+    macroForceStopWaiters = macroForceStopWaiters.filter((w) => w !== wake);
+    resolve();
+  }, ms);
+  const wake = () => { clearTimeout(timer); reject(macroForceStopError()); };
+  macroForceStopWaiters.push(wake);
+});
 // Batas waktu satu tahap makro. Tanpa ini, satu page.evaluate/goto
 // yang menggantung (halaman/proxy lambat di RDP) membuat makro
 // berhenti selamanya di tahap itu (mis. sesudah follow artis, tidak
@@ -2425,22 +2457,35 @@ const macroSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // unhandled rejection; aksi tertundanya idempoten (follow/like
 // dicek labelnya saat benar-benar jalan, tidak pernah unfollow/
 // unlike), dan navigasi tahap berikutnya membatalkan evaluate lama.
-async function macroStage(promise, timeoutMs) {
+async function macroStage(promise, timeoutMs, opts = {}) {
   let timer = null;
   const guarded = Promise.resolve(promise);
   guarded.catch(() => {});
+  let wake = null;
   try {
     const value = await Promise.race([
       guarded,
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('timeout')), Math.max(1, timeoutMs));
       }),
+      // Stop Paksa memutus tahap yang lagi menunggu saat itu juga,
+      // tidak menunggu timeout tahapnya (bisa 120 detik).
+      new Promise((_, reject) => {
+        // Bacaan status (readOnly) tetap jalan saat Stop Paksa:
+        // badge play/login tidak boleh jadi tidak diketahui.
+        if (opts.readOnly) return;
+        if (macroForceStopped) { reject(macroForceStopError()); return; }
+        wake = () => reject(macroForceStopError());
+        macroForceStopWaiters.push(wake);
+      }),
     ]);
     return { ok: true, value };
   } catch (e) {
-    return { ok: false, timedOut: !!(e && e.message === 'timeout'), error: e };
+    return { ok: false, timedOut: !!(e && e.message === 'timeout'),
+      aborted: !!(e && e.macroForceStop), error: e };
   } finally {
     if (timer) clearTimeout(timer);
+    if (wake) macroForceStopWaiters = macroForceStopWaiters.filter((w) => w !== wake);
   }
 }
 function macroNote(id, action, error) {
@@ -2648,6 +2693,7 @@ function noteMacroPlayClick(st, now = Date.now()) {
 // Jalur yang kalah klaim DIBATALKAN (bukan antre lalu klik belakangan
 // saat keadaan sudah berubah).
 function claimPlayClick(id) {
+  if (macroForceStopped) return false; // Stop Paksa: tidak ada klik play lagi
   const st = macroStateOf(id);
   if (st.playClickInFlight) return false;
   st.playClickInFlight = true;
@@ -2838,7 +2884,7 @@ async function spotifyPageState(page) {
         hasSearchInput: !!document.querySelector('input[data-testid="search-input"]'),
         hasTrackRows: !!document.querySelector('main [data-testid="tracklist-row"]'),
       };
-    }), 15000);
+    }), 15000, { readOnly: true });
     if (!rawStage.ok) throw new Error('cek halaman Spotify timeout');
     const raw = rawStage.value;
     const loggedIn = classifySpotifyLogin(raw);
@@ -2914,6 +2960,7 @@ async function checkYoutubeBadges(id, ctx, st) {
   }
 }
 async function dismissSpotifyOverlays(page) {
+  if (macroForceStopped) return false;
   // Banner cookie / dialog upsell bisa menutupi tombol play. Tutup hanya
   // tombol yang jelas-jelas penutup/persetujuan cookie, bukan tombol
   // lain (tidak pernah klik Play/Pause/Premium/Upgrade). Kembalikan
@@ -3013,7 +3060,7 @@ async function confirmSpotifyLogin(page, id, opts = {}) {
     }
     return null;
   };
-  const alive = () => running.has(id) && !page.isClosed();
+  const alive = () => !macroForceStopped && running.has(id) && !page.isClosed();
   while (Date.now() < deadline) {
     if (!alive()) return { status: 'unknown', state: last, aborted: true };
     await dismissSpotifyOverlays(page);
@@ -3291,7 +3338,7 @@ async function spotifyPlaybackModes(page) {
       return { shuffle, repeat, shuffleFound: !!sh, repeatFound: !!rp,
         shuffleLabel: sh ? sh.label : '', repeatLabel: rp ? rp.label : '',
         shuffleDisabled: !!(sh && sh.disabled), repeatDisabled: !!(rp && rp.disabled) };
-    }, { shuffle: parseShuffleState.toString(), repeat: parseRepeatState.toString() }), 10000);
+    }, { shuffle: parseShuffleState.toString(), repeat: parseRepeatState.toString() }), 10000, { readOnly: true });
     if (!stg.ok) throw new Error('cek shuffle timeout');
     return stg.value;
   } catch (e) {
@@ -3299,6 +3346,7 @@ async function spotifyPlaybackModes(page) {
   }
 }
 async function clickSpotifyModeButton(page, kind) {
+  if (macroForceStopped) return false;
   const testid = kind === 'shuffle' ? 'control-button-shuffle' : 'control-button-repeat';
   try {
     const loc = page.locator(`button[data-testid="${testid}"]`).first();
@@ -3320,7 +3368,7 @@ async function clickSpotifyModeButton(page, kind) {
 async function waitOutSpotifyAd(page, id, timeoutMs = 45000) {
   const deadline = Date.now() + timeoutMs;
   let noted = false;
-  while (Date.now() < deadline && running.has(id) && !page.isClosed()) {
+  while (Date.now() < deadline && !macroForceStopped && running.has(id) && !page.isClosed()) {
     const state = await spotifyPageState(page);
     if (!state.adPlaying) return true;
     if (!noted) { noted = true; macroPlayNote(id, 'retrying', 'Penjaga: iklan jalan, ditunggu selesai…', ''); }
@@ -3331,6 +3379,7 @@ async function waitOutSpotifyAd(page, id, timeoutMs = 45000) {
 // Banner penawaran: hanya tombol tutup/X-nya yang diklik, isi
 // banner (Premium/Upgrade/coba gratis dll) tidak pernah disentuh.
 async function dismissOfferBanner(page) {
+  if (macroForceStopped) return false;
   try {
     const stg = await macroStage(page.evaluate(() => {
       const closeRe = /^(close|tutup|dismiss|not now|nanti saja|maybe later|no thanks|tidak, terima kasih|schließen|fermer|stäng|cerrar|chiudi|sluiten)$/i;
@@ -3602,6 +3651,7 @@ const macroPlayNote = (id, playStatus, action, error) => {
 const normNameKey = (v) => String(v || '').toLowerCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function spotifyGoto(page, url, timeoutMs = 45000) {
+  if (macroForceStopped) throw macroForceStopError();
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: Math.max(3000, timeoutMs) });
   await macroSleep(1600);
   await dismissSpotifyOverlays(page);
@@ -4656,6 +4706,11 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
       st.loginRetryAfter = Date.now() + 120000;
     }
   } catch (e) {
+    if (e && e.macroForceStop) {
+      macroPlayNote(id, st.playing ? 'playing' : 'retrying',
+        '🛑 Makro distop paksa. Profil tetap terbuka; jalan lagi kalau Sinkron/Scan ulang/Play Aktivitas.', '');
+      return;
+    }
     if (reason === 'login') {
       st.loginSeen = false; st.loginStableSince = 0;
       st.loginRetryAfter = Date.now() + 120000;
@@ -4709,7 +4764,7 @@ function noteSyncProgress(id, sync, state) {
 }
 function macroQueueInfo(id) {
   const st = macroState.get(id);
-  if (!st) return { busy: false, current: '', queued: [], position: 0, stage: '', result: '' };
+  if (!st) return { busy: false, current: '', queued: [], position: 0, stage: '', result: '', forceStopped: macroForceStopped };
   const slotIdx = macroSlotWaiters.findIndex((w) => w.id === id);
   return {
     busy: !!st.busy,
@@ -4719,6 +4774,7 @@ function macroQueueInfo(id) {
     stage: st.lastAction || '',
     result: st.lastCommandResult || '', doneAt: st.lastCommandDoneAt || 0,
     audit: st.audit || {}, sync: st.syncProgress || null,
+    forceStopped: macroForceStopped,
   };
 }
 function acquireMacroSlot(reason, id, label) {
@@ -4743,7 +4799,13 @@ function macroCancelRequested(id) {
   return !!(st && st.busy && st.cancelRunSeq && st.cancelRunSeq === st.activeRunSeq);
 }
 let activityPlayGen = 0; // naik = sisa rantai Play Aktivitas batal
-function cancelAllMacros() {
+function cancelAllMacros(opts = {}) {
+  const force = !!(opts && opts.force);
+  if (force && !macroForceStopped) {
+    macroForceStopped = true;
+    const waiters = macroForceStopWaiters.splice(0, macroForceStopWaiters.length);
+    for (const wake of waiters) wake(); // putus tidur/tahap yang lagi menunggu
+  }
   activityPlayGen++;
   let queued = 0, runningCmds = 0, profiles = 0;
   const waiters = macroSlotWaiters.splice(0, macroSlotWaiters.length);
@@ -4765,15 +4827,21 @@ function cancelAllMacros() {
     if (touched) {
       profiles++;
       if (!st.busy && (st.playStatus === 'queued' || st.playStatus === 'running')) {
-        macroPlayNote(id, st.playing ? 'playing' : 'retrying', 'Makro dibatalkan, antre kosong.', '');
+        macroPlayNote(id, st.playing ? 'playing' : 'retrying',
+          force ? '🛑 Makro distop paksa, antre kosong. Profil tetap terbuka.'
+            : 'Makro dibatalkan, antre kosong.', '');
       } else if (st.busy) {
-        macroNote(id, 'Membatalkan makro… berhenti di tahap berikutnya.', st.lastError || '');
+        macroNote(id, force ? '🛑 Stop Paksa Makro: berhenti sekarang…'
+          : 'Membatalkan makro… berhenti di tahap berikutnya.', st.lastError || '');
       }
     }
   }
-  console.log(`[makro] Batalkan Makro: ${queued} antre dibuang, ${runningCmds} perintah jalan diminta berhenti.`);
-  return { queued, running: runningCmds, profiles };
+  console.log(force
+    ? `[makro] Stop Paksa Makro: ${queued} antre dibuang, ${runningCmds} perintah jalan dihentikan paksa, watcher ditahan sampai perintah manual.`
+    : `[makro] Batalkan Makro: ${queued} antre dibuang, ${runningCmds} perintah jalan diminta berhenti.`);
+  return { queued, running: runningCmds, profiles, forceStopped: macroForceStopped };
 }
+const forceStopAllMacros = () => cancelAllMacros({ force: true });
 async function runSpotifyMacro(id, reason, opts = {}) {
   const st = macroStateOf(id);
   if (st.busy) { scheduleSpotifyMacro(id, reason, 500, opts); return; }
@@ -4794,7 +4862,7 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   if (gotSlot && !cancelled) noteSyncProgress(id, opts.sync, 'running');
   try {
     if (cancelled) {
-      st.lastCommandResult = `dibatalkan: ${st.currentCommand}`;
+      st.lastCommandResult = macroForceStopped ? `distop paksa: ${st.currentCommand}` : `dibatalkan: ${st.currentCommand}`;
       return;
     }
     if (!running.has(id)) {
@@ -4804,14 +4872,19 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     await runSpotifyMacroInner(id, reason, opts);
     cancelled = macroCancelRequested(id);
     if (cancelled) {
-      st.lastCommandResult = `dibatalkan: ${st.currentCommand}`;
+      st.lastCommandResult = macroForceStopped ? `distop paksa: ${st.currentCommand}` : `dibatalkan: ${st.currentCommand}`;
     } else if (!st.lastCommandResult) {
       st.lastCommandResult = st.playStatus === 'failed' || st.playStatus === 'logged-out'
         ? `gagal: ${st.currentCommand}` : `selesai: ${st.currentCommand}`;
     }
   } catch (e) {
-    st.lastCommandResult = `gagal: ${st.currentCommand}`;
-    macroPlayNote(id, 'failed', '', 'Makro gagal: ' + String(e.message || e).split('\n')[0]);
+    if (e && e.macroForceStop) {
+      cancelled = true;
+      st.lastCommandResult = `distop paksa: ${st.currentCommand}`;
+    } else {
+      st.lastCommandResult = `gagal: ${st.currentCommand}`;
+      macroPlayNote(id, 'failed', '', 'Makro gagal: ' + String(e.message || e).split('\n')[0]);
+    }
   } finally {
     // Hasil audit per makro untuk Status: tiap makro dicatat dari
     // hasil tahapnya sendiri (st.auditRun), bukan satu vonis untuk
@@ -4870,7 +4943,9 @@ async function runSpotifyMacro(id, reason, opts = {}) {
     st.lastCommandDoneAt = Date.now();
     if (cancelled) {
       macroPlayNote(id, st.playing ? 'playing' : 'retrying',
-        `Makro dibatalkan: ${doneLabel}. Antre kosong.`, '');
+        macroForceStopped
+          ? `🛑 Makro distop paksa: ${doneLabel}. Profil tetap terbuka; jalan lagi kalau Sinkron/Scan ulang/Play Aktivitas.`
+          : `Makro dibatalkan: ${doneLabel}. Antre kosong.`, '');
     } else if (!st.queue.length && (st.playStatus === 'queued' || st.playStatus === 'running')) {
       macroPlayNote(id, st.lastCommandResult.startsWith('gagal') ? 'failed' : 'playing',
         `Perintah ${st.lastCommandResult || ('selesai: ' + doneLabel)}.`, st.lastError || '');
@@ -4895,6 +4970,7 @@ function processMacroQueue(id) {
 }
 let macroQueueSeq = 0;
 function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
+  if (macroForceStopped) return; // Stop Paksa ditahan sampai perintah manual
   const st = macroStateOf(id);
   const only = (opts && opts.only) || '';
   // Habis Batalkan Makro, watcher otomatis (context/start/login/
@@ -4931,6 +5007,7 @@ function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
 function queueMacroRescan(profiles, kind, syncOf) {
   const label = { 'auto-play': 'Auto Play', 'follow-like': 'Follow + Like list lagu', shuffle: 'Shuffle + Looping', penjaga: 'Penjaga' }[kind] || 'makro';
   const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
+  if (live.length) clearMacroForceStop(); // Scan ulang/Sinkron manual = jalan lagi
   live.forEach((p, i) => {
     if (kind === 'auto-play') {
       const st = macroStateOf(p.id);
@@ -4949,6 +5026,7 @@ function queueMacroRescan(profiles, kind, syncOf) {
 // dijadwalkan berurutan agar tidak menghantam Spotify serentak.
 function queueMacroAfterSave(profiles, syncOf) {
   const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
+  if (live.length) clearMacroForceStop(); // Simpan/Sinkron manual = jalan lagi
   live.forEach((p, i) => {
     macroPlayNote(p.id, 'queued', 'Setting makro baru disimpan, menjalankan perintah…', '');
     scheduleSpotifyMacro(p.id, 'settings', 300 + i * 150, { sync: syncOf ? syncOf(p) : undefined });
@@ -5009,6 +5087,7 @@ async function macroTick() {
       const state = observeSpotifyPlayState(st, await spotifyPageState(page));
       notePlayState(id, 'spotify', state.adPlaying ? 'ad' : state.evidencePlaying ? 'playing' : (state.paused || state.verdict === 'paused' || state.verdict === 'no-track') ? 'paused' : 'unknown');
       noteSpotifyLoginFromState(id, state);
+      if (macroForceStopped) continue; // Stop Paksa: watcher baca saja, tidak klik/antre
       if (!macroActive) continue;
       st.playing = state.playing;
       if (state.loggedOut) {
@@ -5644,7 +5723,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 85;
+const SERVER_VERSION = 86;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6853,6 +6932,15 @@ app.post('/api/macro-global/cancel', (req, res) => {
   res.json({ ok: true, ...r });
 });
 
+// Stop Paksa Makro semua (Noah 2026-12-24): semua makro yang lagi
+// berjalan berhenti paksa saat itu juga, antre kosong, watcher
+// ditahan sampai perintah manual berikutnya. Profil tetap
+// terbuka, setting makro tidak berubah.
+app.post('/api/macro-global/force-stop', (req, res) => {
+  const r = forceStopAllMacros();
+  res.json({ ok: true, ...r });
+});
+
 app.post('/api/macro-global/sync', (req, res) => {
   const body = req.body || {};
   let kinds = Array.isArray(body.kinds) ? body.kinds.filter((k) => ['auto-play', 'follow-like', 'shuffle', 'penjaga'].includes(k)) : [];
@@ -7826,6 +7914,7 @@ app.post('/api/activity/play', (req, res) => {
     if (t && t.phase === 'off') timers.delete(id);
   }
   if (todo.length) {
+    clearMacroForceStop(); // Play Aktivitas manual = makro jalan lagi
     const gen = activityPlayGen;
     // Klik Play berulang diantrekan sesudah rantai berjalan, bukan
     // dibuang: profil yang belum tuntas tetap dituntaskan.
@@ -7913,6 +8002,7 @@ app.post('/api/activity/play', (req, res) => {
 app.post('/api/profiles/bulk-action', async (req, res) => {
   const action = req.body && req.body.action;
   if (action !== 'start' && action !== 'stop') return res.status(400).json({ error: 'Aksi tidak dikenal' });
+  if (action === 'start') clearMacroForceStop(); // Start manual = makro jalan lagi
   if (action === 'stop') {
     const r = await forceStopProfiles(idsOf(req));
     return res.json({ stopped: r.stopped, skipped: r.skipped, scheduled: [], blocked: [] });
@@ -8003,6 +8093,7 @@ app.post('/api/profiles/stop-all', async (req, res) => {
 app.post('/api/profiles/:id/start', async (req, res) => {
   const p = load().find((x) => x.id === req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
+  clearMacroForceStop(); // Start manual = makro jalan lagi
   pendingActions.delete(p.id); // Start manual: langsung, batalkan jeda massal
   try {
     const geo = await doStartProfile(p);
@@ -9055,7 +9146,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, cancelAllMacros, macroCancelRequested, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, parseRepeatState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, trackInLikeList, observeContextGuard, classifyPlaybackContext, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, pullBackToLikedSongs, dismissOfferBanner, waitOutSpotifyAd, macroSettings, macroQueueInfo, macroCommandLabel, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { macroStage, scheduleSpotifyMacro, macroStateOf, cancelAllMacros, forceStopAllMacros, clearMacroForceStop, macroForceStopActive, macroSleep, macroCancelRequested, MACRO_MAX_PARALLEL, launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, classifySpotifyPlayBlock, observeSpotifyPlayState, noteMacroPlayClick, parseShuffleState, parseRepeatState, saveCookiesNow, running, splitLikedSongs, likedRowMatchesSong, trackInLikeList, observeContextGuard, classifyPlaybackContext, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, pullBackToLikedSongs, dismissOfferBanner, waitOutSpotifyAd, macroSettings, macroQueueInfo, macroCommandLabel, macroFieldsOf, macroSettingsRaw, macroScanSignature, effectiveMacroFields, normMacroGlobal, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

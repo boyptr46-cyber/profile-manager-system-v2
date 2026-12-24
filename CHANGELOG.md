@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Stop Paksa Makro semua (v86)
+- Tombol baru **🛑 Stop Paksa Makro** di menu global, di samping
+  ⛔ Batalkan Makro. Bedanya: Batalkan mengosongkan antre dan
+  perintah yang jalan berhenti di tahap berikutnya (watcher
+  diam 60 detik); Stop Paksa menghentikan **semua makro yang
+  lagi berjalan saat itu juga** — tahap/tidur yang lagi menunggu
+  langsung diputus, antre dikosongkan, dan watcher Auto
+  Play/Penjaga ditahan (tidak klik, tidak antre lagi) sampai
+  perintah manual berikutnya: Sinkron Makro, Scan ulang,
+  Simpan makro, Play Aktivitas, atau Start manual.
+- **Profil tetap terbuka**, setting makro tidak berubah, musik
+  yang sudah bunyi dibiarkan bunyi. Status profil berjalan
+  menampilkan tanda `🛑 Makro distop paksa` selama ditahan.
+
 ### Play Aktivitas: profil running di-close lalu diaktifkan kembali (v85)
 - Saat **▶ Play Aktivitas**, profil tersimpan yang sedang running
   tidak lagi dibiarkan jalan apa adanya: pada gilirannya profil

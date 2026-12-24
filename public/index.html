@@ -385,6 +385,7 @@
       <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
       <span id="macroSyncProgress" class="mut" style="font-size:11.5px;white-space:nowrap;display:none"></span>
       <button class="sec" id="macroCancelBtn" title="Batalkan Makro: kosongkan antre audit/makro semua profil, perintah yang sedang jalan berhenti di tahap berikutnya">⛔ Batalkan Makro</button>
+      <button class="sec" id="macroForceStopBtn" title="Stop Paksa Makro: semua makro yang lagi berjalan berhenti paksa sekarang juga, antre kosong, watcher ditahan sampai perintah manual (Sinkron/Scan ulang/Play Aktivitas). Profil tetap terbuka, setting makro tidak berubah">🛑 Stop Paksa Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: buka, Penjaga deteksi keluar Liked Songs atau tidak, Liked Songs, shuffle+loop ON, play sampai bunyi, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -2232,6 +2233,16 @@ $('#macroCancelBtn').onclick = async () => {
   } catch (err) { toastErr(err.message); }
   btn.disabled = false;
 };
+$('#macroForceStopBtn').onclick = async () => {
+  const btn = $('#macroForceStopBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/macro-global/force-stop', 'POST', {});
+    toast(`🛑 Semua makro distop paksa${r.running ? ` (${r.running} perintah jalan dihentikan)` : ''}${r.queued ? `, ${r.queued} antre dibuang` : ''}. Profil tetap terbuka; jalan lagi kalau Sinkron/Scan ulang/Play Aktivitas.`);
+    refresh();
+  } catch (err) { toastErr(err.message); }
+  btn.disabled = false;
+};
 // Ringkasan Sinkron Makro di menu global: profil mana yang sedang
 // dikerjakan + berapa yang sudah, supaya tidak mencari-cari antrean.
 function renderSyncProgress() {
@@ -2283,18 +2294,20 @@ function macroInfo(p) {
       .filter(([k]) => a[k]).map(([k, lbl]) => `${a[k].ok ? '✅' : '⚠'} ${lbl}`);
     return parts.length ? `<div style="font-size:11px;color:var(--mut)">🧾 Audit: ${parts.join(' · ')}</div>` : '';
   })();
-  if (rt.playStatus === 'failed') return syncLine + '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>' + auditLine;
-  if (rt.playStatus === 'logged-out') return syncLine + '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>' + auditLine;
+  const forceLine = q.forceStopped && p.running
+    ? '<div style="font-size:11px;color:var(--bad);font-weight:600">🛑 Makro distop paksa</div>' : '';
+  if (rt.playStatus === 'failed') return syncLine + forceLine + '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>' + auditLine;
+  if (rt.playStatus === 'logged-out') return syncLine + forceLine + '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>' + auditLine;
   if (q.busy || q.current || (q.queued && q.queued.length) || rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
     const what = q.current || (q.queued && q.queued[0]) || 'makro';
-    if (q.position) return syncLine + `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>` + auditLine;
-    return syncLine + `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>` + auditLine;
+    if (q.position) return syncLine + forceLine + `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>` + auditLine;
+    return syncLine + forceLine + `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>` + auditLine;
   }
   if (q.result && q.doneAt && Date.now() - q.doneAt < 8000) {
-    const ok = !String(q.result).startsWith('gagal');
-    return syncLine + `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>` + auditLine;
+    const ok = !String(q.result).startsWith('gagal') && !String(q.result).startsWith('distop') && !String(q.result).startsWith('dibatalkan');
+    return syncLine + forceLine + `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>` + auditLine;
   }
-  return syncLine + auditLine;
+  return syncLine + forceLine + auditLine;
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
