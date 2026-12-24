@@ -2218,6 +2218,8 @@ async function spotifyPageState(page) {
       const paused = !playing && (playLabel || ms === 'paused');
       const hasMain = !!document.querySelector('main, [data-testid="root"]');
       const hasContent = hasMain && document.body && document.body.innerText.trim().length > 40;
+      const nowBar = document.querySelector('[data-testid="now-playing-bar"], footer');
+      const nowText = nowBar ? String(nowBar.innerText || '') : '';
       const adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
       const adPlaying = !!(visible(adEl)
         || /^(advertisement|iklan|sponsored|disponsori)$/i.test(String(metaTitle || '').trim())
@@ -2421,9 +2423,18 @@ async function runMacroPlayOnce(id, gen) {
         await macroPlaySleep(2000); continue;
       }
       // Sudah diklik sekali. Verifikasi bunyi; tidak klik lagi apa pun
-      // hasilnya (sekali pakai, tidak looping).
-      await macroPlaySleep(2500);
-      const after = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
+      // hasilnya (sekali pakai, tidak looping). Proxy lambat bisa
+      // butuh beberapa detik sampai lagu benar-benar jalan, jadi
+      // tunggu sambil cek ulang, bukan vonis dari satu bacaan.
+      let after = null;
+      for (let i = 0; i < 6; i++) {
+        await macroPlaySleep(2000);
+        if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
+          setMacroPlayStatus(id, 'disabled', '', gen); return;
+        }
+        after = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
+        if (after.evidencePlaying || after.adPlaying) break;
+      }
       notePlayState(id, 'spotify', after.adPlaying ? 'ad' : after.evidencePlaying ? 'playing' : after.paused ? 'paused' : 'unknown');
       if (after.evidencePlaying || after.adPlaying) setMacroPlayStatus(id, 'ok', '', gen);
       else setMacroPlayStatus(id, 'error', 'sudah diklik Play tapi belum bunyi', gen);
@@ -2929,7 +2940,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 89;
+const SERVER_VERSION = 90;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

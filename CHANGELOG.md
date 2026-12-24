@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Makro Play benar-benar klik Play (v90)
+- Betulkan cek halaman Spotify yang selalu gagal sejak v87
+  (sisa variabel yang ikut terhapus), sehingga Makro Play
+  berhenti di "halaman Spotify belum siap" dan Play tidak
+  pernah diklik. Sekarang halaman terbaca, Play diklik sekali,
+  lalu ditunggu sampai benar-benar bunyi sebelum dinyatakan
+  ✅ berhasil (proxy lambat tidak langsung divonis gagal).
+
 ### Keterangan Makro Play berhasil / tidak berhasil (v89)
 - Status dashboard tiap profil sekarang menulis jelas:
   **✅ Makro Play berhasil** atau
