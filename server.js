@@ -394,6 +394,9 @@ const playRuntime = new Map(); // id -> { spotify, youtube, ytmusic } tiap {stat
 const macroPlayStatus = new Map(); // id -> {state,error,at,gen}
 let macroPlayGen = 0; // naik tiap ON/OFF/Disable: attempt lama batal
 const macroPlayAttempted = new Set(); // `${gen}:${id}:${startedAt}` sekali pakai
+const macroPlayInFlight = new Set(); // id yang attempt-nya lagi jalan (anti klik dobel)
+const macroPlayRerun = new Map(); // id -> {gen, force} minta jalan lagi sesudah attempt kini selesai
+let macroPlayForceSeq = 0;
 function notePlayState(id, service, state) {
   if (!id || !['spotify','youtube','ytmusic'].includes(service)) return;
   const cur = playRuntime.get(id) || { spotify: null, youtube: null, ytmusic: null };
@@ -2383,10 +2386,13 @@ async function clickSpotifyPlayOnce(page) {
   if (!stg.ok) return { error: 'klik Play Button timeout' };
   return stg.value || { error: 'Play Button tidak ditemukan' };
 }
-async function runMacroPlayOnce(id, gen) {
+async function runMacroPlayOnceInner(id, gen, force) {
   const ctx = running.get(id);
   if (!ctx) return;
-  const key = `${gen}:${id}:${ctx.startedAt || 0}`;
+  // force = pemicu baru di pembukaan yang sama (mis. habis RAM Guard
+  // refresh tab): kunci sekali-pakai tidak boleh memblokirnya, karena
+  // refresh menghentikan musik padahal startedAt profil tidak berubah.
+  const key = force ? `${gen}:${id}:force:${++macroPlayForceSeq}` : `${gen}:${id}:${ctx.startedAt || 0}`;
   if (macroPlayAttempted.has(key)) return; // sekali pakai
   macroPlayAttempted.add(key);
   setMacroPlayStatus(id, 'pending', '', gen);
@@ -2445,9 +2451,32 @@ async function runMacroPlayOnce(id, gen) {
     setMacroPlayStatus(id, 'error', String(e.message || e).split('\n')[0], gen);
   }
 }
-function maybeRunMacroPlay(id) {
+// Satu attempt per profil pada satu waktu: pemicu yang datang saat
+// attempt lain masih jalan (mis. restart RAM membuka profil lagi
+// sebelum attempt lama sadar profilnya tertutup) tidak klik barengan,
+// tapi diantrekan jalan sekali sesudah attempt kini selesai.
+async function runMacroPlayOnce(id, gen, force) {
+  if (macroPlayInFlight.has(id)) {
+    macroPlayRerun.set(id, { gen, force: !!force });
+    return;
+  }
+  macroPlayInFlight.add(id);
+  try {
+    await runMacroPlayOnceInner(id, gen, force);
+  } finally {
+    macroPlayInFlight.delete(id);
+    const again = macroPlayRerun.get(id);
+    if (again) {
+      macroPlayRerun.delete(id);
+      if (again.gen === macroPlayGen && loadSettings().macroPlay.enabled && running.has(id)) {
+        runMacroPlayOnce(id, again.gen, again.force).catch((e) => console.error('[makro-play]', id, e.message));
+      }
+    }
+  }
+}
+function maybeRunMacroPlay(id, force) {
   if (!loadSettings().macroPlay.enabled) return false;
-  runMacroPlayOnce(id, macroPlayGen).catch((e) => console.error('[makro-play]', id, e.message));
+  runMacroPlayOnce(id, macroPlayGen, force).catch((e) => console.error('[makro-play]', id, e.message));
   return true;
 }
 // Terapkan ON ke semua profil yang sedang terbuka (sekali tiap profil).
@@ -2940,7 +2969,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 90;
+const SERVER_VERSION = 91;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5891,6 +5920,13 @@ async function refreshTabsForRam(id, bytesAtTrigger, mode) {
     console.log(`[ram-guard] RAM profil "${p0.name}" ${Math.round(bytesAtTrigger / 1048576)} MB melewati batas; mode ${mode}: refresh ${targets.length} tab (profil tidak ditutup).`);
     for (const t of targets) {
       await t.pg.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    }
+    // Terhubung ke Makro Play: refresh tab menghentikan musik, jadi
+    // bila tab Spotify ikut di-refresh dan Makro Play ON, klik Play
+    // sekali lagi (force: startedAt profil tidak berubah oleh refresh).
+    // Restart penuh tidak perlu di sini: launch() sudah memicunya.
+    if (targets.some((t) => SPOTIFY_URL_RE.test(t.pg.url() || ''))) {
+      try { maybeRunMacroPlay(id, true); } catch (e) {}
     }
   } catch (e) {
     st.lastError = `Refresh tab RAM gagal: ${String(e.message || e).split('\n')[0]}`;

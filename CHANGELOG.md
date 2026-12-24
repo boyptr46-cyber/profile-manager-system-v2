@@ -5,6 +5,16 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Makro Play terhubung ke RAM Guard (v91)
+- Habis RAM Guard refresh tab (mode ringan/bertahap), bila tab
+  Spotify ikut di-refresh dan Makro Play ON, Play diklik sekali
+  lagi sampai bunyi — refresh menghentikan musik padahal profil
+  tidak dibuka ulang.
+- Restart penuh RAM Guard tetap membuka profil lagi dan Makro
+  Play jalan seperti biasa.
+- Pemicu yang datang saat attempt lain masih jalan diantrekan,
+  tidak klik barengan (anti klik dobel/pause).
+
 ### Makro Play benar-benar klik Play (v90)
 - Betulkan cek halaman Spotify yang selalu gagal sejak v87
   (sisa variabel yang ikut terhapus), sehingga Makro Play
