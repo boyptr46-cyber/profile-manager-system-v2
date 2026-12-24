@@ -5,6 +5,13 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Keterangan Makro Play berhasil / tidak berhasil (v89)
+- Status dashboard tiap profil sekarang menulis jelas:
+  **✅ Makro Play berhasil** atau
+  **⚠ Makro Play tidak berhasil: keterangan errornya**.
+- Sedang berjalan tampil 🎵 Makro Play: sedang klik Play sekali…,
+  dan sesudah Disable tampil 🛑 Makro Play: dimatikan.
+
 ### Makro Play saja + Disable paksa (v88)
 - Makro dibuat lagi, tapi cuma satu: **🎵 Makro Play ON/OFF**
   global semua profil di menu global.

@@ -1773,11 +1773,13 @@ function timerInfo(p) {
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b></div>`);
   }
   if (p.macroPlay && p.macroPlay.state === 'error') {
-    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Makro Play: ${esc(p.macroPlay.error || 'error')}</div>`);
+    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Makro Play tidak berhasil: ${esc(p.macroPlay.error || 'error')}</div>`);
   } else if (p.macroPlay && p.macroPlay.state === 'pending') {
-    parts.push('<div class="mut" style="font-size:11px">🎵 Makro Play: klik Play sekali…</div>');
+    parts.push('<div class="mut" style="font-size:11px">🎵 Makro Play: sedang klik Play sekali…</div>');
   } else if (p.macroPlay && p.macroPlay.state === 'ok') {
-    parts.push('<div class="mut" style="font-size:11px">✅ Makro Play</div>');
+    parts.push('<div style="font-size:11px;color:#30a46c">✅ Makro Play berhasil</div>');
+  } else if (p.macroPlay && p.macroPlay.state === 'disabled') {
+    parts.push('<div class="mut" style="font-size:11px">🛑 Makro Play: dimatikan</div>');
   }
   return parts.join('');
 }
