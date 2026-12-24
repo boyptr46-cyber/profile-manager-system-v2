@@ -2337,6 +2337,10 @@ async function badgeTick() {
         const state = observeSpotifyPlayState(st, await spotifyPageState(page));
         st.playing = state.playing;
         notePlayState(id, 'spotify', state.adPlaying ? 'ad' : state.evidencePlaying ? 'playing' : state.paused ? 'paused' : 'unknown');
+        // Status Makro Play mengikuti bunyi asli: vonis gagal yang
+        // ternyata profilnya bunyi (proxy lambat, verifikasi awal
+        // kehabisan waktu/bacaan) dikoreksi jadi berhasil di sini.
+        reconcileMacroPlayStatusWithActual(id, state);
         noteSpotifyLoginFromState(id, state);
       }
     };
@@ -2353,6 +2357,28 @@ setInterval(() => badgeTick().catch((e) => console.error('[badge]', e.message)),
 const macroPlaySleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function setMacroPlayStatus(id, state, error, gen) {
   macroPlayStatus.set(id, { state, error: error || '', at: Date.now(), gen });
+}
+// Bukti bunyi asli (cek badge berkala) mengalahkan vonis gagal:
+// attempt bisa kehabisan jendela verifikasi padahal lagu baru bunyi
+// sesudahnya (proxy lambat/buffering), atau bacaan halamannya sempat
+// tidak terbaca. Selama Makro Play masih ON di generation yang sama,
+// status error/pending yang profilnya terbukti bunyi jadi berhasil.
+function reconcileMacroPlayStatusWithActual(id, state) {
+  if (!state || !(state.evidencePlaying || state.adPlaying)) return false;
+  const cur = macroPlayStatus.get(id);
+  if (!cur || (cur.state !== 'error' && cur.state !== 'pending')) return false;
+  if (cur.gen !== macroPlayGen) return false;
+  try { if (!loadSettings().macroPlay.enabled) return false; } catch (e) { return false; }
+  setMacroPlayStatus(id, 'ok', '', cur.gen);
+  return true;
+}
+// Error tidak boleh menimpa berhasil yang sudah terbukti bunyi di
+// generation yang sama (cek badge bisa mengoreksi di tengah attempt
+// yang verifikasinya sendiri gagal membaca).
+function setMacroPlayError(id, error, gen) {
+  const cur = macroPlayStatus.get(id);
+  if (cur && cur.state === 'ok' && cur.gen === gen) return;
+  setMacroPlayStatus(id, 'error', error, gen);
 }
 async function clickSpotifyPlayOnce(page) {
   const stg = await badgeStage(page.evaluate(() => {
@@ -2404,20 +2430,26 @@ async function runMacroPlayOnceInner(id, gen, force) {
         setMacroPlayStatus(id, 'disabled', '', gen); return;
       }
       const cur = running.get(id);
-      if (!cur) { setMacroPlayStatus(id, 'error', 'profil tertutup sebelum Play diklik', gen); return; }
+      if (!cur) { setMacroPlayError(id, 'profil tertutup sebelum Play diklik', gen); return; }
       const page = cur.pages().find((pg) => !pg.isClosed() && SPOTIFY_URL_RE.test(pg.url() || ''));
       if (!page) {
         if (cur.pages().some((pg) => /accounts\.spotify\.com/i.test(pg.url() || ''))) {
-          setMacroPlayStatus(id, 'error', 'Spotify belum login', gen); return;
+          setMacroPlayError(id, 'Spotify belum login', gen); return;
         }
         lastError = 'tab Spotify tidak terbuka';
         await macroPlaySleep(2000); continue;
       }
-      const state = await spotifyPageState(page);
+      const state = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
       if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
         setMacroPlayStatus(id, 'disabled', '', gen); return;
       }
-      if (state.loggedOut) { setMacroPlayStatus(id, 'error', 'Spotify belum login', gen); return; }
+      if (state.loggedOut) { setMacroPlayError(id, 'Spotify belum login', gen); return; }
+      // Sudah terbukti bunyi (label Pause/mediaSession/progress
+      // bergerak): jangan klik, klik lagi malah pause.
+      if (state.evidencePlaying) {
+        notePlayState(id, 'spotify', 'playing');
+        setMacroPlayStatus(id, 'ok', '', gen); return;
+      }
       if (state.adPlaying) { lastError = 'iklan sedang jalan'; await macroPlaySleep(3000); continue; }
       if (!state.pageReady && !state.hasPlayer) { lastError = 'halaman Spotify belum siap'; await macroPlaySleep(2000); continue; }
       const res = await clickSpotifyPlayOnce(page);
@@ -2433,7 +2465,14 @@ async function runMacroPlayOnceInner(id, gen, force) {
       // butuh beberapa detik sampai lagu benar-benar jalan, jadi
       // tunggu sambil cek ulang, bukan vonis dari satu bacaan.
       let after = null;
-      for (let i = 0; i < 6; i++) {
+      // Jendela verifikasi 30 detik: proxy lambat/buffering bisa
+      // butuh >12 detik sampai label/progress menunjukkan bunyi,
+      // vonis gagal dari jendela pendek = status salah padahal
+      // profilnya bunyi. Bacaan tidak terbaca (unknown) juga bukan
+      // bukti gagal; vonis gagal hanya dari bacaan pause yang tegas
+      // sesudah jendela penuh, dan cek badge tetap mengoreksi status
+      // jadi berhasil bila bunyi terbukti sesudahnya.
+      for (let i = 0; i < 15; i++) {
         await macroPlaySleep(2000);
         if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
           setMacroPlayStatus(id, 'disabled', '', gen); return;
@@ -2443,12 +2482,13 @@ async function runMacroPlayOnceInner(id, gen, force) {
       }
       notePlayState(id, 'spotify', after.adPlaying ? 'ad' : after.evidencePlaying ? 'playing' : after.paused ? 'paused' : 'unknown');
       if (after.evidencePlaying || after.adPlaying) setMacroPlayStatus(id, 'ok', '', gen);
-      else setMacroPlayStatus(id, 'error', 'sudah diklik Play tapi belum bunyi', gen);
+      else if (after.paused) setMacroPlayError(id, 'sudah diklik Play tapi belum bunyi', gen);
+      else setMacroPlayError(id, 'sudah diklik Play tapi bunyi belum terverifikasi', gen);
       return;
     }
-    setMacroPlayStatus(id, 'error', lastError, gen);
+    setMacroPlayError(id, lastError, gen);
   } catch (e) {
-    setMacroPlayStatus(id, 'error', String(e.message || e).split('\n')[0], gen);
+    setMacroPlayError(id, String(e.message || e).split('\n')[0], gen);
   }
 }
 // Satu attempt per profil pada satu waktu: pemicu yang datang saat
@@ -2969,7 +3009,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 91;
+const SERVER_VERSION = 92;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6114,7 +6154,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, reconcileMacroPlayStatusWithActual, macroPlayStatus, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

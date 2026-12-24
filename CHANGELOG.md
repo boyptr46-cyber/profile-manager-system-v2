@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Status Makro Play mengikuti bunyi asli (v92)
+- Vonis **⚠ Makro Play tidak berhasil** tidak lagi nyangkut padahal
+  profilnya sudah bunyi: cek badge berkala yang membuktikan lagu
+  jalan (label Pause/mediaSession/progress bergerak) mengoreksi
+  status jadi **✅ Makro Play berhasil**.
+- Verifikasi sesudah klik Play diperpanjang (proxy lambat/
+  buffering tidak divonis gagal dari jendela pendek), bacaan
+  tidak terbaca bukan bukti gagal, dan profil yang sudah terbukti
+  bunyi tidak diklik lagi.
+- Error tidak menimpa status berhasil yang sudah terbukti bunyi.
+
 ### Makro Play terhubung ke RAM Guard (v91)
 - Habis RAM Guard refresh tab (mode ringan/bertahap), bila tab
   Spotify ikut di-refresh dan Makro Play ON, Play diklik sekali
