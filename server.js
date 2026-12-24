@@ -2400,7 +2400,7 @@ async function launchInner(profile, opts = {}) {
   // 'ram-restart' (clean RAM mode Penuh/Bertahap): Auto Play biasa
   // memastikan play lagi bila ceklisnya ON (tidak ada ceklis khusus
   // clean RAM lagi).
-  if (macroSettings(profile).autoOn) {
+  if (macroSettings(profile).autoOn && !opts.skipMacroSchedule) {
     const delay = Math.min(12000, 3500 + restoreUrls.length * 800);
     scheduleSpotifyMacro(profile.id, opts.macroReason || 'start', delay);
   }
@@ -3516,7 +3516,7 @@ async function pullBackToLikedSongs(page, id, profile, cfg, opts = {}) {
 // (cooldown 60 dtk) agar tidak muter/klik berulang. Repeat: satu
 // klik per putaran, berhenti di 'all'. Tombol tidak ketemu/status
 // tak terbaca = catat saja, tidak menggagalkan play.
-async function ensureShuffleLoop(page, id, profileName) {
+async function ensureShuffleLoop(page, id, profileName, opts = {}) {
   const st = macroStateOf(id);
   let modes = await spotifyPlaybackModes(page);
   const finish = () => {
@@ -3535,14 +3535,14 @@ async function ensureShuffleLoop(page, id, profileName) {
   // Parser tidak jelas (shuffle ATAU repeat unknown): tidak klik
   // tebak, cooldown 60 dtk, coba baca lagi nanti.
   if (modes.shuffle === 'unknown' || modes.repeat === 'unknown') {
-    st.shuffleCooldownUntil = Date.now() + 60000;
+    if (!opts.prePlay) st.shuffleCooldownUntil = Date.now() + 60000;
     return finish();
   }
   let shuffleClicks = 0;
   for (let round = 0; round < 6; round++) {
     if (modes.shuffle === 'on' && modes.repeat === 'all') break;
     if (modes.shuffle === 'unknown' || modes.repeat === 'unknown') {
-      st.shuffleCooldownUntil = Date.now() + 60000;
+      if (!opts.prePlay) st.shuffleCooldownUntil = Date.now() + 60000;
       break;
     }
     let clicked = false;
@@ -3552,7 +3552,7 @@ async function ensureShuffleLoop(page, id, profileName) {
     modes = await spotifyPlaybackModes(page);
     if (modes.shuffle === 'on' && modes.repeat === 'all') break;
     if (modes.shuffle === 'unknown' || modes.repeat === 'unknown') {
-      st.shuffleCooldownUntil = Date.now() + 60000;
+      if (!opts.prePlay) st.shuffleCooldownUntil = Date.now() + 60000;
       break;
     }
     if ((modes.shuffle === 'off' || modes.shuffle === 'smart')
@@ -3565,7 +3565,7 @@ async function ensureShuffleLoop(page, id, profileName) {
         modes = await spotifyPlaybackModes(page);
         if (modes.shuffle === before) {
           // Klik tidak mengubah state: berhenti, jangan klik terus.
-          st.shuffleCooldownUntil = Date.now() + 60000;
+          if (!opts.prePlay) st.shuffleCooldownUntil = Date.now() + 60000;
           break;
         }
       }
@@ -3582,7 +3582,7 @@ async function ensureShuffleLoop(page, id, profileName) {
         await macroSleep(700);
         modes = await spotifyPlaybackModes(page);
         if (modes.repeat === beforeRepeat) {
-          st.shuffleCooldownUntil = Date.now() + 60000;
+          if (!opts.prePlay) st.shuffleCooldownUntil = Date.now() + 60000;
           break;
         }
       }
@@ -4134,15 +4134,22 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
   // Scan ulang per ceklis: 'auto-play' | 'follow-like' | 'shuffle'.
   let only = ['auto-play', 'follow-like', 'shuffle', 'penjaga', 'context'].includes(opts.only) ? opts.only : '';
   const followLikeContent = cfg.followLike && (cfg.artists.length > 0 || cfg.likeSongs.length > 0);
-  const wantArtistFlow = followLikeContent && !fromRam
+  // Play Aktivitas (Noah 2026-12-24): perjalanan satu profil
+  // dituntaskan dulu — masuk Liked Songs, cek shuffle + loop
+  // menyala atau tidak lalu nyalakan dua-duanya, klik play sampai
+  // bunyi — baru profil berikutnya dibuka. Tanpa tahap follow/
+  // like di perjalanan ini (itu tetap jalur Audit Makro/Start).
+  const activityJourney = reason === 'activity';
+  const wantArtistFlow = followLikeContent && !fromRam && !activityJourney
     && (!only || only === 'follow-like')
     && (forceSettings || listMode || !scanDone);
-  const wantLikedPlay = followLikeContent && !fromRam && only !== 'shuffle' && only !== 'penjaga' && only !== 'context';
+  const wantLikedPlay = (activityJourney || followLikeContent) && !fromRam && only !== 'shuffle' && only !== 'penjaga' && only !== 'context';
   // Auto Play yang memastikan play (termasuk sesudah clean RAM).
   // Ceklis Follow + Like / Shuffle saja juga butuh play saat mulai
   // (play dari Liked Songs / patokan tanda pause), kecuali habis
   // clean RAM: di sana hanya Auto Play yang menekan play.
-  const shouldEnsurePlay = (only === 'penjaga' || only === 'context') ? false
+  const shouldEnsurePlay = activityJourney ? true
+    : (only === 'penjaga' || only === 'context') ? false
     : only === 'follow-like' ? cfg.autoPlay
     : only === 'shuffle' ? cfg.autoPlay
     : only === 'auto-play' ? cfg.autoPlay
@@ -4183,18 +4190,18 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
     // memvonis belum login: sesi cookie bisa masih dipulihkan,
     // consent banner / proxy lambat bisa menutupi tanda login.
     let initial = observeSpotifyPlayState(st, await spotifyPageState(page));
-    if (initial.loggedIn !== true && (wantArtistFlow || only)) {
+    if (initial.loggedIn !== true && (wantArtistFlow || only || activityJourney)) {
       const conf = await confirmSpotifyLogin(page, id, { note: true });
       if (conf.aborted || !running.has(id) || page.isClosed()) return;
       initial = conf.state || initial;
-      if (conf.status === 'logged-out' && (wantArtistFlow || only)) {
+      if (conf.status === 'logged-out' && (wantArtistFlow || only || activityJourney)) {
         st.loginSeen = false; st.loginStableSince = 0;
         if (reason === 'login') st.loginRetryAfter = Date.now() + 60000;
         macroPlayNote(id, 'logged-out', '', 'Spotify belum login (cookie kedaluwarsa / sesi habis); makro dilewati. Login ulang di profil ini.');
         console.log(`[makro] profil "${profile.name}": Spotify belum login terkonfirmasi, makro dilewati.`);
         return;
       }
-      if (conf.status === 'unknown' && (wantArtistFlow || only)) {
+      if (conf.status === 'unknown' && (wantArtistFlow || only || activityJourney)) {
         // Belum pasti: jangan vonis gagal. Watcher transisi login +
         // percobaan ulang terjadwal akan mengecek lagi berkala.
         st.loginSeen = false; st.loginStableSince = 0;
@@ -4207,6 +4214,90 @@ async function runSpotifyMacroInner(id, reason, opts = {}) {
     }
     st.playing = initial.playing;
     if (initial.loggedIn === true) { st.loginSeen = true; noteSpotifyLoginFromState(id, initial); }
+    if (activityJourney) {
+      const pos = opts.activityTotal
+        ? `Play Aktivitas ${opts.activityIndex || 1}/${opts.activityTotal}: ` : 'Play Aktivitas: ';
+      // 1) Penjaga DETEKSI DULU (Noah 2026-12-24): lagunya keluar
+      // dari Liked Songs (open.spotify.com/collection/tracks)
+      // atau tidak, BARU tarik balik bila keluar. Bukan asal cek
+      // di akhir sesudah play. Keluar = konteks putar bukan
+      // /collection/tracks, atau lagu yang jalan tidak ada di
+      // daftar like. Iklan ditunggu dulu, bukan vonis.
+      if (initial.adPlaying) {
+        await waitOutSpotifyAd(page, id);
+        initial = observeSpotifyPlayState(st, await spotifyPageState(page));
+        st.playing = initial.playing;
+      }
+      const detectOutside = (state) => {
+        if (!state.currentTitle) return false;
+        const inList = !cfg.likeSongs.length
+          || trackInLikeList(cfg.likeSongs, state.currentTitle, state.currentArtists);
+        return (state.contextKind !== 'liked' && state.contextKind !== 'unknown')
+          || !inList;
+      };
+      let outside = detectOutside(initial);
+      if (outside && initial.evidencePlaying) {
+        // Konfirmasi bacaan kedua agar transisi lagu tidak salah
+        // vonis, baru tarik balik.
+        macroNote(id, pos + 'Penjaga deteksi: lagu diduga keluar dari Liked Songs, konfirmasi sekali lagi…', '');
+        await macroSleep(3000);
+        if (macroCancelRequested(id) || !running.has(id) || page.isClosed()) return;
+        initial = observeSpotifyPlayState(st, await spotifyPageState(page));
+        st.playing = initial.playing;
+        outside = detectOutside(initial);
+      }
+      if (outside && initial.evidencePlaying) {
+        // Keluar + sedang play: tarik balik lewat cara manual
+        // Penjaga (artis -> Liked Songs -> play), jangan klik play
+        // yang justru mem-pause lagu yang jalan.
+        macroNote(id, pos + 'Penjaga deteksi: lagu KELUAR dari Liked Songs, tarik balik…', '');
+        const pulled = await pullBackToLikedSongs(page, id, profile, cfg, {
+          artistName: (initial.currentArtists || [])[0] || '',
+          artistHref: initial.currentArtistHref || '',
+        });
+        st.auditRun = { ...(st.auditRun || {}), 'auto-play': !!pulled,
+          ...(cfg.shuffleLoop ? { shuffle: !!pulled } : {}),
+          ...(cfg.penjaga ? { penjaga: !!pulled } : {}) };
+        if (!pulled && !macroCancelRequested(id)) {
+          macroPlayNote(id, 'failed', pos,
+            'Play Aktivitas: Penjaga belum berhasil menarik lagu kembali ke Liked Songs + shuffle/loop ON.');
+        }
+        return;
+      }
+      macroNote(id, pos + (initial.evidencePlaying
+        ? 'Penjaga deteksi: lagu TIDAK keluar dari Liked Songs, dibiarkan play.'
+        : outside
+          ? 'Penjaga deteksi: lagu termuat di luar Liked Songs tapi belum play, masuk Liked Songs…'
+          : 'Penjaga deteksi: belum ada lagu keluar dari Liked Songs, masuk Liked Songs…'), '');
+      // Hasil audit Penjaga baru dicatat sesudah play terverifikasi
+      // di tahap akhir, agar tidak ada lagi ⚠ Play tapi ✅ Penjaga.
+      // 2) Masuk Liked Songs (sudah di sana + play = jangan navigasi).
+      if (!(initial.evidencePlaying && initial.contextKind === 'liked')) {
+        await gotoLikedSongs(page).catch(() => false);
+        if (macroCancelRequested(id) || !running.has(id) || page.isClosed()) return;
+        await waitOutSpotifyAd(page, id);
+        await dismissOfferBanner(page);
+      }
+      // 3) Cek shuffle + loop menyala atau tidak, nyalakan
+      // dua-duanya SEBELUM klik play (urutan Noah). Belum terbaca
+      // sebelum play (belum ada lagu termuat) tidak mengunci
+      // cooldown: sesudah play dicek lagi di tahap akhir.
+      if (cfg.shuffleLoop) {
+        macroNote(id, pos + 'cek Shuffle + Looping menyala atau tidak…', '');
+        let modes = await ensureShuffleLoop(page, id, profile.name, { prePlay: true })
+          .catch(() => ({ ok: false, shuffle: 'error', repeat: 'error' }));
+        st.auditRun = { ...(st.auditRun || {}), shuffle: !!modes.ok };
+        macroNote(id, pos + (modes.ok
+          ? 'Shuffle ON, Looping (repeat all) ON, lanjut klik play…'
+          : `Shuffle=${modes.shuffle}, Looping/repeat=${modes.repeat} belum ON sebelum play, klik play dulu lalu dicek lagi…`), '');
+        if (macroCancelRequested(id) || !running.has(id) || page.isClosed()) return;
+      }
+      // 4) Klik play sampai bunyi: lanjut ke tahap ensure play +
+      // verifikasi progress + cek ulang shuffle/loop di bawah.
+      // Cek Penjaga di akhir hanya verifikasi, deteksinya sudah
+      // di tahap 1 di atas.
+      macroNote(id, pos + 'klik play Liked Songs sampai bunyi…', '');
+    }
     if (only === 'penjaga' || only === 'context') {
       // Penjaga: vonis ulang di sini; sudah benar = jangan paksa.
       const freshCfg = macroSettings(load().find((x) => x.id === id) || {});
@@ -4594,11 +4685,28 @@ const macroCommandLabel = (reason, opts = {}) => {
   if (only === 'follow-like') return 'Follow + Like list lagu';
   if (only === 'shuffle') return opts.guard === 'mode' ? 'Penjaga Shuffle + Looping' : 'Shuffle + Looping';
   return { settings: 'Simpan/Sinkron makro', rescan: 'Scan ulang makro', login: 'Makro sesudah login',
+    activity: 'Play Aktivitas',
     start: 'Makro awal Start', 'ram-refresh': 'Auto Play habis clean RAM',
     'ram-restart': 'Auto Play habis clean RAM' }[reason] || 'Makro';
 };
 // Info antrian per profil untuk dashboard: perintah jalan + tahapnya,
 // perintah antre + nomor antre global, hasil terakhir selesai/gagal.
+// Label progres Sinkron Makro (Noah 2026-12-24): tiap profil
+// antre Sinkron ditandai nomor urutnya (mis. 3/49) + keadaannya
+// (antre / sedang dikerjakan / sudah / gagal / dibatalkan), supaya
+// Noah tidak bingung mencari antrean mana yang sedang berjalan.
+function noteSyncProgress(id, sync, state) {
+  if (!sync || !sync.runId) return;
+  const st = macroStateOf(id);
+  const prev = st.syncProgress;
+  const sameRun = prev && prev.runId === sync.runId;
+  st.syncProgress = {
+    runId: sync.runId, index: sync.index, total: sync.total, state,
+    kindsTotal: Math.max(1, sync.kindsTotal || 1),
+    kindsDone: sameRun ? (prev.kindsDone || 0) : 0,
+    at: Date.now(),
+  };
+}
 function macroQueueInfo(id) {
   const st = macroState.get(id);
   if (!st) return { busy: false, current: '', queued: [], position: 0, stage: '', result: '' };
@@ -4610,7 +4718,7 @@ function macroQueueInfo(id) {
     position: slotIdx >= 0 ? slotIdx + 1 : 0,
     stage: st.lastAction || '',
     result: st.lastCommandResult || '', doneAt: st.lastCommandDoneAt || 0,
-    audit: st.audit || {},
+    audit: st.audit || {}, sync: st.syncProgress || null,
   };
 }
 function acquireMacroSlot(reason, id, label) {
@@ -4634,7 +4742,9 @@ function macroCancelRequested(id) {
   const st = macroState.get(id);
   return !!(st && st.busy && st.cancelRunSeq && st.cancelRunSeq === st.activeRunSeq);
 }
+let activityPlayGen = 0; // naik = sisa rantai Play Aktivitas batal
 function cancelAllMacros() {
+  activityPlayGen++;
   let queued = 0, runningCmds = 0, profiles = 0;
   const waiters = macroSlotWaiters.splice(0, macroSlotWaiters.length);
   queued += waiters.length;
@@ -4648,6 +4758,10 @@ function cancelAllMacros() {
       runningCmds++; touched = true;
     }
     st.macroCancelUntil = Date.now() + 60000;
+    if (st.syncProgress && (st.syncProgress.state === 'queued' || st.syncProgress.state === 'running')) {
+      st.syncProgress = { ...st.syncProgress, state: 'cancelled', at: Date.now() };
+      touched = true;
+    }
     if (touched) {
       profiles++;
       if (!st.busy && (st.playStatus === 'queued' || st.playStatus === 'running')) {
@@ -4677,6 +4791,7 @@ async function runSpotifyMacro(id, reason, opts = {}) {
   }
   const gotSlot = await acquireMacroSlot(reason, id, st.currentCommand);
   let cancelled = !gotSlot || macroCancelRequested(id);
+  if (gotSlot && !cancelled) noteSyncProgress(id, opts.sync, 'running');
   try {
     if (cancelled) {
       st.lastCommandResult = `dibatalkan: ${st.currentCommand}`;
@@ -4709,6 +4824,9 @@ async function runSpotifyMacro(id, reason, opts = {}) {
         const cfg = prof ? macroSettings(prof) : null;
         const okAudit = !String(st.lastCommandResult || '').startsWith('gagal');
         let kinds = opts.only ? [opts.only === 'context' ? 'penjaga' : opts.only]
+          : reason === 'activity' && cfg
+            ? [['auto-play', true], ['shuffle', cfg.shuffleLoop], ['penjaga', cfg.penjaga]]
+              .filter(([, on]) => on).map(([k]) => k)
           : cfg ? [['auto-play', cfg.autoPlay], ['follow-like', cfg.followLike],
             ['shuffle', cfg.shuffleLoop], ['penjaga', cfg.penjaga]]
             .filter(([, on]) => on).map(([k]) => k) : [];
@@ -4732,6 +4850,17 @@ async function runSpotifyMacro(id, reason, opts = {}) {
           st.audit[k] = { ok, at: Date.now() };
         }
       } catch (e) {}
+    }
+    if (opts.sync && opts.sync.runId) {
+      const sp = st.syncProgress;
+      if (sp && sp.runId === opts.sync.runId) {
+        sp.kindsDone = (sp.kindsDone || 0) + 1;
+        sp.at = Date.now();
+        if (cancelled) sp.state = 'cancelled';
+        else if (sp.kindsDone >= Math.max(1, sp.kindsTotal || 1)) {
+          sp.state = String(st.lastCommandResult || '').startsWith('gagal') ? 'failed' : 'done';
+        } else sp.state = 'queued'; // perintah Sinkron berikutnya profil ini
+      }
     }
     if (gotSlot) releaseMacroSlot();
     st.busy = false;
@@ -4771,12 +4900,13 @@ function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
   // Habis Batalkan Makro, watcher otomatis (context/start/login/
   // ram) diam 60 detik agar antre tidak langsung penuh lagi.
   // Perintah manual user (settings/rescan) selalu boleh.
-  if (reason !== 'settings' && reason !== 'rescan'
+  if (reason !== 'settings' && reason !== 'rescan' && reason !== 'activity'
     && Date.now() < (st.macroCancelUntil || 0)) return;
   // Simpan setting penuh menggantikan antrean start/login/ram lama.
   if (reason === 'settings') {
     st.queue = st.queue.filter((q) => q.reason === 'settings' || q.reason === 'rescan' || q.reason === 'context');
   }
+  if (opts && opts.sync) noteSyncProgress(id, opts.sync, 'queued');
   const key = reason + ':' + only;
   const runAt = Date.now() + Math.max(0, delayMs);
   const label = macroCommandLabel(reason, opts);
@@ -4798,7 +4928,7 @@ function scheduleSpotifyMacro(id, reason, delayMs = 2500, opts = {}) {
 }
 // Scan ulang manual per ceklis pada profil berjalan, tanpa
 // Stop-Start. Status langsung berubah agar user melihat perintahnya.
-function queueMacroRescan(profiles, kind) {
+function queueMacroRescan(profiles, kind, syncOf) {
   const label = { 'auto-play': 'Auto Play', 'follow-like': 'Follow + Like list lagu', shuffle: 'Shuffle + Looping', penjaga: 'Penjaga' }[kind] || 'makro';
   const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
   live.forEach((p, i) => {
@@ -4808,7 +4938,7 @@ function queueMacroRescan(profiles, kind) {
       st.playClickCooldownUntil = 0; st.playTransitions = [];
     }
     macroPlayNote(p.id, 'queued', `Scan ulang ${label} diminta, menjalankan…`, '');
-    scheduleSpotifyMacro(p.id, 'rescan', 300 + i * 150, { only: kind });
+    scheduleSpotifyMacro(p.id, 'rescan', 300 + i * 150, { only: kind, sync: syncOf ? syncOf(p) : undefined });
   });
   return live.length;
 }
@@ -4817,11 +4947,11 @@ function queueMacroRescan(profiles, kind) {
 // baru di sesi yang sama, tanpa Stop lalu Start. Status langsung
 // berubah agar user melihat perintahnya diterima; banyak profil
 // dijadwalkan berurutan agar tidak menghantam Spotify serentak.
-function queueMacroAfterSave(profiles) {
+function queueMacroAfterSave(profiles, syncOf) {
   const live = (profiles || []).filter((p) => p && running.has(p.id) && macroSettings(p).autoOn);
   live.forEach((p, i) => {
     macroPlayNote(p.id, 'queued', 'Setting makro baru disimpan, menjalankan perintah…', '');
-    scheduleSpotifyMacro(p.id, 'settings', 300 + i * 150);
+    scheduleSpotifyMacro(p.id, 'settings', 300 + i * 150, { sync: syncOf ? syncOf(p) : undefined });
   });
   return live.length;
 }
@@ -5514,7 +5644,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 83;
+const SERVER_VERSION = 85;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -6766,14 +6896,24 @@ app.post('/api/macro-global/sync', (req, res) => {
   save(list);
   // Semua 4 perintah = makro penuh sekali antre; sebagian = antre
   // per perintah (tidak hilang, status antrian per profil terlihat).
+  // Nomor urut Sinkron per profil berjalan: label 1/N..N/N di
+  // Status tiap profil + ringkasan menu global (sedang: nama).
+  const syncRunId = Date.now();
+  const liveTargets = targets.filter((p) => macroSettings(p).autoOn);
+  const syncIndex = new Map(liveTargets.map((p, i) => [p.id, i + 1]));
+  const syncOf = (p) => ({
+    runId: syncRunId, index: syncIndex.get(p.id) || 0, total: liveTargets.length,
+    kindsTotal: runKinds.length === 4 ? 1 : Math.max(1, runKinds.length),
+  });
   let live = 0;
-  if (runKinds.length === 4) live = queueMacroAfterSave(targets);
-  else for (const k of runKinds) live = Math.max(live, queueMacroRescan(targets, k));
+  if (runKinds.length === 4) live = queueMacroAfterSave(targets, syncOf);
+  else for (const k of runKinds) live = Math.max(live, queueMacroRescan(targets, k, syncOf));
   res.json({
     ok: true, kinds, kind: kinds.length === 1 ? kinds[0] : 'all',
     commandOn: runKinds.length > 0, offKinds, global,
     counts: macroGlobalCounts(list), total: scoped.length,
     live, skippedOff: offKinds.length ? scoped.length : 0, skippedStopped, reset,
+    syncRunId, syncTargets: liveTargets.map((p, i) => ({ id: p.id, name: p.name, index: i + 1 })),
   });
 });
 
@@ -7496,7 +7636,7 @@ async function doStartProfile(p, opts = {}) {
   // tidak ada pengganti -> Start ditolak, tidak pernah Direct.
   const ensured = await ensureLiveProxy(p, opts.ensure || {});
   p = ensured.profile;
-  const ctx = await launch(p);
+  const ctx = await launch(p, opts.launch || {});
   ctx.proxySwapped = !!ensured.swapped; ctx.proxySlow = !!ensured.slow;
   { const st = ramStateOf(p.id); st.overCount = 0; st.overSince = 0; st.cancelRestart = false; st.lastError = ''; st.peakBytes = null; st.peakAt = 0; st.stagedLightAt = 0; }
   if (!(opts.preserveTimer && timers.has(p.id))) startTimer(p);
@@ -7597,20 +7737,64 @@ app.post('/api/activity/save', (req, res) => {
   saveSettings({ activity: { ids, savedAt: new Date().toISOString() } });
   res.json({ saved: ids.length });
 });
-// Play Aktivitas (tombol yang 49) langsung membuka profil tersimpan
-// TANPA jeda acak menit per profil: jadwal Start massal pending
-// ("Buka dalam ...") dan fase jeda timer profil tersimpan dibatalkan
-// di awal, lalu profil dibuka BERURUTAN dengan jeda acak 1-10 DETIK
-// antar profil (keputusan Noah; bukan menit, bukan jeda tetap,
-// bukan serentak). Ini hanya jalur Play Aktivitas — Start massal
-// utama sebaliknya tetap jeda acak MENIT antar profil.
-// Sesudah terbuka, timer ON masuk fase nyala normal (startTimer di
-// doStartProfile), jadi siklus nyala/jeda tetap jalan.
-const ACTIVITY_PLAY_DELAY_MIN_MS = 1000;
-const ACTIVITY_PLAY_DELAY_MAX_MS = 10000;
-const activityPlayDelayMs = () => ACTIVITY_PLAY_DELAY_MIN_MS
-  + Math.random() * (ACTIVITY_PLAY_DELAY_MAX_MS - ACTIVITY_PLAY_DELAY_MIN_MS);
+// Play Aktivitas (tombol yang 49, Noah 2026-12-24): TIDAK membuka
+// massal sekaligus. Perjalanan satu profil dituntaskan dulu —
+// buka profil, masuk Liked Songs, cek shuffle + loop menyala atau
+// tidak lalu nyalakan dua-duanya, klik play sampai bunyi
+// (progress terverifikasi) — baru pindah profil berikutnya,
+// sampai tuntas semua profil tersimpan. Profil yang sedang
+// running di-close dulu lalu diaktifkan kembali satu-satu pada
+// gilirannya (Noah 2026-12-24), bukan dibiarkan jalan apa adanya.
+// Profil gagal
+// (belum login / play tidak bunyi / proxy mati) dicatat di Status
+// lalu rantai lanjut profil berikutnya, tidak macet di satu profil.
+// Jadwal Start massal pending ("Buka dalam ...") dan fase jeda
+// timer profil tersimpan dibatalkan di awal agar tidak menahan.
+// Ini hanya jalur Play Aktivitas — Start massal utama tetap jeda
+// acak MENIT antar profil. Sesudah terbuka, timer ON masuk fase
+// nyala normal (startTimer di doStartProfile).
+// Batalkan Makro / Stop Semua menghentikan sisa rantai
+// (activityPlayGen naik), profil berikutnya tidak dibuka lagi.
 let activityPlayChain = Promise.resolve();
+// Sesudah perjalanan satu profil beres, jendelanya langsung
+// di-minimize (Noah 2026-12-24) baru lanjut profil berikutnya,
+// supaya jendela tidak menumpuk di layar. Musik tetap jalan
+// saat minimize; 👁 View bisa membawanya kembali ke depan.
+async function minimizeProfileWindow(id) {
+  const ctx = running.get(id);
+  if (!ctx) return false;
+  const pages = ctx.pages().filter((pg) => !pg.isClosed());
+  if (!pages.length) return false;
+  const page = pages.find((pg) => SPOTIFY_URL_RE.test(pg.url() || '')) || pages[0];
+  try {
+    const cdp = await ctx.newCDPSession(page);
+    try {
+      const { windowId } = await cdp.send('Browser.getWindowForTarget');
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+    } finally {
+      await cdp.detach().catch(() => {});
+    }
+    return true;
+  } catch (e) {
+    console.error('Play Aktivitas minimize', id, e.message);
+    return false;
+  }
+}
+// Tunggu perjalanan makro satu profil benar-benar selesai (bukan
+// cuma terjadwal): antre kosong + tidak busy + hasil tercatat.
+// Batas 15 menit per profil agar satu profil macet tidak menahan
+// rantai selamanya; tahap-tahap makro sendiri berbatas waktu.
+async function waitActivityJourney(id, gen) {
+  const deadline = Date.now() + 15 * 60 * 1000;
+  while (Date.now() < deadline) {
+    if (gen !== activityPlayGen) return 'cancelled';
+    const st = macroState.get(id);
+    const queued = !!(st && (st.queue || []).some((q) => q.key === 'activity:'));
+    if (!st || (!st.busy && !queued)) return 'done';
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return 'timeout';
+}
 app.post('/api/activity/play', (req, res) => {
   const a = loadSettings().activity;
   if (!a || !a.ids.length) return res.status(400).json({ error: 'Belum ada aktivitas tersimpan. Buka profilnya lalu klik Save Aktivitas.' });
@@ -7621,8 +7805,11 @@ app.post('/api/activity/play', (req, res) => {
   const blocked = [];
   const todo = [];
   for (const id of ids) {
-    if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
+    if (manualRunning.has(id)) continue; // Login Manual terbuka: jangan diganggu
     const prof = byId.get(id);
+    // Wajib proxy dicek untuk semua, termasuk yang sedang running:
+    // profil running berproxy kosong tidak boleh di-close lalu
+    // gagal dibuka lagi (dan tidak pernah fallback Direct).
     if (proxyGuardBlocked(prof)) {
       blocked.push({ id, name: prof.name, reason: 'proxy kosong' });
       proxyBlockState.set(id, { at: Date.now(), reason: proxyGuardError(prof).message });
@@ -7631,7 +7818,7 @@ app.post('/api/activity/play', (req, res) => {
     todo.push(id);
   }
   // Batalkan SEKARANG juga jadwal jeda acak profil tersimpan, jangan
-  // menunggu giliran antrean: pending Start massal ("Buka dalam")
+  // menunggu giliran rantai: pending Start massal ("Buka dalam")
   // dan fase jeda timer ("Nyala lagi") tidak boleh menahan Play.
   for (const id of todo) {
     pendingActions.delete(id);
@@ -7639,35 +7826,76 @@ app.post('/api/activity/play', (req, res) => {
     if (t && t.phase === 'off') timers.delete(id);
   }
   if (todo.length) {
-    // Klik Play berulang diantrekan sesudah gelombang berjalan,
-    // bukan dibuang: profil yang belum kebuka tetap dibuka.
+    const gen = activityPlayGen;
+    // Klik Play berulang diantrekan sesudah rantai berjalan, bukan
+    // dibuang: profil yang belum tuntas tetap dituntaskan.
     activityPlayChain = activityPlayChain.then(async () => {
-      const openings = [];
       for (let i = 0; i < todo.length; i++) {
+        if (gen !== activityPlayGen) break; // Batalkan Makro / Stop Semua
         const id = todo[i];
-        if (i > 0) await new Promise((r) => setTimeout(r, activityPlayDelayMs()));
-        if (running.has(id) || manualRunning.has(id) || launchingProfiles.has(id)) continue;
         pendingActions.delete(id);
-        // Mulai buka profil ini, lalu jeda acak 1-10 detik sebelum
-        // profil berikutnya mulai dibuka. Proses buka yang sedang
-        // berjalan tidak ditunggu selesai, jadi jeda antar-mulai
-        // persis di rentang 1-10 detik.
-        openings.push((async () => {
-          try {
-            // Dibaca segar dari data agar setting TERBARU yang masuk.
-            const prof = load().find((x) => x.id === id);
-            if (prof && !running.has(id)) await doStartProfile(prof);
-          } catch (e) {
-            console.error('Play Aktivitas', id, e.message);
-            // Gagal buka (mis. proxy mati tanpa pengganti): timer ON
-            // tetap hidup di fase jeda agar dicoba lagi sesuai siklus,
-            // bukan mati diam-diam. Tidak ada fallback Direct.
-            const prof = load().find((x) => x.id === id);
-            if (prof && prof.timerOn && !running.has(id) && !timers.has(id)) applyTimerSettings(prof);
+        try {
+          // Dibaca segar dari data agar setting TERBARU yang masuk.
+          let prof = load().find((x) => x.id === id);
+          if (!prof || manualRunning.has(id)) continue;
+          // Profil yang sedang running: close dulu, lalu aktifkan
+          // kembali pada gilirannya. Cookie disimpan doStopProfile,
+          // hitungan looping timer tidak direset (bukan Stop manual).
+          if (running.has(id) || launchingProfiles.has(id)) {
+            macroPlayNote(id, 'queued',
+              `Play Aktivitas ${i + 1}/${todo.length}: profil running di-close dulu, lalu diaktifkan kembali…`, '');
+            const launchDeadline = Date.now() + 60 * 1000;
+            while (launchingProfiles.has(id) && Date.now() < launchDeadline
+              && gen === activityPlayGen) {
+              await new Promise((r) => setTimeout(r, 500));
+            }
+            if (gen !== activityPlayGen) break;
+            await doStopProfile(id);
+            if (gen !== activityPlayGen) break;
+            prof = load().find((x) => x.id === id) || prof;
           }
-        })());
+          if (!running.has(id)) {
+            // Makro awal Start dimatikan untuk jalur ini: perjalanan
+            // Play Aktivitas di bawah yang menjalankan urutannya,
+            // bukan makro start yang jalan sendiri di belakang.
+            await doStartProfile(prof, { launch: { skipMacroSchedule: true } });
+            prof = load().find((x) => x.id === id) || prof;
+          }
+          if (gen !== activityPlayGen) break;
+          if (!running.has(id)) continue;
+          if (!macroSettings(prof).autoOn) {
+            macroPlayNote(id, 'retrying',
+              `Play Aktivitas ${i + 1}/${todo.length}: profil kebuka, makro OFF jadi perjalanan Liked Songs/shuffle/play dilewati.`, '');
+            await minimizeProfileWindow(id);
+            continue;
+          }
+          macroPlayNote(id, 'queued',
+            `Play Aktivitas ${i + 1}/${todo.length}: antre perjalanan (Penjaga deteksi -> Liked Songs -> shuffle+loop ON -> play)…`,
+            macroStateOf(id).lastError || '');
+          scheduleSpotifyMacro(id, 'activity', 300,
+            { activityIndex: i + 1, activityTotal: todo.length });
+          // Tuntaskan profil ini dulu, baru profil berikutnya.
+          const waited = await waitActivityJourney(id, gen);
+          if (waited === 'cancelled') break;
+          // Perintah profil ini beres: minimize dulu, baru
+          // profil berikutnya dibuka/dituntaskan.
+          await minimizeProfileWindow(id);
+          if (waited === 'timeout') {
+            console.error('Play Aktivitas', id, 'perjalanan melewati 15 menit, lanjut profil berikutnya');
+          }
+        } catch (e) {
+          console.error('Play Aktivitas', id, e.message);
+          // Gagal buka (mis. proxy mati tanpa pengganti): timer ON
+          // tetap hidup di fase jeda agar dicoba lagi sesuai siklus,
+          // bukan mati diam-diam. Tidak ada fallback Direct.
+          const prof = load().find((x) => x.id === id);
+          if (prof && prof.timerOn && !running.has(id) && !timers.has(id)) applyTimerSettings(prof);
+          if (prof) {
+            macroPlayNote(id, 'failed', `Play Aktivitas ${i + 1}/${todo.length}: gagal dibuka, lanjut profil berikutnya.`,
+              String(e.message || e).split('\n')[0]);
+          }
+        }
       }
-      await Promise.all(openings);
     }).catch((e) => console.error('Play Aktivitas', e));
   }
   res.json({ scheduled: todo.length, alreadyRunning, blocked, total: ids.length });
@@ -7765,6 +7993,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
 // satu-satu dan tanpa jeda acak. Rotasi negara dibatalkan dulu agar
 // tidak menyalakan grup berikutnya. Yang sudah berhenti tidak error.
 app.post('/api/profiles/stop-all', async (req, res) => {
+  activityPlayGen++; // sisa rantai Play Aktivitas tidak membuka lagi
   if (rotationCtl && rotationCtl.cancel) rotationCtl.cancel();
   const ids = load().filter(profileActiveOrScheduled).map((p) => p.id);
   const r = await forceStopProfiles(ids);

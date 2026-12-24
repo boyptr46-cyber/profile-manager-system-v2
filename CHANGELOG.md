@@ -5,6 +5,49 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Play Aktivitas: profil running di-close lalu diaktifkan kembali (v85)
+- Saat **▶ Play Aktivitas**, profil tersimpan yang sedang running
+  tidak lagi dibiarkan jalan apa adanya: pada gilirannya profil
+  itu di-close dulu (cookie disimpan, hitungan looping timer
+  tidak direset), lalu diaktifkan kembali satu-satu dengan
+  urutan v84 — Penjaga deteksi keluar Liked Songs, tarik balik
+  bila keluar, masuk Liked Songs, shuffle + loop ON, play
+  sampai bunyi — baru profil berikutnya.
+- Profil running yang proxy-nya kosong (wajib proxy) tidak
+  di-close: diblokir dan dilaporkan seperti sebelumnya, tidak
+  ada fallback Direct.
+- Sesudah perintah satu profil beres, jendelanya langsung
+  di-minimize, baru lanjut profil berikutnya. Musik tetap
+  jalan saat minimize; 👁 View membawanya kembali ke depan.
+- **Sinkron Makro ada label progresnya**: tiap profil berjalan
+  yang diantre Sinkron ditandai di Status dengan nomor urutnya,
+  mis. `⏳ Sinkron 3/49 · antre`, yang sedang dikerjakan
+  `🔍 Sinkron 3/49 · sedang dikerjakan`, yang beres
+  `✅ Sinkron 3/49 · sudah` (gagal ⚠, dibatalkan ⛔). Di menu
+  global, di samping tombol Sinkron Makro, tampil ringkasannya:
+  profil mana yang sedang dikerjakan + berapa yang sudah/antre,
+  jadi tidak perlu mencari-cari antrean mana yang berjalan.
+
+### Play Aktivitas tuntaskan satu profil dulu (v84)
+- **▶ Play Aktivitas** tidak lagi membuka profil tersimpan
+  berurutan jeda 1-10 detik tanpa menunggu. Sekarang perjalanan
+  satu profil dituntaskan dulu: buka profil, Penjaga deteksi
+  dulu lagunya keluar dari Liked Songs
+  (open.spotify.com/collection/tracks) atau tidak — keluar =
+  tarik balik, tidak keluar = dibiarkan — lalu masuk Liked Songs,
+  cek shuffle + loop menyala atau tidak lalu nyalakan dua-duanya,
+  klik play sampai bunyi (progress terverifikasi), baru pindah
+  profil berikutnya, sampai tuntas semua profil tersimpan.
+- Profil yang sudah jalan ikut dituntaskan perjalanannya tanpa
+  dibuka ulang. Profil gagal (belum login, play tidak bunyi,
+  proxy mati) dicatat di Status lalu lanjut profil berikutnya.
+- Status menampilkan posisi perjalanan, mis.
+  `Play Aktivitas 3/49: cek Shuffle + Looping…`.
+- **⛔ Batalkan Makro** dan **■ Stop Semua** menghentikan sisa
+  rantai: profil berikutnya tidak dibuka lagi.
+- Start massal utama tidak berubah (tetap jeda acak menit).
+
+
 ### Urutan Audit Makro dibetulkan + tombol Batalkan Makro (v83)
 - Penjaga tidak lagi ✅ sebelum Play bunyi. Urutan audit sekarang:
   Play ditekan + progress terverifikasi bergerak dulu, baru

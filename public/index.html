@@ -383,9 +383,10 @@
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroGlobalBtn" title="Audit Makro: audit Chrome aktif satu-satu sesuai perintah, satu pengaturan makro untuk SEMUA profil">🧾 Audit Makro</button>
       <button class="sec" id="macroSyncBtn" title="Sinkron Makro: ceklis perintah, pilih cakupan profil, lalu pencet Sinkron">🔄 Sinkron Makro</button>
+      <span id="macroSyncProgress" class="mut" style="font-size:11.5px;white-space:nowrap;display:none"></span>
       <button class="sec" id="macroCancelBtn" title="Batalkan Makro: kosongkan antre audit/makro semua profil, perintah yang sedang jalan berhenti di tahap berikutnya">⛔ Batalkan Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
-      <button class="sec" id="playActivityBtn" title="Play lagi profil tersimpan dengan setting terbaru">▶ Play Aktivitas</button>
+      <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: buka, Penjaga deteksi keluar Liked Songs atau tidak, Liked Songs, shuffle+loop ON, play sampai bunyi, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -1541,7 +1542,7 @@ $('#playActivityBtn').onclick = async () => {
   try {
     const r = await api('/api/activity/play', 'POST');
     const blockedNote = (r.blocked && r.blocked.length) ? `\n⛔ ${r.blocked.length} profil diblokir wajib proxy: ${r.blocked.map((x) => x.name).join(', ')}.` : '';
-    toast((r.scheduled ? `▶ Play Aktivitas: ${r.scheduled} profil langsung dibuka (setting terbaru).` : '▶ Semua profil aktivitas sudah jalan.') + blockedNote);
+    toast((r.scheduled ? `▶ Play Aktivitas: ${r.scheduled} profil dituntaskan satu-satu, yang running di-close lalu diaktifkan kembali (Penjaga deteksi keluar Liked Songs -> Liked Songs -> shuffle+loop ON -> play sampai bunyi -> minimize, baru profil berikutnya).` : '▶ Tidak ada profil aktivitas yang bisa dituntaskan.') + blockedNote);
     setTimeout(refresh, 1500);
   } catch (e) { alert(e.message); }
 };
@@ -1753,6 +1754,7 @@ async function pollLiveStatus() {
       if (row) row.classList.toggle('play-problem', playProblem(p));
     }
     if (changed) renderStats();
+    renderSyncProgress();
   } catch (e) { /* server sibuk/mati: coba lagi 2 detik lagi */ }
   livePolling = false;
 }
@@ -2230,26 +2232,69 @@ $('#macroCancelBtn').onclick = async () => {
   } catch (err) { toastErr(err.message); }
   btn.disabled = false;
 };
+// Ringkasan Sinkron Makro di menu global: profil mana yang sedang
+// dikerjakan + berapa yang sudah, supaya tidak mencari-cari antrean.
+function renderSyncProgress() {
+  const el = document.getElementById('macroSyncProgress');
+  if (!el) return;
+  const rows = profiles
+    .map((p) => ({ p, s: p.macro && p.macro.queue && p.macro.queue.sync }))
+    .filter((x) => x.s && x.s.runId);
+  if (!rows.length) { el.style.display = 'none'; return; }
+  const runId = Math.max(...rows.map((x) => x.s.runId));
+  const run = rows.filter((x) => x.s.runId === runId);
+  const total = Math.max(...run.map((x) => x.s.total || run.length));
+  const done = run.filter((x) => x.s.state === 'done').length;
+  const failed = run.filter((x) => x.s.state === 'failed').length;
+  const cancelled = run.filter((x) => x.s.state === 'cancelled').length;
+  const running = run.find((x) => x.s.state === 'running');
+  const queued = run.filter((x) => x.s.state === 'queued').length;
+  const lastAt = Math.max(...run.map((x) => x.s.at || 0));
+  if (!running && !queued && Date.now() - lastAt > 60000) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.textContent = running
+    ? `🔄 Sinkron ${running.s.index}/${total} · sedang: ${running.p.name} · ✅ ${done} sudah${queued ? ` · ⏳ ${queued} antre` : ''}${failed ? ` · ⚠ ${failed} gagal` : ''}`
+    : queued
+      ? `🔄 Sinkron · ✅ ${done}/${total} sudah · ⏳ ${queued} antre${failed ? ` · ⚠ ${failed} gagal` : ''}`
+      : cancelled && !done
+        ? `⛔ Sinkron dibatalkan (${cancelled}/${total})`
+        : `✅ Sinkron selesai ${done}/${total}${failed ? ` · ⚠ ${failed} gagal` : ''}${cancelled ? ` · ⛔ ${cancelled} dibatalkan` : ''}`;
+}
 function macroInfo(p) {
   const rt = p.macro || {}, q = rt.queue || {};
+  const syncLine = (() => {
+    const s = q.sync;
+    if (!s || !s.runId) return '';
+    const lbl = {
+      queued: `⏳ Sinkron ${s.index}/${s.total} · antre`,
+      running: `🔍 Sinkron ${s.index}/${s.total} · sedang dikerjakan`,
+      done: `✅ Sinkron ${s.index}/${s.total} · sudah`,
+      failed: `⚠ Sinkron ${s.index}/${s.total} · gagal`,
+      cancelled: `⛔ Sinkron ${s.index}/${s.total} · dibatalkan`,
+    }[s.state];
+    if (!lbl) return '';
+    const color = s.state === 'running' ? 'var(--warn)' : s.state === 'done' ? 'var(--ok)'
+      : s.state === 'failed' ? 'var(--bad)' : 'var(--mut)';
+    return `<div style="font-size:11px;color:${color};font-weight:600">${lbl}</div>`;
+  })();
   const auditLine = (() => {
     const a = q.audit || {};
     const parts = [['auto-play', 'Play'], ['follow-like', 'Follow+Like'], ['shuffle', 'Shuffle'], ['penjaga', 'Penjaga']]
       .filter(([k]) => a[k]).map(([k, lbl]) => `${a[k].ok ? '✅' : '⚠'} ${lbl}`);
     return parts.length ? `<div style="font-size:11px;color:var(--mut)">🧾 Audit: ${parts.join(' · ')}</div>` : '';
   })();
-  if (rt.playStatus === 'failed') return '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>' + auditLine;
-  if (rt.playStatus === 'logged-out') return '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>' + auditLine;
+  if (rt.playStatus === 'failed') return syncLine + '<div style="font-size:11px;color:var(--bad)">⚠ gagal play</div>' + auditLine;
+  if (rt.playStatus === 'logged-out') return syncLine + '<div style="font-size:11px;color:var(--warn)">⚠ Spotify belum login</div>' + auditLine;
   if (q.busy || q.current || (q.queued && q.queued.length) || rt.playStatus === 'queued' || rt.playStatus === 'running' || rt.playStatus === 'retrying') {
     const what = q.current || (q.queued && q.queued[0]) || 'makro';
-    if (q.position) return `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>` + auditLine;
-    return `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>` + auditLine;
+    if (q.position) return syncLine + `<div style="font-size:11px;color:var(--warn)">⏳ Antre #${q.position} · cek satu-satu: ${esc(what)}…</div>` + auditLine;
+    return syncLine + `<div style="font-size:11px;color:var(--warn)">🔍 Mengecek: ${esc(what)}…</div>` + auditLine;
   }
   if (q.result && q.doneAt && Date.now() - q.doneAt < 8000) {
     const ok = !String(q.result).startsWith('gagal');
-    return `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>` + auditLine;
+    return syncLine + `<div data-macro-done-until="${q.doneAt + 8000}" style="font-size:11px;color:${ok ? 'var(--ok)' : 'var(--bad)'}">${ok ? '✅' : '⚠'} Makro ${esc(q.result)}</div>` + auditLine;
   }
-  return auditLine;
+  return syncLine + auditLine;
 }
 
 // Popup setting RAM Guard dari Aksi Massal: ON/OFF + mode + batas MB,
