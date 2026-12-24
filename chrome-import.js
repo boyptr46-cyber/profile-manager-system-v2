@@ -171,7 +171,6 @@ module.exports = function setupChromeImport({ app, load, save, PROFILES_DIR, nor
           name: meta.name || d,
           notes: `Import Chrome (${d})`,
           country,
-          macroFollowGlobal: true,
           requireProxy: true,
           connectionMode: '', // belum dipilih: Start menunggu pilihan Proxy/Direct user
           width: 1366,

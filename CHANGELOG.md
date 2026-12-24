@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-24
 
+### Semua makro dihapus (v87)
+- Semua yang berhubungan dengan makro dihapus dari aplikasi:
+  Audit Makro, Sinkron Makro, Batalkan Makro, Stop Paksa Makro,
+  Auto Play, Follow + Like list lagu, Shuffle + Looping, dan
+  Penjaga — tombol, dialog, endpoint, mesin, dan setting-nya.
+  Field makro lama di data profil/backup lama dibersihkan dan
+  diabaikan saat restore.
+- Fitur lain tetap: profil/proxy/fingerprint/timer/RAM guard,
+  badge login/play (baca saja dari tab yang sudah terbuka),
+  Save Aktivitas, dan Play Aktivitas (profil tersimpan
+  dituntaskan satu-satu: yang running di-close lalu diaktifkan
+  kembali, minimize, baru profil berikutnya).
+
+
 ### Stop Paksa Makro semua (v86)
 - Tombol baru **🛑 Stop Paksa Makro** di menu global, di samping
   ⛔ Batalkan Makro. Bedanya: Batalkan mengosongkan antre dan
