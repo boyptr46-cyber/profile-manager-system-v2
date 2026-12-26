@@ -625,7 +625,7 @@
           <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="http"> HTTP</label>
           <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="socks5"> SOCKS5</label>
           <label style="flex-direction:row;align-items:center;gap:5px;color:var(--txt)"><input type="radio" name="pxProtoUi" value="auto" checked> Otomatis</label>
-          <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxAutoSave" checked> 💾 Simpan otomatis ke daftar setelah Cek ms</label>
+          <label style="flex-direction:row;align-items:center;gap:6px;color:var(--txt)"><input type="checkbox" id="pxAutoSave" checked> 💾 Simpan otomatis ke daftar setelah Cek proxy</label>
         </div>
       </div>
     </details>
@@ -2481,16 +2481,14 @@ function renderPxRows() {
       ? `<span class="ok">✅ ${ok.length} berhasil</span><span class="${checked.length - ok.length ? 'bad' : 'avg'}">❌ ${checked.length - ok.length} gagal</span>`
         + (ok.length ? `<span class="avg">rata-rata ${avg} ms (protokol terpakai ⚡)</span>` : '')
         + ((ispCount || dcCount) ? `<span class="avg">ISP ${ispCount} • DC ${dcCount}</span>` : '')
-      : `<span class="avg">${pxRows.length} proxy baru ditempel — ceklis yang mau dipakai, lalu Cek ms / ${pxMode === 'pool' ? 'Simpan' : 'Terapkan'}</span>`)
+      : `<span class="avg">${pxRows.length} proxy baru ditempel — ceklis yang mau dipakai, lalu ${pxMode === 'pool' ? '🔍 Cek proxy → 💾 Save' : 'Cek ms / Terapkan'}</span>`)
     + (pxDupCount ? `<span class="avg">♻ ${pxDupCount} duplikat dilewati</span>` : '')
     + (pxCheckNote ? `<span class="bad">${esc(pxCheckNote)}</span>` : '')
     + `</div>`
     + `<div class="px-tools"><span class="px-count">Proxy baru dipilih ${selCount} dari ${pxRows.length}</span>`
     + `<button type="button" class="sec px-tool" data-pxtool="all">Semua</button>`
     + `<button type="button" class="sec px-tool" data-pxtool="none">Kosongkan</button>`
-    + `<button type="button" class="sec px-tool" data-pxtool="ok"${checked.length ? '' : ' disabled'}>Hanya yang berhasil</button>`
-    + `<button type="button" class="sec px-tool" data-pxtool="isp"${ispCount ? '' : ' disabled'}>🏠 Hanya ISP (${ispCount})</button>`
-    + `<button type="button" class="sec px-tool" data-pxtool="dc"${dcCount ? '' : ' disabled'}>🖥 Hanya DC (${dcCount})</button></div>`
+    + `<button type="button" class="sec px-tool" data-pxtool="ok"${checked.length ? '' : ' disabled'}>Hanya yang berhasil</button></div>`
     + `<div class="px-list">${rows}</div>`
     + `<div class="px-assign">${esc(pxAssignPreview())}</div>`;
   box.querySelectorAll('[data-pxsel]').forEach((cb) => cb.onchange = () => {
@@ -2501,10 +2499,7 @@ function renderPxRows() {
     const mode = b.dataset.pxtool;
     pxRows.forEach((r) => {
       if (!r.parsed) return;
-      const t = (r.result && r.result.ipType) || '';
       r.selected = mode === 'all' ? true : mode === 'none' ? false
-        : mode === 'isp' ? (t === 'ISP' || t === 'MOBILE')
-        : mode === 'dc' ? t === 'DC'
         : !!(r.result && r.result.ok);
       pxSelManual.add(r.key);
     });
@@ -2584,7 +2579,8 @@ function openProxyDlg(mode = 'assign', ids) {
   $('#pxPasteWrap').style.display = ''; $('#pxPasteWrap').open = pool;
   $('#pxAssignRow').style.display = pool ? 'none' : 'flex'; $('#pxPool').style.display = '';
   pxCheckBtns().forEach((b) => b.style.display = '');
-  pxBtns('ok').forEach((b) => b.textContent = pool ? '💾 Simpan proxy baru' : 'Terapkan');
+  pxBtns('ok').forEach((b) => b.textContent = pool ? '💾 Save' : 'Terapkan');
+  pxBtns('check').forEach((b) => b.textContent = pool ? '🔍 Cek proxy' : '🔍 Cek ms');
   pxBtns('cancel').forEach((b) => b.textContent = pool ? 'Tutup' : 'Batal');
   $('#dlgProxy').showModal();
   pxPoolRefresh().then(() => { if (pool) pxAutoCheckPool(); });
@@ -2806,14 +2802,11 @@ function renderPxPool() {
     const gUsed = byGroupAll(g).filter((r) => r.usedCount && !r.dead).length;
     const gFree = byGroupAll(g).filter((r) => !r.usedCount && !r.dead).length;
     return `<div class="pool-grp"><div class="pool-grp-hdr"><span>${g === 'Belum dicek' ? '❔' : g === 'ISP' ? '🏠' : '🖥'} ${g} (${byGroup(g).length}${byGroup(g).length !== byGroupAll(g).length ? '/' + byGroupAll(g).length : ''}) · 🟢 ${gFree} belum dipakai · 🟠 ${gUsed} dipakai${gDead ? ` · 🔴 ${gDead} mati` : ''}</span>`
-      + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button>`
-      + `<button type="button" class="sec px-tool" data-poolclear="${g}">Hapus grup</button></div>`
+      + `<button type="button" class="sec px-tool" data-poolpick="${g}">Pilih semua ${g}</button></div>`
       + `<div class="pool-list">${rows}</div></div>`;
   }).join('');
   box.innerHTML =
     `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
-    + `<button type="button" class="sec px-tool" data-poolpick="ISP"${byGroupAll('ISP').length ? '' : ' disabled'}>🏠 Pilih semua ISP</button>`
-    + `<button type="button" class="sec px-tool" data-poolpick="DC"${byGroupAll('DC').length ? '' : ' disabled'}>🖥 Pilih semua DC</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && !r.dead && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${q ? ' (sesuai pencarian)' : ''}">🟢 Pilih yang belum dipakai</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
     + (deadCount ? `<button type="button" class="sec px-tool" data-pooldead="1" style="color:var(--bad,#e5484d);font-weight:700">🗑 Buang proxy mati (${deadCount})</button>` : '')
@@ -2822,10 +2815,10 @@ function renderPxPool() {
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${pxTargetIds.length} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
+        ? `<div class="pool-note">Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} tersembunyi pencarian)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
-        : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
+        : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah → 🔍 Cek proxy → 💾 Save, lalu ceklis dari daftar ini.</div>`);
   const qEl = box.querySelector('#pxPoolQ');
   if (qEl) qEl.oninput = () => { pxPoolFilter.q = qEl.value.trim().toLowerCase(); const pos = qEl.selectionStart; renderPxPool(); const nq = box.querySelector('#pxPoolQ'); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } };
   box.querySelectorAll('[data-poolsel]').forEach((cb) => cb.onchange = () => {
@@ -2862,11 +2855,6 @@ function renderPxPool() {
     if (!await askConfirm(`Hapus ${ids.length} proxy terpilih dari daftar tersimpan?\nProfil yang sudah memakai proxy itu tidak berubah.`)) return;
     await api('/api/proxy/pool/delete', 'POST', { ids }); pxPoolRefresh();
   };
-  box.querySelectorAll('[data-poolclear]').forEach((b) => b.onclick = async () => {
-    const g = b.dataset.poolclear;
-    if (!await askConfirm(`Hapus semua proxy grup ${g} dari daftar tersimpan?\nProfil yang sudah memakai proxy itu tidak berubah.`)) return;
-    await api('/api/proxy/pool/delete', 'POST', { group: g }); pxPoolRefresh();
-  });
 }
 async function pxPoolSaveRows(rows, silent) {
   const r = await api('/api/proxy/pool', 'POST', {

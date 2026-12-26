@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Dialog Daftar Proxy lebih simpel, alur Cek → Save → pilih (v96)
+- Tombol dialog Daftar Proxy dikurangi biar tidak membingungkan:
+  tombol duplikat "Pilih semua ISP/DC" di header dan "Hapus grup"
+  per grup dihapus, begitu juga "Hanya ISP/DC" di toolbar proxy
+  baru ditempel. Yang tetap ada: Pilih yang belum dipakai,
+  Kosongkan, Buang proxy mati, Hapus terpilih, Pilih semua per
+  grup, hapus per baris (✕), Semua / Kosongkan / Hanya yang
+  berhasil.
+- Alur daftar proxy dibuat terbaca berurutan: tempel proxy baru →
+  tombol atas 🔍 Cek proxy → 💾 Save ke daftar tersimpan → ceklis/
+  pilih dari daftar yang sudah terscan. Catatan di atas daftar
+  dipersingkat satu baris: terpilih · belum dipakai · dipakai ·
+  mati.
+- Proxy profil yang mati tetap auto-scan daftar proxy tersimpan
+  yang sudah terscan untuk pengganti hidup negara & tipe sama
+  bila ada, tidak pernah Direct. Setting dan data tidak berubah.
+
 ### Perbaikan audit tombol + Makro Play menunggu elemen (v95)
 - Tombol Set Zoom, Set URL, dan RAM Guard massal yang sebelumnya
   mati kini hidup dengan dialognya; RAM Guard bisa disetel per
