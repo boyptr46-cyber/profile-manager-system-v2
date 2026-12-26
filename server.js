@@ -1,3 +1,21 @@
+// ---------- Penangkap error terakhir (v94) ----------
+// Promise yang lolos tanpa catch atau exception di jalur jarang tidak boleh
+// mematikan server diam-diam: catat dengan jejak waktu dan stack, server
+// tetap jalan. Error fatal yang berulang tetap tercatat satu per satu
+// (tidak ditelan), tapi dibatasi lajunya supaya log tidak banjir.
+let lastGlobalErrorAt = 0;
+let suppressedGlobalErrors = 0;
+function logGlobalError(kind, err) {
+  const now = Date.now();
+  if (now - lastGlobalErrorAt < 1000) { suppressedGlobalErrors++; return; }
+  lastGlobalErrorAt = now;
+  const extra = suppressedGlobalErrors ? ` (+${suppressedGlobalErrors} error serupa dalam 1 detik terakhir)` : '';
+  suppressedGlobalErrors = 0;
+  console.error(`[${new Date(now).toISOString()}] ${kind}${extra}:`, (err && err.stack) || err);
+}
+process.on('unhandledRejection', (reason) => logGlobalError('unhandledRejection', reason));
+process.on('uncaughtException', (err) => logGlobalError('uncaughtException', err));
+
 const express = require('express');
 const { chromium, request } = require('playwright');
 const fs = require('fs');

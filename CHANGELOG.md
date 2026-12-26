@@ -3,6 +3,19 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-26
+
+### Perbaikan hasil audit error (v94)
+- `package-lock.json` disinkronkan dengan `package.json`
+  (nama `profile-manager-v2`, versi `2.0.0`) supaya `npm ci`
+  tidak menolak karena nama/versi tidak cocok.
+- Syarat Node dinyatakan jelas: `engines: node >=20` di
+  `package.json`, jadi Node lama gagal dengan pesan yang jelas.
+- Server punya penangkap error terakhir
+  (`unhandledRejection`/`uncaughtException`): error di jalur
+  jarang dicatat ke log dengan waktu dan stack, server tidak
+  mati diam-diam, dan error berulang tetap tercatat.
+
 ## 2026-12-24
 
 ### Tombol Play jalan lagi (v93)
