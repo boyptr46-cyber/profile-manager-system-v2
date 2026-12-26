@@ -168,18 +168,18 @@
     .edlg-nav button { padding:8px 10px; font-size:12.5px; }
   }
   /* Hasil cek proxy massal: satu baris rapi per proxy */
-  #dlgProxy { width:min(1100px,96vw); max-width:96vw; padding:0; overflow:hidden; }
+  #dlgProxy { width:min(900px,94vw); max-width:94vw; max-height:94vh; padding:0; overflow:hidden; }
   #pxForm { display:flex; flex-direction:column; max-height:92vh; }
-  .px-hdr { flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 18px; background:var(--bg2); border-bottom:1px solid var(--line); }
+  .px-hdr { flex:none; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 14px; background:var(--bg2); border-bottom:1px solid var(--line); }
   #pxTitle { font-weight:600; font-size:15px; }
   .px-acts { display:flex; gap:6px; align-items:center; }
   .px-acts button { padding:6px 12px; }
-  .px-body { overflow-y:auto; padding:11px 14px; display:grid; grid-template-columns:1fr 1fr; gap:8px 11px; align-content:start; scrollbar-width:thin; }
+  .px-body { overflow-y:auto; padding:8px 10px; display:grid; grid-template-columns:1fr 1fr; gap:6px 9px; align-content:start; scrollbar-width:thin; }
   #pxResults { grid-column:1/-1; font-size:12px; }
   #pxResults:empty { display:none; }
   .px-sum { display:flex; gap:6px 14px; flex-wrap:wrap; align-items:center; font-weight:600; color:var(--txt); padding:2px 2px 7px; font-variant-numeric:tabular-nums; }
   .px-sum .ok { color:var(--ok); } .px-sum .bad { color:var(--bad); } .px-sum .avg { color:var(--mut); font-weight:500; }
-  .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:240px; scrollbar-width:thin; background:var(--bg); }
+  .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:170px; scrollbar-width:thin; background:var(--bg); }
   .px-row { display:grid; grid-template-columns:18px 20px 34px 128px 140px 62px 46px minmax(0,1fr); cursor:pointer; font-weight:400; color:var(--txt); gap:8px; align-items:center; padding:5px 10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .px-row input[type=checkbox] { margin:0; cursor:pointer; }
   .px-row.px-off { opacity:.5; }
@@ -202,15 +202,15 @@
   .px-assign { color:var(--mut); font-size:11px; padding:6px 2px 0; line-height:1.5; }
   .px-msg { color:var(--mut); padding:2px; }
   /* Daftar proxy tersimpan (pool lokal): grup ISP / DC / Belum dicek */
-  #pxPool { grid-column:1/-1; font-size:12px; border:1px solid var(--line); border-radius:9px; padding:9px 11px; background:var(--bg); }
+  #pxPool { grid-column:1/-1; font-size:11.5px; border:1px solid var(--line); border-radius:9px; padding:7px 9px; background:var(--bg); }
   .pool-hdr { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   .pool-hdr b { margin-right:auto; font-size:12.5px; }
-  .pool-note { color:var(--mut); font-size:11px; margin:5px 0 7px; line-height:1.45; }
-  .pool-grp { margin-top:7px; }
+  .pool-note { color:var(--mut); font-size:11px; margin:4px 0 5px; line-height:1.35; }
+  .pool-grp { margin-top:5px; }
   .pool-grp-hdr { display:flex; gap:6px; align-items:center; font-weight:600; color:var(--mut); font-size:11.5px; padding:2px 0; }
   .pool-grp-hdr .px-tool { margin-left:auto; }
-  .pool-list { max-height:220px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
-  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) minmax(130px,auto) 58px 26px; cursor:pointer; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pool-list { max-height:150px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
+  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) minmax(130px,auto) 58px 26px; cursor:pointer; gap:7px; align-items:center; padding:2.5px 7px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pool-use { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
   .pool-use.free { color:var(--ok); }
   .pool-use.used { color:#f59e0b; }
@@ -223,15 +223,15 @@
   .pool-row .px-host { font-family:Consolas,monospace; font-size:11.5px; color:var(--mut); overflow:hidden; text-overflow:ellipsis; }
   .pool-del { padding:1px 6px; font-size:11px; }
   .pool-filter { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:2px 0 4px; }
-  .pool-filter input[type=search] { flex:1 1 150px; min-width:120px; padding:5px 9px; font-size:12px; }
-  .pool-filter select { padding:5px 7px; font-size:12px; }
+  .pool-filter select { flex:1 1 220px; max-width:340px; padding:6px 8px; font-size:12.5px; }
   .pool-cc-counts { color:var(--mut); font-size:11px; margin:2px 0 4px; }
   .pool-row input[type=checkbox] { margin:0; cursor:pointer; }
   .pool-row.px-off { opacity:.55; }
   .pool-row:hover { background:var(--hover); }
-  #pxPasteWrap { grid-column:1/-1; border:1px solid var(--line); border-radius:9px; padding:9px 11px; background:var(--bg); }
+  #pxPasteWrap { grid-column:1/-1; border:1px solid var(--line); border-radius:9px; padding:7px 9px; background:var(--bg); }
   #pxPasteWrap summary { cursor:pointer; font-weight:600; font-size:12.5px; }
-  #pxPasteWrap .px-paste-body { display:grid; gap:10px; margin-top:10px; }
+  #pxPasteWrap .px-paste-body { display:grid; gap:6px; margin-top:6px; }
+  #pxText { height:72px; }
   #pxStatus { flex:none; display:none; padding:8px 18px; font-size:12.5px; font-weight:600; background:var(--bg2); border-bottom:1px solid var(--line); white-space:pre-line; }
   #pxStatus.err { color:var(--bad,#e5484d); }
   #pxStatus.ok { color:var(--ok); }
@@ -2569,7 +2569,7 @@ function openProxyDlg(mode = 'assign', ids) {
   $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${pxTargetIds.length} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
   $('#pxMatchCountry').checked = true;
-  pxRows = []; pxPoolRows = []; pxSelManual.clear(); pxPoolFilter.q = ''; $('#pxResults').innerHTML = ''; pxStatus('');
+  pxRows = []; pxPoolRows = []; pxSelManual.clear(); pxPoolFilter.cc = ''; $('#pxResults').innerHTML = ''; pxStatus('');
   const profCountries = [...new Set(pxTargetProfiles().map(profileCountry))];
   $('#pxMatchHint').textContent = pool ? '' : `Profil terpilih: ${profCountries.map((c) => c || 'negara ?').join(', ')} — ON = hanya proxy negara yang sama yang dipasang.`;
   $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
@@ -2710,7 +2710,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
 // ceklis proxy yang mau dipakai, lalu Terapkan. Baris lengkap (termasuk
 // password) hanya ada di memori, tidak pernah ditampilkan di layar.
 let pxPoolItems = [];  // metadata daftar dari server (tanpa password)
-let pxPoolFilter = { q: '' };
+let pxPoolFilter = { cc: '' };  // filter negara daftar proxy ('' = semua negara)
 let pxPoolError = '';
 async function pxPoolRefresh() {
   const prevSel = new Map(pxPoolRows.map((r) => [r.poolId, r.selected]));
@@ -2771,8 +2771,15 @@ function renderPxPool() {
   const box = $('#pxPool');
   if (!box) return;
   const groups = ['ISP', 'DC', 'Belum dicek'];
-  const q = pxPoolFilter.q;
-  const matchPool = (r) => !q || ((r.parsed.host + ':' + r.parsed.port + ' ' + ((r.result && r.result.country) || '') + ' ' + countryName(normCountry((r.result && r.result.country) || '')) + ' ' + r.group + ' ' + (r.usedBy || []).join(' ')).toLowerCase().includes(q));
+  // Filter per negara lewat dropdown (klik pilih, tanpa mengetik):
+  // opsi hanya negara yang benar-benar ada di daftar tersimpan.
+  const rowCc = (r) => normCountry((r.result && r.result.country) || '');
+  const ccCounts = new Map();
+  for (const r of pxPoolRows) { const c = rowCc(r); if (c) ccCounts.set(c, (ccCounts.get(c) || 0) + 1); }
+  if (pxPoolFilter.cc && !ccCounts.has(pxPoolFilter.cc)) pxPoolFilter.cc = '';
+  const cc = pxPoolFilter.cc;
+  const matchPool = (r) => !cc || rowCc(r) === cc;
+  const ccOptions = [...ccCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const byGroupAll = (g) => pxPoolRows.filter((r) => r.group === g);
   const byGroup = (g) => byGroupAll(g).filter(matchPool);
   const selCount = pxPoolRows.filter((r) => r.selected).length;
@@ -2807,20 +2814,20 @@ function renderPxPool() {
   }).join('');
   box.innerHTML =
     `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
-    + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && !r.dead && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${q ? ' (sesuai pencarian)' : ''}">🟢 Pilih yang belum dipakai</button>`
+    + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && !r.dead && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${cc ? ' di negara terpilih' : ''}">🟢 Pilih belum dipakai</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
-    + (deadCount ? `<button type="button" class="sec px-tool" data-pooldead="1" style="color:var(--bad,#e5484d);font-weight:700">🗑 Buang proxy mati (${deadCount})</button>` : '')
+    + (deadCount ? `<button type="button" class="sec px-tool" data-pooldead="1" style="color:var(--bad,#e5484d);font-weight:700">🗑 Buang mati (${deadCount})</button>` : '')
     + (pxMode === 'pool' && selCount ? `<button type="button" class="sec px-tool" data-pooldelsel="1">🗑 Hapus terpilih (${selCount})</button>` : '')
     + `</div>`
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} tersembunyi pencarian)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}</div>`
-          + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
-          + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
+        ? `<div class="pool-note">Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} di negara lain)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}</div>`
+          + `<div class="pool-filter"><select id="pxPoolCc" title="Pilih negara"><option value="">🌍 Semua negara (${pxPoolRows.length})</option>${ccOptions.map(([c, n]) => `<option value="${esc(c)}"${c === cc ? ' selected' : ''}>${flag(c)} ${esc(c)} ${esc(countryName(c))} (${n})</option>`).join('')}</select></div>`
+          + (grpHtml || '<div class="pool-note">Tidak ada proxy di negara ini.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah → 🔍 Cek proxy → 💾 Save, lalu ceklis dari daftar ini.</div>`);
-  const qEl = box.querySelector('#pxPoolQ');
-  if (qEl) qEl.oninput = () => { pxPoolFilter.q = qEl.value.trim().toLowerCase(); const pos = qEl.selectionStart; renderPxPool(); const nq = box.querySelector('#pxPoolQ'); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } };
+  const ccEl = box.querySelector('#pxPoolCc');
+  if (ccEl) ccEl.onchange = () => { pxPoolFilter.cc = ccEl.value; renderPxPool(); };
   box.querySelectorAll('[data-poolsel]').forEach((cb) => cb.onchange = () => {
     const r = pxPoolRows.find((x) => x.poolId === cb.dataset.poolsel);
     if (r) { r.selected = cb.checked; pxSelManual.add(r.key); }

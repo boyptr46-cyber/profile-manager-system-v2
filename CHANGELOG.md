@@ -5,6 +5,21 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Pilihan negara di Daftar Proxy (v98)
+- Kotak ketik "Cari host / negara" di dialog Daftar Proxy diganti
+  dropdown pilihan negara: tinggal klik, tidak mengetik pakai
+  keyboard. Opsi berisi 🌍 Semua negara + negara yang ada di
+  daftar tersimpan (bendera, kode, nama, jumlah proxy), urut
+  jumlah terbanyak.
+- Memilih negara memfilter daftar ke negara itu saja (grup
+  ISP/DC tetap tampil); Semua negara menampilkan semua lagi.
+  Tombol Pilih yang belum dipakai mengikuti negara terpilih,
+  dan filter otomatis kembali ke Semua negara bila negara
+  terpilih sudah tidak ada di daftar.
+- Dialog Daftar Proxy dikecilkan lagi (maks 900px / 94% lebar
+  layar, bukan 1100px) dan dibuat ringkas supaya muat 1 layar
+  tanpa scroll ke bawah; tombol header daftar tetap satu baris.
+
 ### Dialog Daftar Proxy dilebarkan (v97)
 - Dialog proxy dibuat melebar (maks 1100px / 96% lebar layar)
   supaya tombol header daftar proxy muat satu baris dan baris
