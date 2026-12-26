@@ -382,6 +382,7 @@
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroPlayBtn" title="Makro global semua profil: ON cuma klik Play Button Spotify sekali per profil, tidak looping, tidak perintah lain">🎵 Makro Play: OFF</button>
+      <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
       <button class="sec" id="macroPlayDisableBtn" title="Disable makro paksa: langsung terapkan dan simpan, attempt yang menunggu batal">🛑 Disable Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
@@ -641,7 +642,7 @@ const $ = (s) => document.querySelector(s);
 async function api(url, method = 'GET', body, timeoutMs, _retried) {
   let r;
   try {
-    r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined });
+    r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs || 30000) });
   } catch (e) {
     throw new Error(e && e.name === 'TimeoutError' ? 'Permintaan timeout (server/internet lambat), coba lagi' : (e.message || e));
   }
@@ -1670,6 +1671,23 @@ $('#macroPlayBtn').onclick = async () => {
     setTimeout(refresh, 1200);
   } catch (e) { alert(e.message); }
 };
+let playRetryEnabled = false;
+function renderPlayRetry() {
+  const b = $('#playRetryBtn');
+  if (b) b.textContent = `🔁 Play ulang paused: ${playRetryEnabled ? 'ON' : 'OFF'}`;
+}
+async function loadPlayRetry() {
+  try { const r = await api('/api/play-retry'); playRetryEnabled = !!r.enabled; renderPlayRetry(); } catch (e) {}
+}
+$('#playRetryBtn').onclick = async () => {
+  try {
+    const next = !playRetryEnabled;
+    const r = await api('/api/play-retry', 'POST', { enabled: next });
+    playRetryEnabled = !!r.enabled; renderPlayRetry();
+    toast(next ? '🔁 Play ulang paused ON: cek sekarang, lalu tiap 15 menit. Yang playing tidak disentuh.' : '🔁 Play ulang paused OFF dan tersimpan.');
+    setTimeout(refresh, 1200);
+  } catch (e) { alert(e.message); }
+};
 $('#macroPlayDisableBtn').onclick = async () => {
   try {
     const r = await api('/api/macro-play/disable', 'POST');
@@ -1680,9 +1698,10 @@ $('#macroPlayDisableBtn').onclick = async () => {
 };
 async function refresh(opts) {
   if (opts && opts.browsers) await loadBrowsers();
-  profiles = await api('/api/profiles');
+  profiles = await api('/api/profiles', 'GET', null, 20000);
   loadActivity();
   loadMacroPlay();
+  loadPlayRetry();
   loadTimerMode();
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   renderDashboard();
@@ -1713,7 +1732,7 @@ function updateAutoRefreshInfo() {
 function uiBusy() {
   if (document.querySelector('dialog[open]')) return true;
   const a = document.activeElement;
-  return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|button)$/.test(a.type || ''));
+  return !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !/^(checkbox|radio|button)$/.test(a.type || ''));
 }
 async function saveAutoRefresh(prev) {
   try {
@@ -1866,18 +1885,30 @@ setInterval(async () => {
 // ceklis pilihan tidak keganggu. Tetap jalan walau Auto refresh OFF
 // atau tab dashboard tidak fokus (interval browser melambat sendiri
 // di tab latar, dan langsung sinkron lagi saat tab terlihat).
-let livePolling = false;
+let livePolling = false; let liveDataVersion = null;
 async function pollLiveStatus() {
   if (livePolling || !profiles.length) return;
   livePolling = true;
   try {
-    const rows = await api('/api/live-status');
+    const ver = await api('/api/live-version', 'GET', null, 8000).catch(() => null);
+    if (ver && ver.version) {
+      if (liveDataVersion && ver.version !== liveDataVersion) {
+        if (!document.querySelector('dialog[open]') && !uiBusy()) {
+          liveDataVersion = ver.version;
+          await refresh();
+          return;
+        }
+        // dialog/input aktif: jangan tandai sudah dilihat, coba lagi poll berikut
+      } else liveDataVersion = ver.version;
+    }
+    const rows = await api('/api/live-status', 'GET', null, 8000);
     let changed = false, launchingChanged = false;
+    if (rows.length !== profiles.length || rows.some((r) => !profiles.some((p) => p.id === r.id))) launchingChanged = true;
     for (const r of rows) {
       const p = profiles.find((x) => x.id === r.id);
       if (!p) continue;
-      const before = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
-      const launchingBefore = !!p.launching;
+      const before = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay, p.name, p.country, p.lastKill, p.proxyHealth]);
+      const launchingBefore = !!p.launching; const runningBefore = !!p.running; const nameBefore = p.name;
       p.running = r.running; p.manualLogin = r.manualLogin;
       if (r.launching !== undefined) p.launching = r.launching;
       if (r.timer !== undefined) p.timer = r.timer;
@@ -1888,10 +1919,13 @@ async function pollLiveStatus() {
       if (r.lastKill !== undefined) p.lastKill = r.lastKill;
       if (r.proxyHealth !== undefined) p.proxyHealth = r.proxyHealth;
       if (r.macroPlay !== undefined) p.macroPlay = r.macroPlay;
-      const after = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
+      if (r.name !== undefined) p.name = r.name;
+      if (r.country !== undefined) p.country = r.country;
+      const after = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay, p.name, p.country, p.lastKill, p.proxyHealth]);
       if (before === after) continue;
       changed = true;
-      if (!!p.launching !== launchingBefore) launchingChanged = true;
+      if (!!p.launching !== launchingBefore || !!p.running !== runningBefore) launchingChanged = true;
+      if (p.name !== nameBefore) launchingChanged = true;
       const timerEl = document.getElementById('timer-' + p.id);
       if (timerEl) timerEl.innerHTML = timerInfo(p);
       const badges = document.getElementById('badges-' + p.id);
@@ -1904,7 +1938,7 @@ async function pollLiveStatus() {
     if (launchingChanged) renderDashboard();
     else if (changed) renderStats();
   } catch (e) { /* server sibuk/mati: coba lagi 2 detik lagi */ }
-  livePolling = false;
+  finally { livePolling = false; }
 }
 setInterval(pollLiveStatus, 2000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLiveStatus(); });

@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Play ulang khusus paused (v100)
+- Tombol baru di menu global: 🔁 Play ulang paused ON/OFF,
+  bawaan OFF.
+- ON: langsung cek sekali, lalu tiap 15 menit profil aktif yang
+  Spotify-nya paused diklik Play sekali. Yang playing tidak
+  disentuh sama sekali — label tombol menentukan klik, masih
+  Play berarti klik, Pause berarti jangan klik.
+- Shuffle/looping tidak diubah. Profil tanpa proxy tetap
+  terblokir wajib proxy. Makro Play tetap seperti sekarang.
+- Dashboard berubah sendiri tanpa refresh manual: perubahan
+  nama/status/setting langsung tampil (penanda versi data +
+  polling live diperbaiki, status launching ikut terkirim,
+  request polling ada timeout anti-macat).
+
 ### Sub menu Aksi Massal freeze saat scroll (v99)
 - Bar sub menu (Aksi Massal) sekarang benar-benar menempel
   (freeze/sticky) tepat di bawah menu global saat dashboard

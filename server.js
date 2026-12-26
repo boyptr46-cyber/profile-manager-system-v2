@@ -577,6 +577,10 @@ const normTimerGlobal = (v) => {
 // pembukaan profil / per penyalaan ON), tidak looping, tidak ada
 // perintah lain. OFF/Disable paksa tersimpan di settings.json.
 const normMacroPlay = (v) => ({ enabled: !!(v && v.enabled === true) });
+// Play ulang paused (v100): bawaan OFF. ON = tiap 15 menit profil
+// aktif yang Spotify-nya paused diklik Play sekali; yang playing
+// tidak disentuh (label tombol menentukan klik). Bukan makro lama.
+const normPlayRetry = (v) => ({ enabled: !!(v && v.enabled === true) });
 const normActivity = (a) => {
   if (!a || !Array.isArray(a.ids)) return null;
   const ids = [...new Set(a.ids.filter((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))].slice(0, 500);
@@ -585,10 +589,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), macroPlay: normMacroPlay(j.macroPlay) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), macroPlay: normMacroPlay(j.macroPlay), playRetry: normPlayRetry(j.playRetry) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, macroPlay: normMacroPlay(null) };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, macroPlay: normMacroPlay(null), playRetry: normPlayRetry(null) };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -602,6 +606,7 @@ function saveSettings(st) {
     activity: st && 'activity' in st ? normActivity(st.activity) : cur.activity,
     timerGlobal: st && 'timerGlobal' in st ? normTimerGlobal(st.timerGlobal) : cur.timerGlobal,
     macroPlay: st && 'macroPlay' in st ? normMacroPlay(st.macroPlay) : cur.macroPlay,
+    playRetry: st && 'playRetry' in st ? normPlayRetry(st.playRetry) : cur.playRetry,
   };
   if (!next.timerGlobal) delete next.timerGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
@@ -2698,6 +2703,58 @@ function disableMacroPlay(force) {
   return saved.macroPlay;
 }
 
+// ---------- Play ulang khusus paused (v100) ----------
+// Tiap 15 menit (dan sekali saat di-ON-kan): profil aktif yang
+// Spotify-nya terbaca paused diklik Play SEKALI. Yang playing tidak
+// disentuh sama sekali: klik memakai clickSpotifyPlayOnce yang
+// label tombolnya menentukan — masih Play berarti klik, Pause
+// berarti jangan klik. Shuffle/looping tidak diubah. Profil yang
+// terblokir wajib proxy dilewati (tidak pernah Direct). Attempt
+// Makro Play yang lagi jalan tidak diganggu (anti klik dobel).
+const PLAY_RETRY_INTERVAL_MS = 15 * 60 * 1000;
+let playRetryBusy = false;
+async function playRetryTick() {
+  if (playRetryBusy) return { checked: 0, clicked: 0, skipped: 0 };
+  if (!loadSettings().playRetry.enabled) return { checked: 0, clicked: 0, skipped: 0 };
+  playRetryBusy = true;
+  let clicked = 0, skipped = 0;
+  try {
+    const profiles = load();
+    const ids = [...running.keys()].filter((id) => {
+      const rt = playRuntime.get(id);
+      return rt && rt.spotify && rt.spotify.state === 'paused';
+    });
+    let idx = 0;
+    const worker = async () => {
+      while (idx < ids.length) {
+        const id = ids[idx++];
+        if (!loadSettings().playRetry.enabled) return;
+        if (macroPlayInFlight.has(id)) { skipped++; continue; }
+        const prof = profiles.find((x) => x.id === id);
+        if (!prof || proxyGuardBlocked(prof)) { skipped++; continue; }
+        const ctx = running.get(id);
+        if (!ctx) { skipped++; continue; }
+        const page = ctx.pages().find((pg) => !pg.isClosed() && SPOTIFY_URL_RE.test(pg.url() || ''));
+        if (!page) { skipped++; continue; }
+        macroPlayInFlight.add(id);
+        try {
+          const res = await clickSpotifyPlayOnce(page, () => !loadSettings().playRetry.enabled);
+          if (res && res.clicked) {
+            clicked++;
+            await macroPlaySleep(3000);
+            const after = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
+            notePlayState(id, 'spotify', after.adPlaying ? 'ad' : after.evidencePlaying ? 'playing' : after.paused ? 'paused' : 'unknown');
+          } else skipped++;
+        } catch (e) { skipped++; }
+        finally { macroPlayInFlight.delete(id); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker));
+    return { checked: ids.length, clicked, skipped };
+  } finally { playRetryBusy = false; }
+}
+setInterval(() => playRetryTick().catch((e) => console.error('[play-ulang]', e.message)), PLAY_RETRY_INTERVAL_MS);
+
 // ---------- Random fingerprint generator ----------
 const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -3174,7 +3231,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 99;
+const SERVER_VERSION = 100;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3354,6 +3411,16 @@ app.post('/api/macro-play', (req, res) => {
 });
 app.post('/api/macro-play/disable', (req, res) => {
   res.json({ ...disableMacroPlay(true), applied: running.size, forced: true });
+});
+// Play ulang khusus paused ON/OFF (bawaan OFF). ON langsung cek
+// sekali, lalu tiap 15 menit; yang playing tidak disentuh.
+app.get('/api/play-retry', (req, res) => res.json(loadSettings().playRetry));
+app.post('/api/play-retry', (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  const saved = saveSettings({ playRetry: { enabled } });
+  if (enabled) playRetryTick().catch((e) => console.error('[play-ulang]', e.message));
+  res.json({ ...saved.playRetry });
 });
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
@@ -4023,12 +4090,27 @@ app.get('/api/profiles', (req, res) => res.json(load().map(withStatus)));
 // hanya field yang berubah sendiri (play/login/berjalan), tanpa
 // cookieCount/fingerprint dll. Dashboard poll ini tiap 2 detik dan
 // memperbarui badge baris in-place (scroll/dialog/ceklis tidak keganggu).
+// Penanda versi data dashboard (v100): hash isi profiles+settings.
+// Berubah bila ada perubahan apa pun (nama, status tersimpan,
+// setting), jadi dashboard bisa render ulang sendiri tanpa
+// refresh manual seperti Chrome.
+app.get('/api/live-version', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const h = crypto.createHash('sha1');
+  for (const f of [DB_FILE, SETTINGS_FILE]) {
+    try { h.update(fs.readFileSync(f)); } catch (e) {}
+    h.update('|');
+  }
+  res.json({ version: h.digest('hex') });
+});
 app.get('/api/live-status', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(load().map((p) => {
     return {
       id: p.id,
       running: running.has(p.id),
+      launching: launchingProfiles.has(p.id),
+      name: p.name, country: p.country || '',
       manualLogin: manualRunning.has(p.id),
       timer: timers.get(p.id) ? { ...timers.get(p.id), loopDone: timerLoopDoneOf(p.id) } : null,
       startedAt: (running.get(p.id)?.startedAt || manualRunning.get(p.id)?.startedAt || null),
@@ -5922,6 +6004,7 @@ app.post('/api/backup', express.json({ limit: '200mb' }), async (req, res) => {
     if (normActivity(b.settings.activity)) patch.activity = normActivity(b.settings.activity);
     if (normTimerGlobal(b.settings.timerGlobal)) patch.timerGlobal = normTimerGlobal(b.settings.timerGlobal);
     if (b.settings.macroPlay && typeof b.settings.macroPlay.enabled === 'boolean') patch.macroPlay = normMacroPlay(b.settings.macroPlay);
+    if (b.settings.playRetry && typeof b.settings.playRetry.enabled === 'boolean') patch.playRetry = normPlayRetry(b.settings.playRetry);
     if (Object.keys(patch).length) saveSettings(patch);
   }
   // Daftar proxy tersimpan ikut restore; backup lama tanpa pool:
@@ -6505,7 +6588,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, reconcileMacroPlayStatusWithActual, macroPlayStatus, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, reconcileMacroPlayStatusWithActual, macroPlayStatus, playRetryTick, clickSpotifyPlayOnce, notePlayState, playRuntime, loadSettings, saveSettings, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
