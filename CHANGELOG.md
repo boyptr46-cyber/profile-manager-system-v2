@@ -5,6 +5,33 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Perbaikan audit tombol + Makro Play menunggu elemen (v95)
+- Tombol Set Zoom, Set URL, dan RAM Guard massal yang sebelumnya
+  mati kini hidup dengan dialognya; RAM Guard bisa disetel per
+  profil terpilih (ikut global/ON/OFF, mode, batas MB).
+- Jadwal timer profil `timerOn` dipulihkan saat server start
+  (masuk fase jeda, tidak Start serentak), dan jadwal Start
+  massal kini persisten melewati restart server.
+- Hapus cookies profil tertutup kini juga menghapus cookie store
+  browser di folder profil; export cookies yang basi/kosong
+  memberi peringatan jujur, bukan diam-diam.
+- Set Proxy massal hanya mengenai profil terlihat terpilih.
+  Hasil async dialog Edit (simpan/cek proxy/acak fingerprint)
+  tidak lagi bisa menulis ke profil lain. Launch/Login Manual
+  ganda ditolak server, hapus profil saat membuka ditolak, dan
+  tombol baris menunjukkan status membuka.
+- Edit nama saja tidak mereset timer. Peringatan clone dan
+  restore settings global ditampilkan, auto-refresh gagal
+  simpan dikembalikan, checkbox Wajib proxy dihormati, pilihan
+  proxy tempelan tidak hilang sesudah Cek ms, cek proxy di atas
+  100 diberi pemberitahuan, dan sesi password bergeser dari
+  aksi terakhir.
+- Makro Play kini menunggu halaman dan Play Button benar-benar
+  siap dan bisa diklik (bukan jeda tetap), menunggu iklan
+  selesai dan bunyi terverifikasi, dengan batas attempt
+  120 detik untuk proxy ber-ms besar. Langkah yang sedang
+  ditunggu/timeout tampil di status profil dan tercatat di log.
+
 ### Perbaikan hasil audit error (v94)
 - `package-lock.json` disinkronkan dengan `package.json`
   (nama `profile-manager-v2`, versi `2.0.0`) supaya `npm ci`

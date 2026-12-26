@@ -167,8 +167,28 @@ const save = (list) => {
 
 const running = new Map(); // id -> BrowserContext
 const manualRunning = new Map(); // id -> { proc, cleanup }
+const manualLaunching = new Set(); // id yang Login Manual-nya sedang disiapkan (belum spawn)
 const timers = new Map(); // id -> { phase: 'on'|'off', until, busy, randomDelayMin }
-const pendingActions = new Map(); // id -> { action: 'start'|'stop', until, delayMin, token } (Start/Stop massal ber-jeda acak)
+// Jadwal Start massal ber-jeda acak PERSISTEN di data/pending-actions.json
+// (v95): server restart/update tidak menghilangkan jadwal yang belum jatuh
+// tempo; dipulihkan saat startup (restorePendingActions). Map ini menyimpan
+// dirinya sendiri setiap set/delete/clear, jadi semua jalur pembatalan
+// (Start/Stop manual, hapus profil, Stop paksa, Play Aktivitas) ikut
+// terhapus dari file tanpa perlu diubah satu-satu.
+const PENDING_ACTIONS_FILE = path.join(DATA_DIR, 'pending-actions.json');
+function savePendingActions() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    writeFileAtomic(PENDING_ACTIONS_FILE, JSON.stringify([...pendingActions.entries()]
+      .map(([id, e]) => ({ id, action: e.action, until: e.until, delayMin: e.delayMin, token: e.token })), null, 2));
+  } catch (e) { console.error('Simpan jadwal Start massal gagal:', e.message); }
+}
+class PendingActionsMap extends Map {
+  set(k, v) { super.set(k, v); savePendingActions(); return this; }
+  delete(k) { const had = super.delete(k); if (had) savePendingActions(); return had; }
+  clear() { if (this.size) { super.clear(); savePendingActions(); } }
+}
+const pendingActions = new PendingActionsMap(); // id -> { action: 'start'|'stop', until, delayMin, token }
 // Riwayat looping timer yang SUDAH selesai (nyala -> jeda -> nyala lagi),
 // per profil. Disimpan terpisah di data/timer-runtime.json (bukan field
 // pengaturan profil), jadi persisten melewati restart/update aplikasi dan
@@ -1818,6 +1838,10 @@ const launchingProfiles = new Set(); // id yang sedang dalam proses dibuka (belu
 // tidak ada profil yang lolos nyala sesudah Stop Semua ditekan
 // (mis. rotasi sedang membuka grup berikutnya).
 async function launch(profile, opts = {}) {
+  if (launchingProfiles.has(profile.id) || manualRunning.has(profile.id) || manualLaunching.has(profile.id)) {
+    const e = new Error('Profil ini sedang dibuka (Start/Login Manual sedang berjalan), tunggu sampai selesai.');
+    e.status = 409; throw e;
+  }
   launchingProfiles.add(profile.id);
   try { return await launchInner(profile, opts); }
   finally { launchingProfiles.delete(profile.id); }
@@ -1825,7 +1849,7 @@ async function launch(profile, opts = {}) {
 async function launchInner(profile, opts = {}) {
   const cancelToken = launchCancel.get(profile.id) || 0;
   assertProxyAllowed(profile); // wajib proxy + proxy kosong -> jangan buka browser sama sekali
-  if (running.has(profile.id)) throw new Error('Profile sudah berjalan');
+  if (running.has(profile.id)) { const e = new Error('Profile sudah berjalan'); e.status = 409; throw e; }
   // Profil terkunci tidak boleh diam-diam fallback ke browser lain.
   const lockId = lockedBrowser(profile);
   if (lockId && !findBrowserExecutable(lockId)) throw lockedMissingError(lockId);
@@ -2382,8 +2406,23 @@ setInterval(() => badgeTick().catch((e) => console.error('[badge]', e.message)),
 // follow/like, tidak perintah lain. Sudah play = tidak diklik (klik
 // lagi malah pause). Error ditulis ke Status dashboard profilnya.
 const macroPlaySleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function setMacroPlayStatus(id, state, error, gen) {
-  macroPlayStatus.set(id, { state, error: error || '', at: Date.now(), gen });
+// Proxy ms besar (v95): makro MENUNGGU elemen/halaman siap, bukan jeda
+// tetap. Batas per langkah + batas total attempt, retry di dalam batas
+// itu; langkah yang timeout dicatat ke log + status profil (field step),
+// bukan diam. networkidle hanya best-effort singkat: SPA Spotify punya
+// koneksi panjang sehingga networkidle bisa tidak pernah tercapai.
+const MACRO_PLAY_DEADLINE_MS = 120000; // total satu attempt
+const MACRO_STEP_TIMEOUT_MS = 20000; // tunggu Play Button visible/enabled
+const MACRO_LOAD_TIMEOUT_MS = 15000; // tunggu halaman/DOM siap
+const MACRO_AD_TIMEOUT_MS = 20000; // tunggu iklan selesai
+const MACRO_VERIFY_TIMEOUT_MS = 30000; // tunggu bukti bunyi sesudah klik
+function setMacroPlayStatus(id, state, error, gen, step) {
+  macroPlayStatus.set(id, { state, error: error || '', at: Date.now(), gen, step: step || '' });
+}
+function macroPlayLog(id, msg) {
+  let name = id;
+  try { const p = load().find((x) => x.id === id); if (p && p.name) name = p.name; } catch (e) {}
+  console.error(`[makro-play] "${name}" ${msg}`);
 }
 // Bukti bunyi asli (cek badge berkala) mengalahkan vonis gagal:
 // attempt bisa kehabisan jendela verifikasi padahal lagu baru bunyi
@@ -2402,12 +2441,51 @@ function reconcileMacroPlayStatusWithActual(id, state) {
 // Error tidak boleh menimpa berhasil yang sudah terbukti bunyi di
 // generation yang sama (cek badge bisa mengoreksi di tengah attempt
 // yang verifikasinya sendiri gagal membaca).
-function setMacroPlayError(id, error, gen) {
+function setMacroPlayError(id, error, gen, step) {
   const cur = macroPlayStatus.get(id);
   if (cur && cur.state === 'ok' && cur.gen === gen) return;
-  setMacroPlayStatus(id, 'error', error, gen);
+  setMacroPlayStatus(id, 'error', error, gen, step);
+  macroPlayLog(id, `gagal${step ? ` di langkah "${step}"` : ''}: ${error}`);
 }
-async function clickSpotifyPlayOnce(page) {
+// Tunggu loading halaman mereda: DOMContentLoaded + DOM utama ter-render
+// (readyState bukan loading), lalu networkidle singkat best-effort.
+// Mengembalikan true bila DOM siap sebelum timeout.
+async function waitSpotifyPageSettled(page, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  const left = () => Math.max(1, until - Date.now()); // timeout 0 Playwright = tanpa batas
+  await page.waitForLoadState('domcontentloaded', { timeout: left() }).catch(() => {});
+  const domReady = await page.waitForFunction(
+    () => document.readyState !== 'loading'
+      && !!document.querySelector('main, [data-testid="root"]')
+      && !!(document.body && document.body.innerText.trim().length > 40),
+    null, { timeout: left(), polling: 500 },
+  ).then(() => true).catch(() => false);
+  if (domReady) await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+  return domReady;
+}
+// Tunggu Play Button (Liked Songs hijau / player bawah) muncul, visible,
+// dan enabled — bukan langsung query sekali lalu menyerah saat proxy
+// lambat membuat tombolnya belum ter-render.
+async function waitSpotifyPlayButton(page, timeoutMs) {
+  return page.waitForFunction(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const r = el.getClientRects && el.getClientRects();
+      return !!(r && r.length) && getComputedStyle(el).visibility !== 'hidden'
+        && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+    };
+    if (visible(document.querySelector('button[data-testid="play-button"][aria-label="Play Liked Songs"]'))) return true;
+    if (visible(document.querySelector('button[data-testid="play-button"][aria-label="Pause Liked Songs"]'))) return true;
+    if (visible(document.querySelector('[data-testid="control-button-playpause"]'))) return true;
+    const ppRe = /^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat|play|putar|mainkan|wiedergabe|abspielen|lecture|lire|reproducir|spela|afspelen|riproduci|toista|odtwarzaj|přehrát|çal|tocar|reproduzir)\b/i;
+    return [...document.querySelectorAll('[data-testid="now-playing-bar"] button[aria-label], footer button[aria-label]')]
+      .some((b) => visible(b) && ppRe.test(String(b.getAttribute('aria-label') || b.title || '').trim()));
+  }, null, { timeout: timeoutMs, polling: 250 }).then(() => true).catch(() => false);
+}
+async function clickSpotifyPlayOnce(page, shouldAbort) {
+  const ready = await waitSpotifyPlayButton(page, MACRO_STEP_TIMEOUT_MS);
+  if (!ready) return { error: `timeout ${MACRO_STEP_TIMEOUT_MS / 1000} dtk menunggu Play Button visible/enabled`, step: 'menunggu Play Button' };
+  if (shouldAbort && shouldAbort()) return { aborted: true };
   const stg = await badgeStage(page.evaluate(() => {
     const visible = (el) => {
       if (!el) return false;
@@ -2457,74 +2535,116 @@ async function runMacroPlayOnceInner(id, gen, force) {
   const key = force ? `${gen}:${id}:force:${++macroPlayForceSeq}` : `${gen}:${id}:${ctx.startedAt || 0}`;
   if (macroPlayAttempted.has(key)) return; // sekali pakai
   macroPlayAttempted.add(key);
-  setMacroPlayStatus(id, 'pending', '', gen);
-  const deadline = Date.now() + 45000;
+  setMacroPlayStatus(id, 'pending', '', gen, 'menunggu tab Spotify');
+  const deadline = Date.now() + MACRO_PLAY_DEADLINE_MS;
   let lastError = 'tab Spotify tidak terbuka';
+  let lastStep = 'menunggu tab Spotify';
+  const loggedSteps = new Set(); // log timeout sekali per langkah per attempt
+  const noteStepTimeout = (step, detail) => {
+    lastStep = step; lastError = detail;
+    setMacroPlayStatus(id, 'pending', detail, gen, step);
+    if (!loggedSteps.has(step)) { loggedSteps.add(step); macroPlayLog(id, `langkah "${step}" timeout: ${detail} (retry dalam batas attempt)`); }
+  };
+  const aborted = () => gen !== macroPlayGen || !loadSettings().macroPlay.enabled;
+  let settledOnce = false;
   try {
     while (Date.now() < deadline) {
-      if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
+      if (aborted()) {
         setMacroPlayStatus(id, 'disabled', '', gen); return;
       }
       const cur = running.get(id);
-      if (!cur) { setMacroPlayError(id, 'profil tertutup sebelum Play diklik', gen); return; }
+      if (!cur) { setMacroPlayError(id, 'profil tertutup sebelum Play diklik', gen, lastStep); return; }
       const page = cur.pages().find((pg) => !pg.isClosed() && SPOTIFY_URL_RE.test(pg.url() || ''));
       if (!page) {
         if (cur.pages().some((pg) => /accounts\.spotify\.com/i.test(pg.url() || ''))) {
-          setMacroPlayError(id, 'Spotify belum login', gen); return;
+          setMacroPlayError(id, 'Spotify belum login', gen, lastStep); return;
         }
+        lastStep = 'menunggu tab Spotify';
         lastError = 'tab Spotify tidak terbuka';
         await macroPlaySleep(2000); continue;
       }
+      // Halaman baru kebuka lewat proxy lambat: tunggu loading mereda
+      // dulu (sekali per attempt), bukan langsung menilai dari DOM kosong.
+      if (!settledOnce) {
+        settledOnce = true;
+        lastStep = 'menunggu halaman Spotify siap';
+        setMacroPlayStatus(id, 'pending', '', gen, lastStep);
+        const settled = await waitSpotifyPageSettled(page, MACRO_LOAD_TIMEOUT_MS);
+        if (!settled) noteStepTimeout(lastStep, `halaman belum siap sesudah ${MACRO_LOAD_TIMEOUT_MS / 1000} dtk`);
+        if (aborted()) { setMacroPlayStatus(id, 'disabled', '', gen); return; }
+      }
       const state = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
-      if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
+      if (aborted()) {
         setMacroPlayStatus(id, 'disabled', '', gen); return;
       }
-      if (state.loggedOut) { setMacroPlayError(id, 'Spotify belum login', gen); return; }
+      if (state.loggedOut) { setMacroPlayError(id, 'Spotify belum login', gen, lastStep); return; }
       // Sudah terbukti bunyi (label Pause/mediaSession/progress
       // bergerak): jangan klik, klik lagi malah pause.
       if (state.evidencePlaying) {
         notePlayState(id, 'spotify', 'playing');
         setMacroPlayStatus(id, 'ok', '', gen); return;
       }
-      if (state.adPlaying) { lastError = 'iklan sedang jalan'; await macroPlaySleep(3000); continue; }
-      if (!state.pageReady && !state.hasPlayer) { lastError = 'halaman Spotify belum siap'; await macroPlaySleep(2000); continue; }
-      const res = await clickSpotifyPlayOnce(page);
+      if (state.adPlaying) {
+        // Tunggu iklan benar-benar selesai (elemen iklan hilang), bukan
+        // jeda tetap; timeout dicatat lalu retry dalam batas attempt.
+        lastStep = 'menunggu iklan selesai';
+        setMacroPlayStatus(id, 'pending', 'iklan sedang jalan', gen, lastStep);
+        const adGone = await page.waitForFunction(
+          () => !document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]'),
+          null, { timeout: Math.max(1, Math.min(MACRO_AD_TIMEOUT_MS, deadline - Date.now())), polling: 500 },
+        ).then(() => true).catch(() => false);
+        if (!adGone) noteStepTimeout(lastStep, `iklan masih jalan sesudah ${MACRO_AD_TIMEOUT_MS / 1000} dtk`);
+        await macroPlaySleep(1000); continue;
+      }
+      if (!state.pageReady && !state.hasPlayer) {
+        lastStep = 'menunggu halaman Spotify siap';
+        const settled = await waitSpotifyPageSettled(page, Math.max(1, Math.min(MACRO_LOAD_TIMEOUT_MS, deadline - Date.now())));
+        if (!settled) noteStepTimeout(lastStep, 'halaman Spotify belum siap');
+        await macroPlaySleep(1000); continue;
+      }
+      lastStep = 'menunggu Play Button';
+      setMacroPlayStatus(id, 'pending', '', gen, lastStep);
+      const res = await clickSpotifyPlayOnce(page, aborted);
+      if (res.aborted) { setMacroPlayStatus(id, 'disabled', '', gen); return; }
       if (res.alreadyPlaying) { setMacroPlayStatus(id, 'ok', '', gen); return; }
       if (res.error) {
-        // Tombol belum muncul (halaman masih loading): tunggu sebentar,
-        // tetap hanya SATU klik bila tombolnya ketemu.
-        lastError = res.error;
-        await macroPlaySleep(2000); continue;
+        // Tombol belum siap/timeout: catat langkahnya, retry terbatas
+        // sampai deadline attempt; tetap hanya SATU klik bila ketemu.
+        noteStepTimeout(res.step || lastStep, res.error);
+        await macroPlaySleep(1000); continue;
       }
-      // Sudah diklik sekali. Verifikasi bunyi; tidak klik lagi apa pun
-      // hasilnya (sekali pakai, tidak looping). Proxy lambat bisa
-      // butuh beberapa detik sampai lagu benar-benar jalan, jadi
-      // tunggu sambil cek ulang, bukan vonis dari satu bacaan.
+      // Sudah diklik sekali. Verifikasi bunyi dengan menunggu label
+      // Pause/iklan muncul (proxy lambat/buffering), bukan vonis dari
+      // jeda tetap; tidak klik lagi apa pun hasilnya (sekali pakai).
+      lastStep = 'verifikasi bunyi sesudah klik Play';
+      setMacroPlayStatus(id, 'pending', '', gen, lastStep);
+      const heard = await page.waitForFunction(() => {
+        const btn = document.querySelector('[data-testid="control-button-playpause"]');
+        const label = btn ? String(btn.getAttribute('aria-label') || btn.title || '').trim() : '';
+        if (/^(pause|jeda|pausa|pausar|pauze|pauzeren|anhalten|pausieren|mettre en pause|keskeyt|pauza|wstrzymaj|pozastavit|duraklat)\b/i.test(label)) return true;
+        const likedPause = document.querySelector('button[data-testid="play-button"][aria-label="Pause Liked Songs"]');
+        if (likedPause) return true;
+        return !!document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+      }, null, { timeout: MACRO_VERIFY_TIMEOUT_MS, polling: 500 }).then(() => true).catch(() => false);
+      if (!heard) noteStepTimeout(lastStep, `belum ada bukti bunyi sesudah ${MACRO_VERIFY_TIMEOUT_MS / 1000} dtk`);
+      if (aborted()) { setMacroPlayStatus(id, 'disabled', '', gen); return; }
+      // Bacaan akhir state lengkap (progress bergerak dll. juga bukti);
+      // beberapa bacaan bila yang pertama belum terbaca.
       let after = null;
-      // Jendela verifikasi 30 detik: proxy lambat/buffering bisa
-      // butuh >12 detik sampai label/progress menunjukkan bunyi,
-      // vonis gagal dari jendela pendek = status salah padahal
-      // profilnya bunyi. Bacaan tidak terbaca (unknown) juga bukan
-      // bukti gagal; vonis gagal hanya dari bacaan pause yang tegas
-      // sesudah jendela penuh, dan cek badge tetap mengoreksi status
-      // jadi berhasil bila bunyi terbukti sesudahnya.
-      for (let i = 0; i < 15; i++) {
-        await macroPlaySleep(2000);
-        if (gen !== macroPlayGen || !loadSettings().macroPlay.enabled) {
-          setMacroPlayStatus(id, 'disabled', '', gen); return;
-        }
+      for (let i = 0; i < 3; i++) {
         after = observeSpotifyPlayState(badgeStateOf(id), await spotifyPageState(page));
-        if (after.evidencePlaying || after.adPlaying) break;
+        if (after.evidencePlaying || after.adPlaying || after.paused) break;
+        await macroPlaySleep(2000);
       }
       notePlayState(id, 'spotify', after.adPlaying ? 'ad' : after.evidencePlaying ? 'playing' : after.paused ? 'paused' : 'unknown');
       if (after.evidencePlaying || after.adPlaying) setMacroPlayStatus(id, 'ok', '', gen);
-      else if (after.paused) setMacroPlayError(id, 'sudah diklik Play tapi belum bunyi', gen);
-      else setMacroPlayError(id, 'sudah diklik Play tapi bunyi belum terverifikasi', gen);
+      else if (after.paused) setMacroPlayError(id, 'sudah diklik Play tapi belum bunyi', gen, lastStep);
+      else setMacroPlayError(id, 'sudah diklik Play tapi bunyi belum terverifikasi', gen, lastStep);
       return;
     }
-    setMacroPlayError(id, lastError, gen);
+    setMacroPlayError(id, `timeout attempt ${MACRO_PLAY_DEADLINE_MS / 1000} dtk: ${lastError}`, gen, lastStep);
   } catch (e) {
-    setMacroPlayError(id, String(e.message || e).split('\n')[0], gen);
+    setMacroPlayError(id, String(e.message || e).split('\n')[0], gen, lastStep);
   }
 }
 // Satu attempt per profil pada satu waktu: pemicu yang datang saat
@@ -3039,13 +3159,22 @@ app.use((req, res, next) => {
   if (req.path.startsWith('/api/lock/')) return next();
   const sensitiveGet = req.method === 'GET' && (req.path === '/api/backup' || /^\/api\/profiles\/[^/]+\/cookies$/.test(req.path));
   if (req.method === 'GET' && !sensitiveGet) return next();
-  if (isUnlocked(req)) return next();
+  if (isUnlocked(req)) {
+    // Sliding session (v95): isUnlocked menggeser kedaluwarsa server-side;
+    // cookie browser juga diperpanjang dari aksi terakhir ini, jadi sesi
+    // tidak putus 15 menit setelah unlock selama user masih aktif.
+    const t = cookieValue(req, 'pm_unlock');
+    if (t && lockEnabled()) {
+      res.setHeader('Set-Cookie', `pm_unlock=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${UNLOCK_MS / 1000}`);
+    }
+    return next();
+  }
   return res.status(401).json({ error: 'Dashboard terkunci. Masukkan password dashboard dulu.', code: 'LOCKED' });
 });
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 93;
+const SERVER_VERSION = 95;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3260,7 +3389,9 @@ app.post('/api/proxy/check', async (req, res) => {
 // Cek banyak proxy sekaligus (Set Proxy massal): satu baris per proxy,
 // hasil per baris berisi ms/IP/protokol/urutan yang berhasil (tanpa password).
 app.post('/api/proxy/check-bulk', async (req, res) => {
-  const lines = (Array.isArray(req.body && req.body.lines) ? req.body.lines : []).map((l) => String(l || '').trim()).filter(Boolean).slice(0, 100);
+  const allLines = (Array.isArray(req.body && req.body.lines) ? req.body.lines : []).map((l) => String(l || '').trim()).filter(Boolean);
+  const lines = allLines.slice(0, 100);
+  const skippedCount = allLines.length - lines.length; // >100: dilaporkan, tidak dipotong diam-diam
   const protocol = normProxyProtocol(req.body && req.body.protocol, 'auto');
   // Duplikat (host:port+username sama) hanya dicek sekali; hasil yang sama
   // dipetakan ke semua baris duplikatnya + ditandai duplicate.
@@ -3291,7 +3422,7 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
     return { index: i, ...uniqResults[slot], ...(uniq[slot].first !== i ? { duplicate: true } : {}) };
   });
   try { updatePoolFromCheck(uniq.map((u) => u.line), protocol, uniqResults); } catch (e) { console.error('[proxy-pool]', e.message); }
-  res.json({ results, duplicates: lines.length - uniq.length });
+  res.json({ results, duplicates: lines.length - uniq.length, truncated: skippedCount > 0, skippedCount, totalLines: allLines.length, checkedLines: lines.length });
 });
 
 // ---------- Daftar proxy tersimpan (pool lokal) ----------
@@ -3763,15 +3894,18 @@ function startTimer(p, loop = 1) {
 //   profil berhenti tidak dijadwalkan apa-apa (timer baru hidup saat
 //   Start manual berikutnya), jadi ON terasa tidak work sedangkan
 //   OFF bekerja.
-function applyTimerSettings(p) {
+function applyTimerSettings(p, opts = {}) {
   // Pengaturan timer disimpan ulang (Timer Global maupun Edit Profil,
-  // termasuk mematikan timer): riwayat looping mulai 0 lagi.
-  resetTimerLoopDone(p.id);
+  // termasuk mematikan timer): riwayat looping mulai 0 lagi. Pemulihan
+  // startup (opts.keepLoopDone) BUKAN simpan ulang: riwayat looping
+  // persisten dipertahankan melewati restart.
+  if (!opts.keepLoopDone) resetTimerLoopDone(p.id);
   const t = timers.get(p.id);
   if (!p.timerOn) { timers.delete(p.id); return; }
-  if (running.has(p.id)) { startTimer(p, (t && t.loop) || 1); return; }
+  const loop = opts.loop || (t && t.loop) || 1;
+  if (running.has(p.id)) { startTimer(p, loop); return; }
   const rd = randomDelayMinutes(p);
-  timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 180) + rd * 60000, randomDelayMin: rd, loop: (t && t.loop) || 1, maxLoops: normLoops(p.loopCount) });
+  timers.set(p.id, { phase: 'off', until: Date.now() + minutes(p.offMinutes, 180) + rd * 60000, randomDelayMin: rd, loop, maxLoops: normLoops(p.loopCount) });
 }
 async function timerTick() {
   const list = load();
@@ -3960,10 +4094,11 @@ app.post('/api/profiles/clone', (req, res) => {
     if (!src) continue;
     const nid = crypto.randomUUID();
     const { lastCheck, lastGeo, lastUrls: _lu, running: _r, cookieCount: _c, spotifyLogin: _sl, ytLogin: _yt, ytmLogin: _ytm, ...rest } = src;
-    if (running.has(id)) cloneWarnings.push(`${src.name} (sedang berjalan: data browser tidak disalin, hanya cookie tersimpan)`); // clone tidak mewarisi status login
+    const srcBusy = running.has(id) || manualRunning.has(id) || manualLaunching.has(id) || launchingProfiles.has(id);
+    if (srcBusy) cloneWarnings.push(`${src.name} (sedang berjalan/dibuka: data browser tidak disalin, hanya cookie tersimpan)`); // clone tidak mewarisi status login
     made.push({ ...rest, seed: 1000001 + Math.floor(Math.random() * 2000000000), requireProxy: src.requireProxy !== false, id: nid, name: `${src.name} (clone)`, createdAt: new Date().toISOString() });
     const from = path.join(PROFILES_DIR, id);
-    if (!running.has(id) && fs.existsSync(from)) {
+    if (!srcBusy && fs.existsSync(from)) {
       try { fs.cpSync(from, path.join(PROFILES_DIR, nid), { recursive: true, filter: (s) => !/^(Singleton|lockfile)/.test(path.basename(s)) }); }
       catch (e) { console.error('Clone folder profil gagal:', e.message); cloneWarnings.push(src.name); }
     }
@@ -4201,6 +4336,42 @@ app.post('/api/profiles/zoom', async (req, res) => {
   res.json({ updated, live, zoom: zoom || 100, zoomApplied: results.filter((r) => r.ok).length });
 });
 
+// RAM Guard massal per profil (v95): ramGuard ''=ikut global|'on'|'off',
+// ramLimitMB 0/kosong=ikut global (selain itu 256-16384), ramMode
+// ''=ikut global|'light'|'full'|'staged'. Hanya field yang dikirim yang
+// diubah; nilai tidak valid ditolak 400 (tidak dinormalisasi diam-diam).
+app.post('/api/profiles/ram-guard', (req, res) => {
+  const body = req.body || {};
+  const ids = new Set(idsOf(req));
+  if (!ids.size) return res.status(400).json({ error: 'Pilih minimal satu profil' });
+  const patch = {};
+  if ('ramGuard' in body) {
+    if (!['', 'on', 'off'].includes(body.ramGuard)) return res.status(400).json({ error: "ramGuard harus '' (ikut global), 'on', atau 'off'" });
+    patch.ramGuard = normRamGuardField(body.ramGuard);
+  }
+  if ('ramLimitMB' in body) {
+    const raw = body.ramLimitMB;
+    if (raw === '' || raw == null || Number(raw) === 0) patch.ramLimitMB = 0;
+    else if (Number.isFinite(Number(raw)) && Number(raw) >= RAM_LIMIT_MIN_MB && Number(raw) <= RAM_LIMIT_MAX_MB) {
+      patch.ramLimitMB = normRamLimitMB(raw, 0);
+    } else return res.status(400).json({ error: `Batas RAM harus 0 (ikut global) atau angka ${RAM_LIMIT_MIN_MB}-${RAM_LIMIT_MAX_MB} MB` });
+  }
+  if ('ramMode' in body) {
+    if (!['', ...RAM_MODES].includes(body.ramMode)) return res.status(400).json({ error: "ramMode harus '' (ikut global), 'light', 'full', atau 'staged'" });
+    patch.ramMode = normRamMode(body.ramMode, '');
+  }
+  if (!Object.keys(patch).length) return res.status(400).json({ error: 'Tidak ada setting RAM Guard yang dikirim' });
+  const list = load();
+  let updated = 0;
+  for (const p of list) {
+    if (!ids.has(p.id)) continue;
+    Object.assign(p, patch);
+    updated++;
+  }
+  if (updated) save(list);
+  res.json({ updated });
+});
+
 app.post('/api/profiles/proxy', (req, res) => {
   const list = load(), ids = idsOf(req);
   // Duplikat proxy yang sama (host:port+username) hanya dipakai sekali.
@@ -4219,15 +4390,18 @@ app.post('/api/profiles/proxy', (req, res) => {
     const norm = normalizeProxyFields(p);
     list[i] = { ...list[i], proxyServer: norm.proxyServer, proxyUsername: norm.proxyUsername, proxyPassword: norm.proxyPassword, proxyProtocol: norm.proxyProtocol };
     if (norm.proxyServer) {
-      // Pasang proxy = mode Proxy eksplisit + wajib proxy ON.
-      list[i].connectionMode = 'proxy'; list[i].hadProxy = true; list[i].requireProxy = true;
+      // Pasang proxy = mode Proxy eksplisit. Ceklis Wajib proxy
+      // dihormati (v95): requireProxy:false dari UI tidak dipaksa ON.
+      list[i].connectionMode = 'proxy'; list[i].hadProxy = true;
+      list[i].requireProxy = req.body.requireProxy === false ? false : true;
     } else if (req.body.direct && req.body.confirmDirect === true && req.body.requireProxy === false) {
       // Direct massal hanya sah dengan konfirmasi eksplisit user.
       list[i].connectionMode = 'direct'; list[i].requireProxy = false;
     } else {
       // Proxy dikosongkan tanpa konfirmasi Direct: mode belum dipilih,
       // Start/Cek IP menunggu pilihan user (bukan direct diam-diam).
-      list[i].connectionMode = ''; list[i].requireProxy = true;
+      list[i].connectionMode = '';
+      list[i].requireProxy = req.body.requireProxy === false ? false : true;
     }
     // Label negara + GPS + timezone profil mengikuti IP proxy yang
     // diterapkan (dinormalisasi, UK/English -> GB; koordinat kota dari
@@ -4512,6 +4686,12 @@ app.put('/api/profiles/:id', async (req, res) => {
     patch.requireProxy = merged.requireProxy;
     if (merged.hadProxy) patch.hadProxy = true;
   }
+  // Timer hanya diterapkan ulang bila nilainya benar-benar berubah
+  // (v95): Edit Profil yang mengirim field timer sama persis (mis. cuma
+  // ganti nama) tidak mereset fase/riwayat looping timer berjalan.
+  const timerKeys = ['timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax'];
+  const timerVal = (src, k) => (k === 'timerOn' ? !!src[k] : Number(src[k]) || 0);
+  const timerChanged = timerKeys.some((k) => k in patch && timerVal(patch, k) !== timerVal(list[i], k));
   list[i] = { ...list[i], ...patch };
   if ('proxyServer' in patch && !String(patch.proxyServer || '').trim()) {
     delete list[i].lastCheck; delete list[i].proxyGeo;
@@ -4524,7 +4704,7 @@ app.put('/api/profiles/:id', async (req, res) => {
   save(list);
   // Timer dari Edit Profil langsung berlaku (dulu hanya tersimpan,
   // timer berjalan tidak berubah sampai Stop-Start).
-  if (['timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax'].some((k) => k in patch)) {
+  if (timerChanged) {
     applyTimerRandomFields(list[i], list[i]); applyTimerSettings(list[i]);
   }
   // Proxy hasil edit sinkron ke daftar tersimpan: entri yang sama
@@ -4539,6 +4719,9 @@ app.put('/api/profiles/:id', async (req, res) => {
 app.delete('/api/profiles/:id', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
+  if (launchingProfiles.has(id) || manualRunning.has(id) || manualLaunching.has(id)) {
+    return res.status(409).json({ error: 'Profil sedang dibuka/Login Manual, tutup dulu sebelum menghapus.' });
+  }
   timers.delete(id); pendingActions.delete(id); ramState.delete(id); resetTimerLoopDone(id);
   badgeState.delete(id);
   if (running.has(id)) await running.get(id).close().catch(() => {});
@@ -4730,7 +4913,12 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
   const p = list[idx];
   if (proxyGuardBlocked(p)) { proxyBlockState.set(p.id, { at: Date.now(), reason: proxyGuardError(p).message }); return res.status(409).json({ error: proxyGuardError(p).message }); }
   if (running.has(p.id)) return res.status(409).json({ error: 'Stop profil dulu sebelum membuka Login Manual.' });
-  if (manualRunning.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
+  if (manualRunning.has(p.id) || manualLaunching.has(p.id)) return res.status(409).json({ error: 'Jendela Login Manual untuk profil ini sudah terbuka.' });
+  if (launchingProfiles.has(p.id)) return res.status(409).json({ error: 'Profil sedang dibuka (Start berjalan), tunggu sampai selesai.' });
+  // Reservasi selama persiapan async (cek proxy dll.) agar klik ganda
+  // tidak spawn dua jendela; lepas otomatis saat respons selesai.
+  manualLaunching.add(p.id);
+  res.once('finish', () => manualLaunching.delete(p.id));
 
   const reqBrowser = req.body && BROWSER_IDS.includes(req.body.browser) ? req.body.browser : null;
   const lockId = lockedBrowser(p);
@@ -4845,7 +5033,9 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
 });
 
 async function doStartProfile(p, opts = {}) {
-  if (manualRunning.has(p.id)) { const e = new Error('Tutup jendela Login Manual dulu sebelum klik Start.'); e.status = 409; throw e; }
+  if (manualRunning.has(p.id) || manualLaunching.has(p.id)) { const e = new Error('Tutup jendela Login Manual dulu sebelum klik Start.'); e.status = 409; throw e; }
+  if (launchingProfiles.has(p.id)) { const e = new Error('Profil sedang dibuka, tunggu sampai selesai.'); e.status = 409; throw e; }
+  if (running.has(p.id)) { const e = new Error('Profile sudah berjalan'); e.status = 409; throw e; }
   // Proxy dicek dulu: mati -> ganti otomatis dari pool negara sama;
   // tidak ada pengganti -> Start ditolak, tidak pernah Direct.
   const ensured = await ensureLiveProxy(p, opts.ensure || {});
@@ -5058,6 +5248,57 @@ app.post('/api/activity/play', (req, res) => {
   res.json({ scheduled: todo.length, alreadyRunning, blocked, total: ids.length });
 });
 
+// Jalankan antrean jadwal Start massal pending (dipakai bulk-action dan
+// pemulihan startup): berurutan sesuai jatuh tempo, token dicek ulang
+// agar jadwal yang dibatalkan/diganti tidak ikut jalan.
+function schedulePendingStarts(items) {
+  const sorted = [...items].sort((a, b) => a.until - b.until);
+  (async () => {
+    for (const item of sorted) {
+      const wait = item.until - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const cur = pendingActions.get(item.id);
+      if (!cur || cur.token !== item.token) continue; // dibatalkan manual / diganti aksi lain
+      pendingActions.delete(item.id);
+      try {
+        const prof = load().find((x) => x.id === item.id);
+        if (prof && !running.has(item.id) && !manualRunning.has(item.id)) await doStartProfile(prof);
+      } catch (e) { console.error('Aksi massal start', item.name || item.id, e.message); }
+    }
+  })().catch((e) => console.error('Aksi massal', e));
+}
+// Pulihkan jadwal Start massal persisten sesudah restart (v95). Yang
+// jatuh temponya sudah lewat selama server mati TIDAK dibuka serentak:
+// digeser berurutan mulai 30 detik lagi, berjeda 30 detik antar profil.
+// Profil yang sudah terhapus/berjalan dilewati dan dibersihkan dari file.
+function restorePendingActions() {
+  let saved = [];
+  try { saved = JSON.parse(fs.readFileSync(PENDING_ACTIONS_FILE, 'utf8')); }
+  catch (e) {
+    if (fs.existsSync(PENDING_ACTIONS_FILE)) quarantineCorrupt(PENDING_ACTIONS_FILE, e);
+    return;
+  }
+  if (!Array.isArray(saved) || !saved.length) return;
+  const list = load();
+  const now = Date.now();
+  const items = [];
+  let overdue = 0;
+  for (const e of saved.sort((a, b) => (Number(a && a.until) || 0) - (Number(b && b.until) || 0))) {
+    if (!e || e.action !== 'start' || !e.token) continue;
+    const prof = list.find((x) => x.id === e.id);
+    if (!prof || running.has(e.id) || manualRunning.has(e.id)) continue;
+    let until = Number(e.until) || 0;
+    if (until <= now) { overdue++; until = now + overdue * 30000; }
+    const entry = { action: 'start', delayMin: Number(e.delayMin) || 0, until, token: String(e.token) };
+    pendingActions.set(e.id, entry);
+    items.push({ id: e.id, name: prof.name, ...entry });
+  }
+  if (items.length) {
+    console.log(`[startup] ${items.length} jadwal Start massal dipulihkan (${overdue} sudah lewat, digeser berurutan).`);
+    schedulePendingStarts(items);
+  } else savePendingActions(); // bersihkan entri basi dari file
+}
+
 // Start massal ber-jeda acak: tiap profil menunggu jeda acak sendiri
 // lalu dibuka berurutan sesuai waktu jatuh temponya, jadi tidak
 // serentak (natural). Aksi pending tampil di Status dan batal bila
@@ -5086,7 +5327,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
   const deadProxy = new Map(); // id -> alasan
   if (action === 'start') {
     const cand = idsOf(req).map((id) => list.find((x) => x.id === id))
-      .filter((prof) => prof && !running.has(prof.id) && !manualRunning.has(prof.id) && prof.proxyServer);
+      .filter((prof) => prof && !running.has(prof.id) && !manualRunning.has(prof.id) && !manualLaunching.has(prof.id) && !launchingProfiles.has(prof.id) && prof.proxyServer);
     let ci = 0;
     async function preWorker() {
       while (ci < cand.length) {
@@ -5103,7 +5344,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
   for (const id of idsOf(req)) {
     const prof = list.find((x) => x.id === id);
     if (!prof) { skipped++; continue; }
-    if (action === 'start' && (running.has(id) || manualRunning.has(id))) {
+    if (action === 'start' && (running.has(id) || manualRunning.has(id) || manualLaunching.has(id) || launchingProfiles.has(id))) {
       const pend = pendingActions.get(id);
       if (pend && pend.action === 'stop') pendingActions.delete(id);
       skipped++; continue;
@@ -5128,19 +5369,7 @@ app.post('/api/profiles/bulk-action', async (req, res) => {
     scheduled.push({ id, name: prof.name, delayMin, until: entry.until, token: entry.token });
   }
   scheduled.sort((a, b) => a.until - b.until);
-  (async () => {
-    for (const item of scheduled) {
-      const wait = item.until - Date.now();
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      const cur = pendingActions.get(item.id);
-      if (!cur || cur.token !== item.token) continue; // dibatalkan manual / diganti aksi lain
-      pendingActions.delete(item.id);
-      try {
-        const prof = load().find((x) => x.id === item.id);
-        if (prof && !running.has(item.id)) await doStartProfile(prof);
-      } catch (e) { console.error('Aksi massal', action, item.name, e.message); }
-    }
-  })().catch((e) => console.error('Aksi massal', e));
+  schedulePendingStarts(scheduled);
   res.json({ scheduled: scheduled.map(({ token, ...rest }) => rest), skipped, blocked });
 });
 
@@ -5231,13 +5460,54 @@ app.post('/api/profiles/:id/view', async (req, res) => {
 // --- Cookies: export / import / hapus ---
 const profileExists = (id) => load().some((p) => p.id === id);
 
+// File cookie store Chromium di folder profil (user-data-dir): lokasi
+// modern Default/Network/Cookies, lokasi lama Default/Cookies, dan
+// varian tanpa subfolder Default. Hanya file-file ini yang disentuh
+// hapus-cookies saat profil tertutup; history/login lain tidak.
+const BROWSER_COOKIE_FILES = [
+  ['Default', 'Network', 'Cookies'], ['Default', 'Network', 'Cookies-journal'],
+  ['Default', 'Cookies'], ['Default', 'Cookies-journal'],
+  ['Network', 'Cookies'], ['Network', 'Cookies-journal'],
+  ['Cookies'], ['Cookies-journal'],
+];
+function browserCookieStoreInfo(id) {
+  const dir = path.resolve(PROFILES_DIR, id);
+  const found = [];
+  for (const parts of BROWSER_COOKIE_FILES) {
+    const file = path.join(dir, ...parts);
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isFile() && !st.isSymbolicLink()) found.push({ file, rel: parts.join('/'), size: st.size, mtimeMs: st.mtimeMs });
+    } catch (e) {}
+  }
+  return found;
+}
+
 app.get('/api/profiles/:id/cookies', async (req, res) => {
   const { id } = req.params;
   if (!profileExists(id)) return res.status(404).json({ error: 'Not found' });
   const ctx = running.get(id);
   const cookies = ctx ? await ctx.cookies() : readCookies(id);
   res.setHeader('Content-Disposition', `attachment; filename="cookies-${id.slice(0, 8)}.json"`);
-  res.json(cookies);
+  if (ctx) return res.json(cookies); // live dari browser: segar, tanpa warning
+  // Profil tertutup: export berasal dari cadangan JSON, bisa kosong/basi
+  // dibanding cookie store browser (mis. habis Login Manual). Jangan
+  // diam-diam: beri field warning (+ header) bila terdeteksi.
+  const store = browserCookieStoreInfo(id).filter((f) => !f.rel.endsWith('-journal') && f.size > 0);
+  let jsonMtime = 0;
+  try { jsonMtime = fs.statSync(cookieFile(id)).mtimeMs; } catch (e) {}
+  const storeNewer = store.some((f) => f.mtimeMs > jsonMtime + 1000);
+  let warning = null;
+  if (manualRunning.has(id) || manualLaunching.has(id) || launchingProfiles.has(id)) {
+    warning = 'Profil sedang dibuka/Login Manual: export ini dari cadangan JSON lama, cookie sesi terbaru di browser belum ikut. Tutup profil dulu lalu export lagi.';
+  } else if (!cookies.length && store.length) {
+    warning = 'Cadangan JSON kosong, tapi folder profil masih punya cookie store browser yang tidak bisa diexport saat tertutup. Start profil dulu lalu export lagi agar cookie-nya ikut.';
+  } else if (storeNewer) {
+    warning = 'Cookie store browser lebih baru dari cadangan JSON ini; export bisa basi (mis. habis Login Manual). Start lalu Stop profil dulu, baru export lagi.';
+  }
+  if (!warning) return res.json(cookies);
+  res.setHeader('X-PM-Cookies-Warning', encodeURIComponent(warning));
+  return res.json({ cookies, warning, source: 'saved-json' });
 });
 
 // Cookie diganti/dihapus = akun bisa berganti: status login direset.
@@ -5285,11 +5555,36 @@ app.post('/api/profiles/:id/cookies', async (req, res) => {
 app.delete('/api/profiles/:id/cookies', async (req, res) => {
   const { id } = req.params;
   if (!load().some((p) => p.id === id)) return res.status(404).end();
+  if (manualRunning.has(id) || manualLaunching.has(id) || launchingProfiles.has(id)) {
+    return res.status(409).json({ error: 'Profil sedang dibuka/Login Manual: cookie store browser tidak bisa dihapus aman sekarang. Tutup jendelanya dulu, lalu hapus cookies lagi.' });
+  }
   const ctx = running.get(id);
-  if (ctx) { await ctx.clearCookies().catch(() => {}); ctx.preserveCookies = []; }
+  const warnings = [];
+  let removedBrowserCookieFiles = 0;
+  if (ctx) {
+    try { await ctx.clearCookies(); } catch (e) { warnings.push(`clearCookies browser gagal: ${String(e.message || e).split('\n')[0]}`); }
+    ctx.preserveCookies = [];
+  } else {
+    // Profil tertutup (v95): hapus juga cookie store Chromium di folder
+    // profil, bukan cuma cadangan JSON — dulu cookie persisten di folder
+    // profil hidup lagi saat Start berikutnya. Aman: hanya file cookie
+    // dikenal, di dalam folder profil ini, bukan symlink.
+    const dir = path.resolve(PROFILES_DIR, id);
+    let dirOk = true;
+    try { if (fs.lstatSync(dir).isSymbolicLink()) dirOk = false; } catch (e) { dirOk = false; }
+    if (!dirOk && fs.existsSync(dir)) warnings.push('Folder profil berupa symlink: cookie store browser tidak disentuh.');
+    if (dirOk) {
+      for (const f of browserCookieStoreInfo(id)) {
+        if (!path.resolve(f.file).startsWith(dir + path.sep)) { warnings.push(`${f.rel}: di luar folder profil, dilewati.`); continue; }
+        try { fs.rmSync(f.file, { force: false }); removedBrowserCookieFiles++; }
+        catch (e) { warnings.push(`${f.rel} gagal dihapus (${e.code || e.message}): mungkin browser profil ini masih terbuka di luar aplikasi.`); }
+      }
+    }
+  }
   fs.rmSync(cookieFile(id), { force: true });
+  fs.rmSync(cookieFile(id) + '.pre-manual', { force: true });
   resetAccountState(id);
-  res.status(204).end();
+  res.json({ ok: warnings.length === 0, removedBrowserCookieFiles, warnings });
 });
 
 // Salin (suntikkan) cookies dari satu profil ke profil lain. Jika profil tujuan sedang berjalan,
@@ -6169,6 +6464,26 @@ if (require.main === module) {
   const server = app.listen(PORT, '127.0.0.1');
   server.once('listening', () => {
     console.log(`Profile Manager: http://127.0.0.1:${PORT} (headless=${HEADLESS})`);
+    // Pulihkan jadwal Start massal persisten, lalu jadwal timer profil
+    // timerOn yang tidak berjalan (v95): masuk fase jeda sesuai
+    // applyTimerSettings (nyala lagi sesudah offMinutes+random), BUKAN
+    // Start semua sekaligus saat server naik. Profil yang punya jadwal
+    // Start massal pending dilewati (jadwal itu yang membukanya, timer
+    // fase nyala mulai dari Start tersebut). Riwayat looping persisten
+    // dipertahankan; looping yang sudah mencapai batas tidak dijadwalkan.
+    try { restorePendingActions(); } catch (e) { console.error('[startup] pulihkan jadwal Start massal gagal:', e.message); }
+    try {
+      let restoredTimers = 0;
+      for (const p of load()) {
+        if (!p.timerOn || running.has(p.id) || manualRunning.has(p.id) || timers.has(p.id) || pendingActions.has(p.id)) continue;
+        const maxLoops = normLoops(p.loopCount);
+        const done = timerLoopDoneOf(p.id);
+        if (maxLoops > 0 && done >= maxLoops) continue;
+        applyTimerSettings(p, { keepLoopDone: true, loop: done + 1 });
+        restoredTimers++;
+      }
+      if (restoredTimers) console.log(`[startup] ${restoredTimers} jadwal timer dipulihkan ke fase jeda.`);
+    } catch (e) { console.error('[startup] pulihkan jadwal timer gagal:', e.message); }
     updateVersions().catch(() => {}); // versi browser otomatis diperbarui saat start (diam-diam jika offline)
     openUi(true);
     // Habis update dari dashboard: buka lagi profil yang tadi berjalan,

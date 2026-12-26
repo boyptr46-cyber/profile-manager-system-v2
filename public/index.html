@@ -900,6 +900,114 @@ function resDlg(ids) {
   d.oncancel = () => d.remove();
   document.body.appendChild(d); d.showModal();
 }
+function zoomDlg(ids) {
+  const sel = profiles.filter((x) => ids.includes(x.id));
+  const same = sel.length && sel.every((x) => String(x.zoom || '') === String(sel[0].zoom || '')) ? sel[0].zoom : null;
+  const d = document.createElement('dialog');
+  d.style.width = '380px';
+  d.innerHTML = `<div style="margin-bottom:12px">🔍 Zoom untuk ${ids.length} profil</div>
+    <label>Zoom halaman (25–200%, kosong = 100%)<input type="number" min="25" max="200" placeholder="100" value="${esc(same || '')}"></label>
+    ${same === null ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda</div>' : ''}
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const inp = d.querySelector('input');
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v == null) return;
+    close();
+    if (v !== '1') return;
+    try {
+      const r = await api('/api/profiles/zoom', 'POST', { ids, zoom: inp.value });
+      toast(`✅ Zoom ${r.zoom || 100}% diterapkan ke ${r.updated} profil${r.live ? ` (${r.zoomApplied ?? r.live} profil berjalan langsung berubah)` : '. Berlaku saat Start berikutnya.'}`);
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal(); inp.focus();
+}
+function urlDlg(ids) {
+  const d = document.createElement('dialog');
+  d.style.width = '440px';
+  d.innerHTML = `<div style="margin-bottom:12px">🔗 URL awal untuk ${ids.length} profil</div>
+    <label>URL (satu per baris)<textarea rows="4" placeholder="https://music.youtube.com&#10;https://open.spotify.com"></textarea></label>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-top:10px"><input type="checkbox" data-all> Semua URL dibuka di semua profil (tab terpisah)</label>
+    <div class="mut" style="margin-top:6px;font-size:12px">Tanpa ceklis di atas: URL dibagi bergiliran, satu URL per profil.</div>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--txt);margin-top:10px"><input type="checkbox" data-clear> Kosongkan URL awal profil terpilih</label>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const ta = d.querySelector('textarea'), all = d.querySelector('[data-all]'), clear = d.querySelector('[data-clear]');
+  clear.onchange = () => { ta.disabled = all.disabled = clear.checked; };
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v == null) return;
+    const urls = ta.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (v === '1' && !clear.checked && !urls.length) { alert('Isi minimal satu URL, atau ceklis "Kosongkan URL awal".'); return; }
+    close();
+    if (v !== '1') return;
+    try {
+      const r = await api('/api/profiles/url', 'POST', { ids, urls, allTabs: all.checked, clear: clear.checked });
+      toast(clear.checked
+        ? `✅ URL awal dikosongkan untuk ${r.updated} profil.`
+        : `✅ URL diterapkan ke ${r.updated} profil${r.navigated ? ` (${r.navigated} profil berjalan langsung dibuka)` : ''}.`);
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal(); ta.focus();
+}
+function ramGuardDlg(ids) {
+  const sel = profiles.filter((x) => ids.includes(x.id));
+  const same = (f) => sel.length && sel.every((x) => String(f(x) ?? '') === String(f(sel[0]) ?? '')) ? f(sel[0]) : null;
+  const cGuard = same((x) => x.ramGuard || ''), cMode = same((x) => x.ramMode || ''), cLimit = same((x) => x.ramLimitMB || '');
+  const mixed = cGuard === null || cMode === null || cLimit === null;
+  const d = document.createElement('dialog');
+  d.style.width = '400px';
+  d.innerHTML = `<div style="margin-bottom:12px">🧠 RAM Guard untuk ${ids.length} profil terpilih</div>
+    <label>Auto-restart bila RAM membengkak
+      <select data-guard>
+        <option value="">Ikuti global</option>
+        <option value="on">ON untuk profil ini</option>
+        <option value="off">OFF untuk profil ini</option>
+      </select>
+    </label>
+    <label style="margin-top:10px">Mode RAM guard
+      <select data-mode>
+        <option value="">Ikuti global</option>
+        <option value="light">Ringan — refresh tab saja</option>
+        <option value="staged">Bertahap — refresh tab, lalu restart bila perlu</option>
+        <option value="full">Penuh — langsung restart bersih</option>
+      </select>
+    </label>
+    <label style="margin-top:10px">Batas RAM (MB, 256–16384, kosong = ikut global)
+      <input data-limit type="number" min="256" max="16384" step="1" placeholder="mis. 1750" value="${esc(cLimit || '')}">
+    </label>
+    ${mixed ? '<div class="mut" style="margin-top:8px;font-size:12px">Nilai profil terpilih berbeda-beda — Terapkan menimpa semuanya dengan pilihan di atas.</div>' : ''}
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button class="sec" data-v="0">Batal</button><button data-v="1">Terapkan</button></div>`;
+  const guard = d.querySelector('[data-guard]'), mode = d.querySelector('[data-mode]'), limit = d.querySelector('[data-limit]');
+  guard.value = cGuard || ''; mode.value = cMode || '';
+  const close = () => { d.close(); d.remove(); };
+  d.onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v == null) return;
+    if (v === '1' && limit.value && !(Number(limit.value) >= 256 && Number(limit.value) <= 16384)) {
+      alert('Batas RAM harus angka 256–16384 MB, atau kosongkan untuk ikut global.'); return;
+    }
+    close();
+    if (v !== '1') return;
+    try {
+      const r = await api('/api/profiles/ram-guard', 'POST', {
+        ids, ramGuard: guard.value,
+        ramLimitMB: limit.value ? Math.round(Number(limit.value)) : '',
+        ramMode: mode.value,
+      });
+      const n = r && Number.isFinite(Number(r.updated)) ? `${Number(r.updated)} profil` : 'profil terpilih';
+      toast(`🧠 RAM Guard ${guard.value === 'on' ? 'ON' : guard.value === 'off' ? 'OFF' : 'ikut global'} diterapkan ke ${n}${limit.value ? ` · batas ${Math.round(Number(limit.value))} MB` : ' · batas ikut global'}${mode.value ? ` · mode ${RAM_MODE_LABEL[mode.value] || mode.value}` : ' · mode ikut global'}.`);
+    } catch (err) { alert(err.message); }
+    refresh();
+  };
+  d.oncancel = () => d.remove();
+  document.body.appendChild(d); d.showModal();
+}
 function askSize(ids) {
   return new Promise((resolve) => {
     const sel = profiles.filter((x) => ids.includes(x.id));
@@ -942,6 +1050,12 @@ function showInfo(msg) {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 
 let profiles = [], editing = null, hostOs = null;
+// Token dialog editing: naik tiap edit() dibuka. Hasil async
+// (simpan/cek proxy/acak fingerprint/dll) hanya boleh menulis ke
+// dialog bila token + id profilnya masih sama — dialog yang sudah
+// berganti profil tidak ketimpa hasil profil sebelumnya.
+let editToken = 0;
+const editStill = (tok, id) => tok === editToken && editing === id;
 api('/api/info').then((i) => { if ((i.version || 0) < 12) $('#oldSrv').style.display = 'block'; }).catch(() => {});
 const selected = new Set();
 const DEFAULTS = { webrtcMode: 'proxy', saveCookies: true, browser: '', killSwitch: true, requireProxy: true, titlePrefix: false, onMinutes: 600, offMinutes: 300, loopCount: 0, randomMin: 0, randomMax: 0, ramGuard: '', ramLimitMB: '', ramMode: '' };
@@ -1198,20 +1312,35 @@ function countryColor(code) {
 const isActiveProfile = (p) => !!(p.running || p.manualLogin);
 let lastStats = null;
 let problemOnly = false;
+let problemSavedFilter = null; // filter negara + grup lipat sebelum problem-only
 // Profil bermasalah play: tab Spotify terbuka tapi pause.
 const spotifyProblem = (p) => !!(p.running && p.playStates && p.playStates.spotify && p.playStates.spotify.state === 'paused');
 const ytProblem = (p) => !!(p.running && p.playStates && ((p.playStates.youtube && p.playStates.youtube.state === 'paused') || (p.playStates.ytmusic && p.playStates.ytmusic.state === 'paused')));
 const proxyDeadProblem = (p) => !!(!p.running && p.lastKill && p.lastKill.noReplacement);
 const playProblem = (p) => spotifyProblem(p) || ytProblem(p) || proxyDeadProblem(p);
+function restoreProblemFilter() {
+  if (!problemSavedFilter) return;
+  activeCountry = problemSavedFilter.activeCountry;
+  try { localStorage.setItem('pm-country-filter', activeCountry); } catch (e) {}
+  collapsedGroups.clear();
+  for (const k of problemSavedFilter.collapsed) collapsedGroups.add(k);
+  saveCollapsed();
+  problemSavedFilter = null;
+}
 function toggleProblemOnly() {
   problemOnly = !problemOnly;
   if (problemOnly) {
     // Klik badge masalah harus benar-benar memunculkan klien yang
     // bermasalah: lepas filter negara dan buka semua grup negara
     // yang terlipat, kalau tidak profil matinya tersembunyi.
+    // Filter lama disimpan, dipulihkan saat problem-only dimatikan
+    // (tidak terhapus permanen).
+    problemSavedFilter = { activeCountry, collapsed: [...collapsedGroups] };
     activeCountry = 'ALL';
     try { localStorage.setItem('pm-country-filter', 'ALL'); } catch (e) {}
     collapsedGroups.clear(); saveCollapsed();
+  } else {
+    restoreProblemFilter();
   }
   renderDashboard(); renderStats();
   if (problemOnly) {
@@ -1245,7 +1374,7 @@ function renderStats() {
   const ytProblems = profiles.filter(ytProblem).length;
   const proxyProblems = profiles.filter(proxyDeadProblem).length;
   const problems = spProblems + ytProblems + proxyProblems;
-  if (!problems) problemOnly = false;
+  if (!problems && problemOnly) { problemOnly = false; restoreProblemFilter(); setTimeout(renderDashboard, 0); }
   el.innerHTML = `<span class="srow"><span>Profil aktif: <b>${active}/${profiles.length}</b></span>` +
     (problems ? `<button type="button" class="play-alert ${problemOnly ? 'on' : ''}" onclick="toggleProblemOnly()" title="Klik untuk ${problemOnly ? 'tampilkan semua profil lagi' : 'lihat profil bermasalah saja'}">🔴 ${[spProblems ? spProblems + ' Spotify tidak play' : '', ytProblems ? ytProblems + ' YouTube pause' : '', proxyProblems ? proxyProblems + ' proxy mati tanpa pengganti' : ''].filter(Boolean).join(' · ')}${problemOnly ? ' ✕' : ''}</button>` : '') +
     `<span title="Akun terdeteksi login/belum — Spotify: ${sp.inn}/${sp.out}${sp.unknown ? ` (${sp.unknown} belum diketahui)` : ''} · YouTube: ${yt.inn}/${yt.out}${yt.unknown ? ` (${yt.unknown} belum diketahui)` : ''} · YouTube Music: ${ytm.inn}/${ytm.out}${ytm.unknown ? ` (${ytm.unknown} belum diketahui)` : ''}">🎧 <b>${sp.inn}</b>/<b>${sp.out}</b> ▶ <b>${yt.inn}</b>/<b>${yt.out}</b> ♪ <b>${ytm.inn}</b>/<b>${ytm.out}</b></span>` +
@@ -1275,6 +1404,7 @@ let pendingCountry = null;
 function setCountryFilter(code) {
   if (code !== activeCountry) selected.clear(); // ceklis negara lain tidak ikut aksi massal
   activeCountry = code;
+  if (problemOnly && problemSavedFilter) problemSavedFilter.activeCountry = code;
   localStorage.setItem('pm-country-filter', code);
   if (code !== 'ALL') { collapsedGroups.delete(code); saveCollapsed(); }
   renderDashboard();
@@ -1282,6 +1412,7 @@ function setCountryFilter(code) {
 function toggleGroup(code) {
   if (collapsedGroups.has(code)) collapsedGroups.delete(code); else collapsedGroups.add(code);
   saveCollapsed();
+  if (problemOnly && problemSavedFilter) problemSavedFilter.collapsed = [...collapsedGroups];
   renderDashboard();
 }
 // Hapus negara HANYA bila kosong (0 profil): profil tidak pernah ikut terhapus.
@@ -1444,9 +1575,9 @@ function profileRow(p) {
     <td class="fp-col">${fpCell(p)}</td>
     <td class="status-col"><span id="timer-${p.id}">${timerInfo(p)}</span><span id="ram-${p.id}">${ramInfo(p)}</span></td>
     <td class="act">
-      ${p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop',this)">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start',this)">Start</button>`}
+      ${p.launching ? `<button class="ok" disabled title="Profil sedang dibuka, tunggu sebentar">⏳ Membuka…</button>` : p.running || p.timer || p.manualLogin || p.pendingAction ? `<button class="bad" onclick="act('${p.id}','stop',this)">Stop</button>` : `<button class="ok" onclick="act('${p.id}','start',this)">Start</button>`}
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela profil ini ke depan">👁 View</button>` : ''}
-      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun">🔑 Login</button>` : ''}
+      ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun" ${p.launching ? 'disabled' : ''}>🔑 Login</button>` : ''}
       <button class="sec" onclick="edit('${p.id}')" title="Edit profil">Edit</button>
     </td>
   </tr>`;
@@ -1460,7 +1591,7 @@ function renderDashboard() {
       return `<button type="button" class="cpill ${activeCountry === k ? 'active' : ''} ${act ? 'has-active' : ''}" style="--cc:${countryColor(k)}" title="${esc(countryName(k))}: ${act} aktif dari ${items.length} profil" onclick="setCountryFilter(${esc(JSON.stringify(k))})"><span class="cdot"></span>${esc(countryName(k))} <span class="cnum">${act ? act + '/' : ''}${items.length}</span>${!items.length ? `<span class="cdel" title="Hapus negara ${esc(countryName(k))} (kosong, 0 profil)" onclick="event.stopPropagation();removePinnedCountry(${esc(JSON.stringify(k))})">✕</span>` : ''}</button>`; }).join('') +
     `<button type="button" class="cpill" onclick="addCountryDlg()">+ Negara</button>`;
 
-  if (problemOnly && !profiles.some(playProblem)) problemOnly = false;
+  if (problemOnly && !profiles.some(playProblem)) { problemOnly = false; restoreProblemFilter(); }
   const box = $('#groups');
   const shown = (activeCountry === 'ALL' ? keys : [activeCountry]).filter((k) => !problemOnly || (map.get(k) || []).some(playProblem));
   if (!shown.length) {
@@ -1582,24 +1713,36 @@ function uiBusy() {
   const a = document.activeElement;
   return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(checkbox|radio|button)$/.test(a.type || ''));
 }
-async function saveAutoRefresh() {
+async function saveAutoRefresh(prev) {
   try {
     const r = await api('/api/settings', 'PUT', { autoRefresh });
     if (r.autoRefresh) applyAutoRefresh(r.autoRefresh);
-  } catch (e) { alert(e.message); }
-  nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
-  updateAutoRefreshInfo();
+    nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
+    updateAutoRefreshInfo();
+    return true;
+  } catch (e) {
+    // Gagal simpan: tampilan dikembalikan ke nilai lama, tidak
+    // pura-pura tersimpan.
+    if (prev) applyAutoRefresh(prev);
+    alert('Gagal menyimpan auto refresh: ' + e.message);
+    nextRefreshAt = Date.now() + autoRefresh.intervalSec * 1000;
+    updateAutoRefreshInfo();
+    return false;
+  }
 }
-$('#autoRefreshBtn').onclick = () => {
+$('#autoRefreshBtn').onclick = async () => {
+  const prev = { ...autoRefresh };
   autoRefresh.enabled = !autoRefresh.enabled;
   applyAutoRefresh(autoRefresh);
-  saveAutoRefresh();
-  toast(`🔄 Auto refresh ${autoRefresh.enabled ? 'ON (' + autoRefresh.intervalSec + ' detik)' : 'OFF'}`);
+  if (await saveAutoRefresh(prev)) {
+    toast(`🔄 Auto refresh ${autoRefresh.enabled ? 'ON (' + autoRefresh.intervalSec + ' detik)' : 'OFF'}`);
+  }
 };
 $('#autoRefreshSel').onchange = (e) => {
+  const prev = { ...autoRefresh };
   autoRefresh.intervalSec = Number(e.target.value) || 10;
   e.target.blur();
-  saveAutoRefresh();
+  saveAutoRefresh(prev);
 };
 setInterval(async () => {
   updateAutoRefreshInfo();
@@ -1727,12 +1870,14 @@ async function pollLiveStatus() {
   livePolling = true;
   try {
     const rows = await api('/api/live-status');
-    let changed = false;
+    let changed = false, launchingChanged = false;
     for (const r of rows) {
       const p = profiles.find((x) => x.id === r.id);
       if (!p) continue;
-      const before = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
+      const before = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
+      const launchingBefore = !!p.launching;
       p.running = r.running; p.manualLogin = r.manualLogin;
+      if (r.launching !== undefined) p.launching = r.launching;
       if (r.timer !== undefined) p.timer = r.timer;
       if (r.startedAt !== undefined) p.startedAt = r.startedAt;
       if (r.pendingAction !== undefined) p.pendingAction = r.pendingAction;
@@ -1741,9 +1886,10 @@ async function pollLiveStatus() {
       if (r.lastKill !== undefined) p.lastKill = r.lastKill;
       if (r.proxyHealth !== undefined) p.proxyHealth = r.proxyHealth;
       if (r.macroPlay !== undefined) p.macroPlay = r.macroPlay;
-      const after = JSON.stringify([p.running, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
+      const after = JSON.stringify([p.running, p.launching, p.manualLogin, p.timer, p.startedAt, p.pendingAction, p.playStates, p.spotifyLogin, p.ytLogin, p.ytmLogin, p.macroPlay]);
       if (before === after) continue;
       changed = true;
+      if (!!p.launching !== launchingBefore) launchingChanged = true;
       const timerEl = document.getElementById('timer-' + p.id);
       if (timerEl) timerEl.innerHTML = timerInfo(p);
       const badges = document.getElementById('badges-' + p.id);
@@ -1751,7 +1897,10 @@ async function pollLiveStatus() {
       const row = document.getElementById('row-' + p.id);
       if (row) row.classList.toggle('play-problem', playProblem(p));
     }
-    if (changed) renderStats();
+    // Tombol Start/Login berubah saat launching mulai/selesai:
+    // render ulang barisnya (dialog edit tidak disentuh).
+    if (launchingChanged) renderDashboard();
+    else if (changed) renderStats();
   } catch (e) { /* server sibuk/mati: coba lagi 2 detik lagi */ }
   livePolling = false;
 }
@@ -1760,6 +1909,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) poll
 window.addEventListener('focus', pollLiveStatus);
 function timerInfo(p) {
   const parts = [];
+  if (p.launching) parts.push('<div class="mut" style="font-size:11px">⏳ Sedang membuka…</div>');
   if (p.startedAt && (p.running || p.manualLogin)) {
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">Berjalan <b data-since="${p.startedAt}">${fmtDur(Date.now() - p.startedAt)}</b></div>`);
   }
@@ -1773,9 +1923,9 @@ function timerInfo(p) {
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b></div>`);
   }
   if (p.macroPlay && p.macroPlay.state === 'error') {
-    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Makro Play tidak berhasil: ${esc(p.macroPlay.error || 'error')}</div>`);
+    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Makro Play tidak berhasil${p.macroPlay.step ? ` saat ${esc(p.macroPlay.step)}` : ''}: ${esc(p.macroPlay.error || 'error')}</div>`);
   } else if (p.macroPlay && p.macroPlay.state === 'pending') {
-    parts.push('<div class="mut" style="font-size:11px">🎵 Makro Play: sedang klik Play sekali…</div>');
+    parts.push(`<div class="mut" style="font-size:11px">🎵 Makro Play: ${esc(p.macroPlay.step || 'sedang klik Play sekali')}…</div>`);
   } else if (p.macroPlay && p.macroPlay.state === 'ok') {
     parts.push('<div style="font-size:11px;color:#30a46c">✅ Makro Play berhasil</div>');
   } else if (p.macroPlay && p.macroPlay.state === 'disabled') {
@@ -1814,6 +1964,8 @@ function updateSel() {
   selAll.indeterminate = visSel > 0 && visSel < vis.length;
   // Timer Global tetap bisa diklik tanpa memilih profil (cakupan All/negara di dialog).
   document.querySelectorAll('[data-bulk]').forEach((b) => { b.disabled = !selected.size && b.dataset.bulk !== 'timer'; });
+  const rgBtn = $('#ramGuardBulkBtn');
+  if (rgBtn) rgBtn.disabled = !visSel; // hanya profil terpilih yang terlihat
 }
 $('#selAll').onchange = (e) => {
   const vis = visibleProfiles();
@@ -1878,6 +2030,12 @@ function manualLoginDlg(id) {
   document.body.appendChild(d); d.showModal();
 }
 
+$('#ramGuardBulkBtn').onclick = () => {
+  const ids = visibleProfiles().filter((p) => selected.has(p.id)).map((p) => p.id);
+  if (!ids.length) { alert('Centang profil yang terlihat dulu untuk setting RAM Guard massal.'); return; }
+  ramGuardDlg(ids);
+};
+
 // ---- Aksi massal ----
 document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => {
   const ids = visibleProfiles().filter((p) => selected.has(p.id)).map((p) => p.id), kind = b.dataset.bulk;
@@ -1887,7 +2045,10 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
     if (kind === 'country') { countryDlg(ids); return; }
     else if (kind === 'clone') {
       const r = await api('/api/profiles/clone', 'POST', { ids });
-      alert(`${r.cloned} profil di-clone (pengaturan, cookies & data browser disalin).`);
+      const cloneWarn = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
+      alert(cloneWarn.length
+        ? `${r.cloned} profil di-clone (pengaturan disalin).\n\n⚠ Peringatan — cookies/data browser TIDAK sepenuhnya disalin untuk:\n- ${cloneWarn.join('\n- ')}`
+        : `${r.cloned} profil di-clone (pengaturan, cookies & data browser disalin).`);
       selected.clear();
     } else if (kind === 'rand') {
       if (!await askConfirm(`Acak ulang fingerprint ${ids.length} profil terpilih?`)) return;
@@ -1895,7 +2056,7 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       toast(`✅ ${r.randomized} profil diacak (core, RAM, WebGL, resolusi, font, perangkat).` + (r.runningNeedRestart ? `\n${r.runningNeedRestart} profil sedang berjalan: Stop lalu Start agar berlaku.` : ''));
     } else if (kind === 'zoom') { zoomDlg(ids); return; }
     else if (kind === 'url') { urlDlg(ids); return; }
-    else if (kind === 'proxy') { openProxyDlg(); return; }
+    else if (kind === 'proxy') { openProxyDlg('assign', ids); return; }
     else if (kind === 'res') { resDlg(ids); return; }
     else if (kind === 'follow') {
       const r = await api('/api/profiles/resolution', 'POST', { ids, followScreen: true });
@@ -1912,7 +2073,9 @@ document.querySelectorAll('[data-bulk]').forEach((b) => b.onclick = async () => 
       // berhenti bersamaan, tanpa jeda acak / dialog tambahan.
       const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: 'stop' });
       selected.clear();
-      toast(r.stopped ? `■ ${r.stopped} profil dihentikan paksa.` : 'Tidak ada profil terpilih yang berjalan.');
+      toast(r.stopped
+        ? `■ ${r.stopped} profil dihentikan paksa${r.skipped ? ` · ${r.skipped} dilewati (tidak berjalan/terjadwal)` : ''}.`
+        : `Tidak ada profil terpilih yang berjalan${r.skipped ? ` (${r.skipped} dilewati)` : ''}.`);
     }
     else if (kind === 'start') {
       const r = await api('/api/profiles/bulk-action', 'POST', { ids, action: kind });
@@ -1939,7 +2102,9 @@ $('#stopAllBtn').onclick = async () => {
   try {
     const r = await api('/api/profiles/stop-all', 'POST', {});
     selected.clear();
-    toast(r.stopped ? `■ ${r.stopped} profil ditutup paksa.` : 'Tidak ada profil yang berjalan.');
+    toast(r.stopped
+      ? `■ ${r.stopped} profil ditutup paksa${r.skipped ? ` · ${r.skipped} dilewati (sudah berhenti)` : ''}.`
+      : `Tidak ada profil yang berjalan${r.skipped ? ` (${r.skipped} dilewati)` : ''}.`);
   } catch (e) { alert(e.message); }
   refresh();
 };
@@ -2000,12 +2165,15 @@ function formatProxy(p) {
 let editPoolItems = [], editPoolSelId = '', editPoolLine = '';
 async function loadEditPool(p) {
   const box = $('#editPoolList'); if (!box) return;
+  const tok = editToken, pid = p ? p.id : null;
   editPoolSelId = ''; editPoolLine = '';
   box.innerHTML = '<span class="mut">⏳ Mengambil daftar proxy tersimpan…</span>';
   try {
-    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua', metaOnly: true, profileId: p ? p.id : null });
+    const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua', metaOnly: true, profileId: pid });
+    if (!editStill(tok, pid)) return; // dialog sudah berganti profil
     editPoolItems = r.items || [];
   } catch (e) {
+    if (!editStill(tok, pid)) return;
     editPoolItems = [];
     box.innerHTML = `<span class="mut">❌ ${esc(e.message)}</span>`;
     return;
@@ -2145,13 +2313,17 @@ $('#checkProxyBtn').onclick = async () => {
   let px;
   try { px = readProxy(); } catch (e) { el.style.color = 'var(--bad)'; el.textContent = '❌ ' + e.message; return; }
   if (!px && $('#proxyMode').value !== 'direct') { el.style.color = 'var(--bad)'; el.textContent = 'Cek IP diblokir: isi proxy dulu / pilih mode koneksi. Scan direct tidak dijalankan.'; return; }
+  const tok = editToken, pid = editing;
   if (!px && !await askConfirm('⚠ Cek IP asli (Direct)?\nIP asli PC/RDP kamu akan terbaca oleh layanan cek IP. Hasilnya tidak mengubah negara/GPS profil.')) return;
+  if (!editStill(tok, pid)) return;
   btn.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa…';
   try {
-    const r = await runProxyCheck(px); showResult(r);
+    const r = await runProxyCheck(px);
+    if (!editStill(tok, pid)) return; // hasil profil lama, jangan tulis ke dialog baru
+    showResult(r);
     if (r.ok && px) { const fixed = applyCheckResult(px, r); $('#proxyLine').value = formatProxy(fixed); setProto('proxyProtoUi', fixed.proxyProtocol); proxyPreview(); }
-  } catch (e) { showResult({ ok: false, error: e.message }); }
-  btn.disabled = false;
+  } catch (e) { if (editStill(tok, pid)) showResult({ ok: false, error: e.message }); }
+  finally { if (editStill(tok, pid)) btn.disabled = false; }
 };
 
 // Dialog proxy massal: tempel daftar proxy (mis. 30 baris), tiap baris
@@ -2159,10 +2331,13 @@ $('#checkProxyBtn').onclick = async () => {
 // status/ms. Terapkan hanya membagi proxy yang DIPILIH ke profil terpilih;
 // yang gagal cek tidak disimpan tanpa persetujuan user.
 let pxMode = 'assign';      // 'assign' = Set proxy ke profil terpilih; 'pool' = Daftar Proxy mandiri
+let pxTargetIds = [];       // snapshot ID profil terpilih yang TERLIHAT saat dialog dibuka
+const pxTargetProfiles = () => pxTargetIds.map((id) => profiles.find((x) => x.id === id)).filter(Boolean);
 let pxRows = [];            // {key, line, parsed, parseError, result, selected}
 let pxDupCount = 0;         // baris tempelan duplikat yang dilewati
 let pxPoolRows = [];        // proxy tersimpan, tampil langsung sebagai ceklis per grup
 const pxSelManual = new Set(); // key yang pernah diceklis manual user
+let pxCheckNote = '';          // pemberitahuan cek terpotong (>100) terakhir
 function pxLines() { return $('#pxText').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); }
 const pxKeyOf = (px, occ) => `${px.host}:${px.port}:${px.proxyUsername || ''}#${occ}`;
 // Susun ulang baris dari textarea; pilihan + hasil cek lama dipertahankan
@@ -2221,8 +2396,7 @@ const pxChunkLabel = (c) => `proxy ${pxRowLabel(c.row)} → ${c.names.join(', ')
 function pxAssignPreview() {
   if (pxMode === 'pool') return '';
   const sel = pxSelectedRows();
-  const profs = [...selected].map((id) => profiles.find((p) => p.id === id)).filter(Boolean)
-    .map((p) => ({ name: p.name, country: profileCountry(p) }));
+  const profs = pxTargetProfiles().map((p) => ({ name: p.name, country: profileCountry(p) }));
   if (!sel.length || !profs.length) return '';
   if (!pxMatchCountry()) {
     const chunks = pxEvenChunks(profs, sel);
@@ -2309,6 +2483,7 @@ function renderPxRows() {
         + ((ispCount || dcCount) ? `<span class="avg">ISP ${ispCount} • DC ${dcCount}</span>` : '')
       : `<span class="avg">${pxRows.length} proxy baru ditempel — ceklis yang mau dipakai, lalu Cek ms / ${pxMode === 'pool' ? 'Simpan' : 'Terapkan'}</span>`)
     + (pxDupCount ? `<span class="avg">♻ ${pxDupCount} duplikat dilewati</span>` : '')
+    + (pxCheckNote ? `<span class="bad">${esc(pxCheckNote)}</span>` : '')
     + `</div>`
     + `<div class="px-tools"><span class="px-count">Proxy baru dipilih ${selCount} dari ${pxRows.length}</span>`
     + `<button type="button" class="sec px-tool" data-pxtool="all">Semua</button>`
@@ -2356,10 +2531,21 @@ async function pxCheckRows(onlySelected) {
     : [...pxPoolRows.filter((r) => r.parsed && r.selected), ...pxRows.filter((r) => r.parsed)];
   if (!targets.length) throw new Error(onlySelected ? 'Pilih minimal 1 proxy dulu (ceklis barisnya)' : 'Ceklis proxy tersimpan atau tempel proxy baru dulu');
   const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: protoOf('pxProtoUi') });
+  // Cek >100: server memotong daftar. Beri tahu, jangan diam-diam
+  // seolah semua proxy sudah dicek.
+  const skippedN = Number(r.skippedCount) || Math.max(0, targets.length - (r.results || []).length);
+  pxCheckNote = (r.truncated || skippedN > 0)
+    ? `⚠ Hanya ${(r.results || []).length} dari ${targets.length} proxy yang dicek (${skippedN} dilewati, batas 100 sekali cek). Proxy sisanya belum dicek — cek lagi sisanya secara terpisah.`
+    : '';
+  if (pxCheckNote) toast(pxCheckNote, 12000, true);
   r.results.forEach((res, i) => {
     const row = targets[i]; if (!row) return;
     row.result = res;
-    if (!pxSelManual.has(row.key)) row.selected = !!res.ok;
+    // Pilihan user tidak diubah hasil cek: proxy tempelan yang
+    // diceklis tetap terceklis sesudah Cek ms (gagal pun tampil
+    // ❌ tapi tidak hilang pilihannya). Baris pool yang belum
+    // pernah diceklis manual mengikuti hasil seperti sebelumnya.
+    if (row.fromPool && !pxSelManual.has(row.key)) row.selected = !!res.ok;
   });
   renderPxRows(); renderPxPool();
   const deadNow = targets.filter((r) => r.result && !r.result.ok).length;
@@ -2378,14 +2564,18 @@ $('#pxMatchCountry').addEventListener('change', renderPxRows);
 document.querySelectorAll('input[name="pxProtoUi"]').forEach((r) => r.addEventListener('change', () => {
   pxRows.forEach((row) => { row.result = null; }); pxSyncRows();
 }));
-function openProxyDlg(mode = 'assign') {
+function openProxyDlg(mode = 'assign', ids) {
   pxMode = mode;
   const pool = mode === 'pool';
-  $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${selected.size} profil`;
+  // Hanya profil terpilih yang terlihat (sama seperti aksi massal
+  // lain); ceklis tersembunyi di negara/filter lain tidak ikut.
+  pxTargetIds = pool ? [] : [...(ids || visibleProfiles().filter((x) => selected.has(x.id)).map((x) => x.id))];
+  pxCheckNote = '';
+  $('#pxTitle').textContent = pool ? '📦 Daftar Proxy' : `Set proxy untuk ${pxTargetIds.length} profil`;
   $('#pxText').value = ''; $('#pxDirect').checked = false; $('#pxRequireProxy').checked = true;
   $('#pxMatchCountry').checked = true;
   pxRows = []; pxPoolRows = []; pxSelManual.clear(); pxPoolFilter.q = ''; $('#pxResults').innerHTML = ''; pxStatus('');
-  const profCountries = [...new Set([...selected].map((id) => profiles.find((p) => p.id === id)).filter(Boolean).map(profileCountry))];
+  const profCountries = [...new Set(pxTargetProfiles().map(profileCountry))];
   $('#pxMatchHint').textContent = pool ? '' : `Profil terpilih: ${profCountries.map((c) => c || 'negara ?').join(', ')} — ON = hanya proxy negara yang sama yang dipasang.`;
   $('#pxPool').innerHTML = '<div class="pool-note">⏳ Mengambil daftar proxy tersimpan…</div>';
   $('#pxDirectRow').style.display = pool ? 'none' : '';
@@ -2431,9 +2621,9 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     if (pxMode === 'pool') { pxStatus('⏳ Menyimpan proxy baru…'); await pxPoolSave('selected'); return; }
     const direct = $('#pxDirect').checked;
     if (direct) {
-      if (!await askConfirm(`⚠ Terapkan mode Direct ke ${selected.size} profil terpilih?\nProxy dihapus dan situs akan melihat IP asli PC/RDP kamu.\nBatal bila profil ini seharusnya memakai proxy negara lain.`)) return;
+      if (!await askConfirm(`⚠ Terapkan mode Direct ke ${pxTargetIds.length} profil terpilih?\nProxy dihapus dan situs akan melihat IP asli PC/RDP kamu.\nBatal bila profil ini seharusnya memakai proxy negara lain.`)) return;
       pxStatus('⏳ Menerapkan Direct…');
-      const r = await api('/api/profiles/proxy', 'POST', { ids: [...selected], direct: true, proxies: [], requireProxy: false, confirmDirect: true });
+      const r = await api('/api/profiles/proxy', 'POST', { ids: [...pxTargetIds], direct: true, proxies: [], requireProxy: false, confirmDirect: true });
       $('#dlgProxy').close();
       toast(`⚠ ${r.updated} profil sekarang mode Direct (IP asli terbaca), sesuai pilihanmu.`, 7000);
       refresh(); return;
@@ -2469,7 +2659,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
       };
     });
     const applyNow = (matchCountry) => api('/api/profiles/proxy', 'POST', {
-      ids: [...selected], direct: false, proxies,
+      ids: [...pxTargetIds], direct: false, proxies,
       requireProxy: $('#pxRequireProxy').checked, matchCountry,
     });
     pxStatus('⏳ Memasang proxy ke profil terpilih…');
@@ -2482,7 +2672,7 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
       // Penyebab tersering terasa "Terapkan tidak berfungsi": proxy
       // diceklis manual tapi negaranya beda dengan profil, dan aturan
       // Sesuaikan negara menolaknya. Jelaskan + tawarkan jalan keluar.
-      const profList = [...selected].map((id) => profiles.find((x) => x.id === id)).filter(Boolean);
+      const profList = pxTargetProfiles();
       const profDesc = profList.map((x) => `${x.name} (${profileCountry(x) || 'negara ?'})`).join(', ');
       const pxCountries = [...new Set(proxies.map((x) => x.country || '?'))].join(', ');
       pxStatus(`❌ Tidak ada yang dipasang: proxy terpilih negara ${pxCountries}, profil terpilih ${profDesc}. Sesuaikan negara profil sedang ON.`, 'err');
@@ -2528,6 +2718,12 @@ let pxPoolFilter = { q: '' };
 let pxPoolError = '';
 async function pxPoolRefresh() {
   const prevSel = new Map(pxPoolRows.map((r) => [r.poolId, r.selected]));
+  // Ceklis proxy tempelan yang baru tersimpan ke pool ikut pindah,
+  // tidak hilang saat daftar dirender ulang.
+  const prevBaseSel = new Map();
+  for (const r of [...pxPoolRows, ...pxRows]) {
+    if (r.parsed) prevBaseSel.set(pxBaseKey(r.parsed), !!r.selected);
+  }
   try {
     const r = await api('/api/proxy/pool/load', 'POST', { group: 'semua' });
     pxPoolError = '';
@@ -2538,7 +2734,9 @@ async function pxPoolRefresh() {
       if (!parsed) return null;
       return {
         key: 'pool:' + x.id, poolId: x.id, group: x.group, line: x.line, parsed,
-        parseError: '', result: x.result, selected: !!prevSel.get(x.id), fromPool: true,
+        parseError: '', result: x.result,
+        selected: prevSel.has(x.id) ? !!prevSel.get(x.id) : !!prevBaseSel.get(pxBaseKey(parsed)),
+        fromPool: true,
         usedBy: Array.isArray(x.usedBy) ? x.usedBy : [], usedCount: x.usedCount || 0,
         health: x.health || null, dead: !!x.dead, lastError: x.lastError || '', lastChecked: x.lastChecked || null,
       };
@@ -2560,6 +2758,11 @@ async function pxAutoCheckPool() {
   try {
     const targets = pxPoolRows.filter((r) => r.parsed);
     const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: 'auto' });
+    const skippedN = Number(r.skippedCount) || Math.max(0, targets.length - (r.results || []).length);
+    if (r.truncated || skippedN > 0) {
+      pxCheckNote = `⚠ Cek otomatis hanya memeriksa ${(r.results || []).length} dari ${targets.length} proxy tersimpan (${skippedN} dilewati, batas 100 sekali cek).`;
+      toast(pxCheckNote, 12000, true);
+    }
     let dead = 0;
     r.results.forEach((res, i) => { const row = targets[i]; if (!row) return; row.result = res; row.dead = !res.ok; row.health = res.ok ? 'alive' : 'dead'; if (!res.ok) dead++; });
     await pxPoolRefresh();
@@ -2619,7 +2822,7 @@ function renderPxPool() {
     + (pxPoolError
       ? `<div class="pool-note">❌ ${esc(pxPoolError)}</div>`
       : pxPoolRows.length
-        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${selected.size} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
+        ? `<div class="pool-note">${pxMode === 'pool' ? 'Proxy tersimpan terpisah grup ISP / DC / Belum dicek.' : `Ceklis proxy yang mau dipakai untuk ${pxTargetIds.length} profil, lalu klik Terapkan.`} Terpilih <b>${selCount}</b> dari ${pxPoolRows.length}${hiddenSel ? ` (${hiddenSel} terpilih tersembunyi oleh pencarian, tetap ikut Terapkan)` : ''} · 🟢 ${pxPoolRows.filter((r) => !r.usedCount && !r.dead).length} belum dipakai · 🟠 ${pxPoolRows.filter((r) => r.usedCount && !r.dead).length} sudah dipakai${deadCount ? ` · 🔴 ${deadCount} mati` : ''}.</div>`
           + `<div class="pool-filter"><input type="search" id="pxPoolQ" placeholder="🔍 Cari host / negara…" value="${esc(q)}"></div>`
           + (grpHtml || '<div class="pool-note">Tidak ada proxy yang cocok dengan pencarian.</div>')
         : `<div class="pool-note">Belum ada proxy tersimpan. Tempel proxy baru di bawah, klik Cek ms — otomatis tersimpan terpisah grup ISP / DC.</div>`);
@@ -2900,10 +3103,17 @@ $('#restoreFile').onchange = async (e) => {
   const scopeTxt = data.scope === 'country'
     ? (data.country ? `Backup negara ${countryName(data.country)} (${data.country}): ` : 'Backup profil tanpa negara: ')
     : '';
-  if (!await askConfirm(`${scopeTxt}Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil yang sudah ada TIDAK ditimpa: yang sudah ter-setting dipertahankan, yang kosong/tanda tanya dilengkapi.`)) return;
+  const settingsWarn = data.settings
+    ? '\n\n⚠ File ini berisi settings global (browser default, auto refresh, RAM guard, timer global, dll) — settings global saat ini akan TERTIMPA oleh isi backup.'
+    : '';
+  if (!await askConfirm(`${scopeTxt}Restore ${n} profil (${ck} di antaranya punya cookies)?\nProfil yang sudah ada TIDAK ditimpa: yang sudah ter-setting dipertahankan, yang kosong/tanda tanya dilengkapi.${settingsWarn}`)) return;
   try {
     const r = await api('/api/backup', 'POST', data);
     alert(`Restore selesai: ditambah ${r.added} profil baru${r.completed ? `, dilengkapi ${r.completed} profil (field kosong/tanda tanya terisi)` : ''}${r.skippedExisting ? `, dilewati ${r.skippedExisting} karena sudah ter-setting (tidak ditimpa)` : ''}${(r.skipped - (r.skippedExisting || 0)) > 0 ? `, ${r.skipped - (r.skippedExisting || 0)} dilewati lain` : ''}${r.extRestored ? `. Data ekstensi: ${r.extRestored.extCount} ekstensi, ${r.extRestored.storageCount} storage profil dipulihkan` : ''}.`);
+    // Settings global bisa berubah karena restore: muat ulang
+    // header (browser default, auto refresh, RAM guard) + dashboard.
+    await loadBrowsers();
+    refreshLockState();
     await refresh();
   } catch (err) { alert('Restore gagal: ' + err.message); }
 };
@@ -2917,7 +3127,17 @@ $('#ckCopy').onclick = async () => {
   const v = $('#ckCopyTo').value;
   if (!v) { alert('Pilih profil tujuan'); return; }
   const to = v === '*' ? profiles.filter((x) => x.id !== editing).map((x) => x.id) : [v];
-  try { const r = await api(`/api/profiles/${editing}/cookies/copy`, 'POST', { to }); alert(`${r.copied} cookie disalin ke ${r.targets} profil.`); await refresh(); }
+  const srcId = editing;
+  try {
+    const r = await api(`/api/profiles/${srcId}/cookies/copy`, 'POST', { to });
+    const missed = to.length - (r.targets || 0);
+    const warn = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
+    alert(`${r.copied} cookie disalin ke ${r.targets} profil.`
+      + (missed > 0 ? `\n⚠ ${missed} profil tujuan dilewati/gagal, tidak ikut tersalin.` : '')
+      + (warn.length ? `\n⚠ ${warn.join('\n⚠ ')}` : ''));
+    await refresh();
+    if (editing === srcId) updateCookiePanel();
+  }
   catch (err) { alert('Gagal menyalin: ' + err.message); }
 };
 function updateCookiePanel() {
@@ -2931,23 +3151,31 @@ $('#ckImport').onclick = () => $('#ckFile').click();
 $('#ckFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
+  const pid = editing;
   try {
     const ckText = await f.text();
-    let r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
+    let r = await fetch(`/api/profiles/${pid}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
     let j = await r.json();
     if (!r.ok && j.code === 'LOCKED' && await promptUnlock()) {
-      r = await fetch(`/api/profiles/${editing}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
+      r = await fetch(`/api/profiles/${pid}/cookies`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: ckText });
       j = await r.json();
     }
     if (!r.ok) throw new Error(j.error);
-    await refresh(); updateCookiePanel();
+    await refresh();
+    if (editing === pid) updateCookiePanel();
     let msg = `${j.imported} cookie aktif diimpor (total ${j.total}).`;
     if (j.expired) msg += `\n⚠ ${j.expired} cookie sudah kedaluwarsa (expired) dan dilewati.`;
     if (j.skipped) msg += `\n⚠ ${j.skipped} cookie ditolak browser${j.firstError ? ': ' + j.firstError : ''}.`;
     alert(msg);
   } catch (err) { alert('Gagal import: ' + err.message); }
 };
-$('#ckClear').onclick = async () => { if (!await askConfirm('Hapus semua cookies profil ini?')) return; await api(`/api/profiles/${editing}/cookies`, 'DELETE'); await refresh(); updateCookiePanel(); };
+$('#ckClear').onclick = async () => {
+  const pid = editing;
+  if (!await askConfirm('Hapus semua cookies profil ini?')) return;
+  await api(`/api/profiles/${pid}/cookies`, 'DELETE');
+  await refresh();
+  if (editing === pid) updateCookiePanel();
+};
 
 // ---- Form profil ----
 const OS_NAME = { windows: 'Windows', mac: 'macOS', linux: 'Linux', android: 'Android (Mobile)', ios: 'iPhone (iOS)' };
@@ -2968,8 +3196,13 @@ $('#form').elements.followScreen.onchange = syncScreen;
 function showUA() { syncScreen(); $('#uaPrev').textContent = 'User-Agent: ' + ($('#form').elements.userAgent.value || '(default Chromium)'); }
 async function refreshUA() {
   const f = $('#form').elements;
-  try { const r = await api(`/api/ua?browser=${f.browser.value || defaultBrowser}&os=${f.os.value}`); f.userAgent.value = r.userAgent; f.platform.value = r.platform; } catch (e) {}
-  showUA();
+  const tok = editToken, pid = editing;
+  try {
+    const r = await api(`/api/ua?browser=${f.browser.value || defaultBrowser}&os=${f.os.value}`);
+    if (!editStill(tok, pid)) return;
+    f.userAgent.value = r.userAgent; f.platform.value = r.platform;
+  } catch (e) {}
+  if (editStill(tok, pid)) showUA();
 }
 $('#browserSel').onchange = () => { updateBrowserNote(); refreshUA(); };
 $('#osSel').onchange = () => { updateOsNote(); randomize(); };
@@ -2988,8 +3221,13 @@ function fill(p) {
 async function randomize() {
   const f = $('#form').elements;
   const keepBrowser = f.browser.value;
-  try { fill(await api(`/api/random?os=${f.os.value}&browser=${keepBrowser || defaultBrowser}`)); f.browser.value = keepBrowser; updateBrowserNote(); updateOsNote(); }
-  catch (e) { alert('Gagal mengacak fingerprint: ' + e.message + '\nPastikan server.js versi terbaru.'); }
+  const tok = editToken, pid = editing;
+  try {
+    const r = await api(`/api/random?os=${f.os.value}&browser=${keepBrowser || defaultBrowser}`);
+    if (!editStill(tok, pid)) return; // dialog sudah berganti profil
+    fill(r); f.browser.value = keepBrowser; updateBrowserNote(); updateOsNote();
+  }
+  catch (e) { if (editStill(tok, pid)) alert('Gagal mengacak fingerprint: ' + e.message + '\nPastikan server.js versi terbaru.'); }
 }
 $('#randBtn').onclick = randomize;
 
@@ -3039,19 +3277,20 @@ function syncBrowserLockUI() {
 }
 $('#browserLockBtn').onclick = async () => {
   if (!editing) return;
+  const tok = editToken, pid = editing;
   if (!editingLock) {
     // Kunci ke browser yang sedang dipilih di form: simpan pilihan itu dulu
     // lewat endpoint kunci yang memakai browser efektif server, jadi set
     // pilihan profilnya lebih dulu bila berbeda.
     const chosen = $('#browserSel').value;
-    const p = profiles.find((x) => x.id === editing);
+    const p = profiles.find((x) => x.id === pid);
     if (p && chosen !== (p.browser || '')) {
-      try { await api(`/api/profiles/${editing}`, 'PUT', { browser: chosen }); p.browser = chosen; }
+      try { await api(`/api/profiles/${pid}`, 'PUT', { browser: chosen }); p.browser = chosen; }
       catch (e) { alert(e.message); return; }
     }
   }
-  const r = await toggleBrowserLock(editing);
-  if (r) { editingLock = BR[r.browserLock] ? r.browserLock : ''; syncBrowserLockUI(); }
+  const r = await toggleBrowserLock(pid);
+  if (r && editStill(tok, pid)) { editingLock = BR[r.browserLock] ? r.browserLock : ''; syncBrowserLockUI(); }
 };
 
 function syncGpsNote(p) {
@@ -3077,6 +3316,7 @@ $('#editHistoryBtn').onclick = async () => {
   syncEditHistory(profiles.find((x) => x.id === editing) || null);
 };
 async function edit(id) {
+  editToken++;
   editing = id;
   $('#form').reset();
   $('#proxyResult').textContent = '';
@@ -3134,6 +3374,7 @@ $('#form').onsubmit = async (e) => {
   }
 };
 async function submitProfileForm(e) {
+  const tok = editToken, pid = editing;
   const body = {};
   for (const el of e.target.elements) {
     if (!el.name) continue;
@@ -3147,7 +3388,7 @@ async function submitProfileForm(e) {
   body.requireProxy = mode !== 'direct';
   if (!mode) { setEditTab('koneksi'); alert('Pilih mode koneksi dulu: Proxy (aman) atau Direct (IP asli terbaca). Profil tidak disimpan sebagai Direct diam-diam.'); return; }
   if (mode === 'direct') {
-    const cur = editing ? profiles.find((x) => x.id === editing) : null;
+    const cur = pid ? profiles.find((x) => x.id === pid) : null;
     const alreadyDirect = !!(cur && !cur.proxyServer && cur.connectionMode === 'direct');
     if (!alreadyDirect && !await askConfirm('⚠ Aktifkan mode Direct?\nSitus akan melihat IP asli PC/RDP kamu, bukan IP proxy.\nPilih Proxy bila profil ini seharusnya negara lain.')) return;
     body.confirmDirect = true;
@@ -3155,7 +3396,7 @@ async function submitProfileForm(e) {
   let px;
   try { px = readProxy(); if (!px && mode === 'proxy') throw new Error('Isi kolom proxy, atau pilih mode Direct dengan konfirmasi'); }
   catch (err) { setEditTab('koneksi'); $('#proxyLine').focus(); alert(err.message); return; }
-  if (px && px.proxyPassword === '••••••' && editing && !editPoolActive()) {
+  if (px && px.proxyPassword === '••••••' && pid && !editPoolActive()) {
     // Password tidak diubah (placeholder): server mempertahankan yang
     // lama, tidak perlu cek ulang dengan password placeholder.
     Object.assign(body, px);
@@ -3165,7 +3406,7 @@ async function submitProfileForm(e) {
     save.disabled = true; el.style.color = 'var(--mut)'; el.textContent = 'Memeriksa proxy…';
     let r;
     try { r = await runProxyCheck(px); } catch (err) { r = { ok: false, error: err.message }; }
-    showResult(r); save.disabled = false;
+    if (editStill(tok, pid)) { showResult(r); save.disabled = false; }
     if (r.ok) Object.assign(body, applyCheckResult(px, r));
     if (!r.ok && !await askConfirm('Proxy tidak bisa dipakai:\n' + r.error + '\n\nTetap simpan profil?')) return;
     if (r.ok && r.country) { body.country = r.country; body.proxyGeo = { country: r.country, city: r.city || '', lat: r.lat, lon: r.lon, timezone: r.timezone || '' }; }
@@ -3178,15 +3419,41 @@ async function submitProfileForm(e) {
     };
     if (editPoolActive()) body.proxyPoolId = editPoolSelId;
   } else { body.proxyServer = ''; body.proxyUsername = ''; body.proxyPassword = ''; body.proxyProtocol = 'http'; }
-  const saved = await (editing ? api(`/api/profiles/${editing}`, 'PUT', body) : api('/api/profiles', 'POST', body));
+  const saved = await (pid ? api(`/api/profiles/${pid}`, 'PUT', body) : api('/api/profiles', 'POST', body));
   if (body.country) { collapsedGroups.delete(body.country); saveCollapsed(); }
-  $('#dlg').close();
+  // Dialog sudah berganti profil saat simpan berjalan: profil asal
+  // tetap tersimpan, tapi dialog profil lain jangan ditutup.
+  if (editStill(tok, pid)) $('#dlg').close();
   if (saved && saved.poolSync) {
     toast(saved.poolSync.added
       ? '📦 Proxy tersimpan ke daftar proxy (sinkron).'
       : '📦 Daftar proxy tersimpan ter-update (sinkron, tanpa duplikat).');
   }
   refresh();
+};
+
+// Checkbox ekstensi di dialog edit (handler di ext.js): bila
+// permintaan pasang/lepas ekstensi gagal, kembalikan state
+// checkbox ke sebelum diklik — jangan tampil seolah berhasil.
+const apiOrig = api;
+api = async (url, method, body, timeoutMs, _retried) => {
+  const isExtToggle = url === '/api/profiles/extensions' && body
+    && Array.isArray(body.ids) && body.ids.length === 1
+    && (Array.isArray(body.add) || Array.isArray(body.remove));
+  const extId = isExtToggle ? (body.add || body.remove)[0] : null;
+  const cb = isExtToggle && editing === body.ids[0]
+    ? document.querySelector(`#profExt [data-px="${CSS.escape(String(extId))}"]`) : null;
+  if (cb) cb.disabled = true;
+  try {
+    return await apiOrig(url, method, body, timeoutMs, _retried);
+  } catch (e) {
+    if (cb && cb.isConnected && editing === body.ids[0]) {
+      cb.checked = Array.isArray(body.remove); // gagal lepas = tetap terceklis; gagal pasang = tidak terceklis
+    }
+    throw e;
+  } finally {
+    if (cb && cb.isConnected) cb.disabled = false;
+  }
 };
 
 pollStats();
