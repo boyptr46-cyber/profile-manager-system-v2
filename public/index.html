@@ -262,8 +262,10 @@
   [data-layout="sidebar"] #rotBanner { grid-column:1 / -1; margin-bottom:0; }
   [data-layout="sidebar"] #countryBar { grid-column:1; grid-row:2 / span 3; position:sticky; top:var(--hdr-h, 64px); flex-direction:column; align-items:stretch; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px; margin-bottom:0; max-height:calc(100vh - 96px); overflow-y:auto; }
   [data-layout="sidebar"] #countryBar .cpill { justify-content:space-between; border-radius:9px; padding:8px 11px; }
-  [data-layout="sidebar"] .bulk { grid-column:2; margin-bottom:0; }
-  [data-layout="sidebar"] #groups { grid-column:2; min-width:0; }
+  /* bulk span 2 baris supaya area sticky-nya setinggi daftar profil,
+     kalau cuma 1 baris grid ia tidak bisa ikut menempel saat scroll */
+  [data-layout="sidebar"] .bulk { grid-column:2; grid-row:2 / span 2; align-self:start; margin-bottom:0; }
+  [data-layout="sidebar"] #groups { grid-column:2; grid-row:3; min-width:0; }
   @media (max-width:860px) {
     [data-layout="sidebar"] main { display:block; }
     [data-layout="sidebar"] #countryBar { position:static; flex-direction:row; margin-bottom:14px; max-height:none; }
@@ -3450,6 +3452,17 @@ api = async (url, method, body, timeoutMs, _retried) => {
     if (cb && cb.isConnected) cb.disabled = false;
   }
 };
+
+// Sub menu (Aksi Massal) freeze: menempel tepat di bawah menu global.
+// --hdr-h diisi tinggi header asli (header bisa 2-3 baris tombol),
+// kalau tidak sub menu menempel di 60px dan tertutup header.
+function syncHdrH() {
+  const h = document.querySelector('header');
+  if (h) document.documentElement.style.setProperty('--hdr-h', (h.offsetHeight + 8) + 'px');
+}
+syncHdrH();
+window.addEventListener('resize', syncHdrH);
+if (window.ResizeObserver) new ResizeObserver(syncHdrH).observe(document.querySelector('header'));
 
 pollStats();
 loadBrowsers().then(loadVers).then(refresh).then(() => {

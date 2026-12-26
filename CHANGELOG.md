@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Sub menu Aksi Massal freeze saat scroll (v99)
+- Bar sub menu (Aksi Massal) sekarang benar-benar menempel
+  (freeze/sticky) tepat di bawah menu global saat dashboard
+  di-scroll ke bawah, tombolnya tetap terlihat dan bisa diklik.
+  Sebelumnya ia menempel di 60px padahal menu global lebih
+  tinggi, jadi tertutup dan kelihatan tidak ikut.
+- Tinggi menu global diukur otomatis, jadi tetap pas walau
+  tombol header membungkus 2-3 baris atau jendela diubah
+  ukurannya. Layout Sidebar Negara juga diperbaiki supaya
+  sub menu bisa menempel di layout itu.
+
 ### Pilihan negara di Daftar Proxy (v98)
 - Kotak ketik "Cari host / negara" di dialog Daftar Proxy diganti
   dropdown pilihan negara: tinggal klik, tidak mengetik pakai
