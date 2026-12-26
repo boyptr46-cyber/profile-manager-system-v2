@@ -5,6 +5,12 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-26
 
+### Dialog Daftar Proxy dilebarkan (v97)
+- Dialog proxy dibuat melebar (maks 1100px / 96% lebar layar)
+  supaya tombol header daftar proxy muat satu baris dan baris
+  proxy tidak sempit memanjang ke bawah. Daftar per grup lebih
+  lega; tombol Batal / 🔍 Cek proxy / 💾 Save tetap di atas.
+
 ### Dialog Daftar Proxy lebih simpel, alur Cek → Save → pilih (v96)
 - Tombol dialog Daftar Proxy dikurangi biar tidak membingungkan:
   tombol duplikat "Pilih semua ISP/DC" di header dan "Hapus grup"

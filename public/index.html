@@ -168,7 +168,7 @@
     .edlg-nav button { padding:8px 10px; font-size:12.5px; }
   }
   /* Hasil cek proxy massal: satu baris rapi per proxy */
-  #dlgProxy { width:620px; padding:0; overflow:hidden; }
+  #dlgProxy { width:min(1100px,96vw); max-width:96vw; padding:0; overflow:hidden; }
   #pxForm { display:flex; flex-direction:column; max-height:92vh; }
   .px-hdr { flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 18px; background:var(--bg2); border-bottom:1px solid var(--line); }
   #pxTitle { font-weight:600; font-size:15px; }
@@ -179,7 +179,7 @@
   #pxResults:empty { display:none; }
   .px-sum { display:flex; gap:6px 14px; flex-wrap:wrap; align-items:center; font-weight:600; color:var(--txt); padding:2px 2px 7px; font-variant-numeric:tabular-nums; }
   .px-sum .ok { color:var(--ok); } .px-sum .bad { color:var(--bad); } .px-sum .avg { color:var(--mut); font-weight:500; }
-  .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:196px; scrollbar-width:thin; background:var(--bg); }
+  .px-list { border:1px solid var(--line); border-radius:9px; overflow:hidden auto; max-height:240px; scrollbar-width:thin; background:var(--bg); }
   .px-row { display:grid; grid-template-columns:18px 20px 34px 128px 140px 62px 46px minmax(0,1fr); cursor:pointer; font-weight:400; color:var(--txt); gap:8px; align-items:center; padding:5px 10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .px-row input[type=checkbox] { margin:0; cursor:pointer; }
   .px-row.px-off { opacity:.5; }
@@ -209,7 +209,7 @@
   .pool-grp { margin-top:7px; }
   .pool-grp-hdr { display:flex; gap:6px; align-items:center; font-weight:600; color:var(--mut); font-size:11.5px; padding:2px 0; }
   .pool-grp-hdr .px-tool { margin-left:auto; }
-  .pool-list { max-height:132px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
+  .pool-list { max-height:220px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
   .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) minmax(130px,auto) 58px 26px; cursor:pointer; gap:8px; align-items:center; padding:4px 9px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pool-use { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
   .pool-use.free { color:var(--ok); }
