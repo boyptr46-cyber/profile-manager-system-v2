@@ -5,6 +5,12 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-27
 
+### Teks petunjuk Follow Artis disederhanakan (v106)
+- Petunjuk dialog Follow Artis diganti teks pendek yang mudah
+  dipahami: artis saja yang di-follow, judul + artis yang di-like,
+  tempel satu baris per lagu "Judul Lagu - Nama Artis".
+- Fungsi, parser, dan perlindungan anti-unlike tidak berubah.
+
 ### Audit Simpan/Jalankan Follow Artis (v105)
 - Laporan Noah: tombol Simpan tidak menyimpan dan Jalankan tidak
   jalan. Jalur klik sampai server diaudit ulang: endpoint simpan
