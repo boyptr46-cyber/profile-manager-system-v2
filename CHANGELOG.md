@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-27
 
+### Audit Simpan/Jalankan Follow Artis (v105)
+- Laporan Noah: tombol Simpan tidak menyimpan dan Jalankan tidak
+  jalan. Jalur klik sampai server diaudit ulang: endpoint simpan
+  menerima daftar hasil parse dan menulis ke settings, Jalankan
+  mengirim daftar yang sama ke makro profil terpilih.
+- Hasil Simpan/Jalankan sekarang tampil sebagai tulisan status di
+  dalam dialog (toast bisa tertutup di belakang dialog): tersimpan
+  berapa artis/lagu, gagal karena apa, atau profil terpilih belum
+  Start. Simpan diverifikasi jumlahnya sama dengan daftar.
+- Jalankan melaporkan profil yang benar-benar jalan vs yang belum
+  Start dilewati, tidak lagi mengaku jalan padahal profil mati.
+- Halaman dashboard tidak di-cache browser, jadi sesudah update
+  tombol baru tidak tertimpa versi lama. Parser menerima tanda
+  pisah "-", en dash, dan em dash.
+
+
 ### Parser Follow Artis format Judul - Artis (v104)
 - Satu kolom Follow Artis sekarang menerima format tempel Noah
   "Judul Lagu - Nama Artis" per baris (pisah di " - " terakhir,

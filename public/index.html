@@ -609,6 +609,7 @@
   <p class="mut" style="font-size:12px">Tempel daftarnya, satu baris per lagu, format: <b>Judul Lagu - Nama Artis</b> (atau Nama Artis | Judul Lagu). Artis yang sama dikelompokkan otomatis. Alur per profil: cari artis → follow → cari judul lagu artis itu → like. Sudah follow / sudah ter-like dilewati, tidak jadi unlike. Profil harus sedang Start dan Spotify sudah login.</p>
   <textarea id="sfList" rows="12" style="width:100%;font-size:13px" placeholder="Evaluasi - Hindia&#10;Cincin - Hindia&#10;Nina - .Feast"></textarea>
   <div id="sfSummary" class="mut" style="font-size:12px;margin-top:6px"></div>
+  <div id="sfStatus" style="font-size:12px;margin-top:6px;min-height:16px"></div>
   <label style="flex-direction:row;align-items:center;gap:6px;margin-top:10px"><input type="checkbox" id="sfShuffle"> Acak urutan artis &amp; lagu tiap profil (bawaan: urutan sesuai daftar)</label>
   <div class="sf-foot">
     <button type="button" class="sec" id="sfCloseBtn">Tutup</button>
@@ -1699,10 +1700,10 @@ function sfParse(text) {
       const m = line.split('|');
       name = m[0].trim(); title = m.slice(1).join('|').trim();
     } else {
-      const i = line.lastIndexOf(' - ');
-      if (i < 0) continue;
-      title = line.slice(0, i).trim();
-      name = line.slice(i + 3).split(',')[0].trim();
+      const m = line.match(/^(.*)\s+[-\u2013\u2014]\s+(.+)$/);
+      if (!m) continue;
+      title = m[1].trim();
+      name = m[2].split(',')[0].trim();
     }
     if (!name || !title) continue;
     const ex = artists.find((x) => x.name.toLowerCase() === name.toLowerCase());
@@ -1731,25 +1732,37 @@ $('#spotifyFollowBtn').onclick = async () => {
 };
 $('#sfCloseBtn').onclick = () => $('#dlgSpotifyFollow').close();
 $('#sfSaveBtn').onclick = async () => {
+  const st = $('#sfStatus');
   try {
     const cfg = sfCollect();
-    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Judul Lagu - Nama Artis');
+    if (!cfg.artists.length) { st.textContent = '⚠ Belum ada baris terbaca. Tempel minimal satu baris: Judul Lagu - Nama Artis'; return; }
+    $('#sfSaveBtn').disabled = true;
+    st.textContent = 'Menyimpan…';
     const saved = await api('/api/spotify-follow', 'POST', cfg);
     const songs = saved.artists.reduce((n, x) => n + x.songs.length, 0);
+    const want = cfg.artists.reduce((n, x) => n + x.songs.length, 0);
+    if (saved.artists.length !== cfg.artists.length || songs !== want) throw new Error(`Server menyimpan ${saved.artists.length} artis, ${songs} lagu, tidak sama dengan daftar (${cfg.artists.length} artis, ${want} lagu).`);
+    st.textContent = `✅ Tersimpan: ${saved.artists.length} artis, ${songs} lagu.`;
     toast(`💾 Daftar Follow Artis tersimpan: ${saved.artists.length} artis, ${songs} lagu.`);
-  } catch (e) { alert(e.message); }
+  } catch (e) { st.textContent = '⚠ Gagal menyimpan: ' + e.message; }
+  finally { $('#sfSaveBtn').disabled = false; }
 };
 $('#sfRunBtn').onclick = async () => {
+  const st = $('#sfStatus');
   try {
     const cfg = sfCollect();
-    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Judul Lagu - Nama Artis');
-    if (!selected.size) return alert('Ceklis profil tujuan dulu di dashboard, profilnya harus sedang Start.');
+    if (!cfg.artists.length) { st.textContent = '⚠ Belum ada baris terbaca. Tempel minimal satu baris: Judul Lagu - Nama Artis'; return; }
+    if (!selected.size) { st.textContent = '⚠ Ceklis profil tujuan dulu di dashboard, profilnya harus sedang Start.'; return; }
+    $('#sfRunBtn').disabled = true;
+    st.textContent = 'Menyimpan daftar lalu menjalankan…';
     await api('/api/spotify-follow', 'POST', cfg);
     const r = await api('/api/spotify-follow/run', 'POST', { ids: [...selected] });
-    toast(`🎤 Follow Artis jalan di ${r.applied} profil terpilih. Log per langkah tampil di status profil.`);
+    if (!r.started) { st.textContent = `⚠ Tidak ada profil yang jalan: ${r.notRunning || 0} profil terpilih belum Start. Start dulu profilnya, lalu Jalankan lagi.`; return; }
+    toast(`🎤 Follow Artis jalan di ${r.started} profil${r.notRunning ? `, ${r.notRunning} profil belum Start dilewati` : ''}. Log per langkah tampil di status profil.`);
     $('#dlgSpotifyFollow').close();
     setTimeout(refresh, 1200);
-  } catch (e) { alert(e.message); }
+  } catch (e) { st.textContent = '⚠ Gagal menjalankan: ' + e.message; }
+  finally { $('#sfRunBtn').disabled = false; }
 };
 
 let playRetryEnabled = false;

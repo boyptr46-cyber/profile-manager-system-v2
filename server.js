@@ -3393,6 +3393,7 @@ const cookieValue = (req, name) => {
 app.use((req, res, next) => {
   if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
     res.setHeader('Set-Cookie', `pm_session=${SESSION_TOKEN}; HttpOnly; SameSite=Strict; Path=/`);
+    res.setHeader('Cache-Control', 'no-store');
     return next();
   }
   if (req.path.startsWith('/api/') || req.path.startsWith('/extfiles/')) {
@@ -3733,8 +3734,10 @@ app.post('/api/spotify-follow/run', async (req, res) => {
   const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids : [];
   if (!ids.length) return res.status(400).json({ error: 'Pilih profil dulu (ceklis), lalu jalankan' });
   if (!loadSettings().spotifyFollow.artists.length) return res.status(400).json({ error: 'Daftar artis kosong, isi dan simpan dulu' });
-  const applied = await runSpotifyFollowMany(ids);
-  res.json({ applied });
+  const uniq = [...new Set(ids.filter((x) => typeof x === 'string'))];
+  const startedIds = uniq.filter((id) => running.has(id) && !spotifyFollowInFlight.has(id));
+  const applied = await runSpotifyFollowMany(uniq);
+  res.json({ applied, started: startedIds.length, notRunning: uniq.length - startedIds.length });
 });
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
