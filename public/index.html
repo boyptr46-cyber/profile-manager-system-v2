@@ -606,8 +606,8 @@
 
 <dialog id="dlgSpotifyFollow" style="max-width:640px;width:94%">
   <h3 style="margin-top:0">🎤 Makro Follow Artis Spotify</h3>
-  <p class="mut" style="font-size:12px">Tempel daftarnya, satu baris per lagu, format: <b>Nama Artis | Judul Lagu</b>. Artis yang sama dikelompokkan otomatis. Alur per profil: cari artis → follow → cari judul lagu artis itu → like. Sudah follow / sudah ter-like dilewati, tidak jadi unlike. Profil harus sedang Start dan Spotify sudah login.</p>
-  <textarea id="sfList" rows="12" style="width:100%;font-size:13px" placeholder="Hindia | Evaluasi&#10;Hindia | Cincin&#10;.Feast | Nina"></textarea>
+  <p class="mut" style="font-size:12px">Tempel daftarnya, satu baris per lagu, format: <b>Judul Lagu - Nama Artis</b> (atau Nama Artis | Judul Lagu). Artis yang sama dikelompokkan otomatis. Alur per profil: cari artis → follow → cari judul lagu artis itu → like. Sudah follow / sudah ter-like dilewati, tidak jadi unlike. Profil harus sedang Start dan Spotify sudah login.</p>
+  <textarea id="sfList" rows="12" style="width:100%;font-size:13px" placeholder="Evaluasi - Hindia&#10;Cincin - Hindia&#10;Nina - .Feast"></textarea>
   <div id="sfSummary" class="mut" style="font-size:12px;margin-top:6px"></div>
   <label style="flex-direction:row;align-items:center;gap:6px;margin-top:10px"><input type="checkbox" id="sfShuffle"> Acak urutan artis &amp; lagu tiap profil (bawaan: urutan sesuai daftar)</label>
   <div class="sf-foot">
@@ -1691,9 +1691,19 @@ $('#macroPlayBtn').onclick = async () => {
 function sfParse(text) {
   const artists = [];
   for (const line of String(text || '').split('\n')) {
-    const m = line.split('|');
-    if (m.length < 2) continue;
-    const name = m[0].trim(), title = m.slice(1).join('|').trim();
+    // Dua format: "Nama Artis | Judul Lagu" atau format Noah
+    // "Judul Lagu - Nama Artis" (pisah di " - " terakhir; artis
+    // kolaborasi "A, B" artis utamanya yang pertama).
+    let name = '', title = '';
+    if (line.includes('|')) {
+      const m = line.split('|');
+      name = m[0].trim(); title = m.slice(1).join('|').trim();
+    } else {
+      const i = line.lastIndexOf(' - ');
+      if (i < 0) continue;
+      title = line.slice(0, i).trim();
+      name = line.slice(i + 3).split(',')[0].trim();
+    }
     if (!name || !title) continue;
     const ex = artists.find((x) => x.name.toLowerCase() === name.toLowerCase());
     if (ex) { if (!ex.songs.some((t) => t.toLowerCase() === title.toLowerCase())) ex.songs.push(title); }
@@ -1707,13 +1717,13 @@ function sfCollect() {
 function sfSummary() {
   const a = sfParse($('#sfList').value);
   const songs = a.reduce((n, x) => n + x.songs.length, 0);
-  $('#sfSummary').textContent = a.length ? `Terbaca: ${a.length} artis, ${songs} lagu.` : 'Belum ada baris terbaca. Format per baris: Nama Artis | Judul Lagu';
+  $('#sfSummary').textContent = a.length ? `Terbaca: ${a.length} artis, ${songs} lagu.` : 'Belum ada baris terbaca. Format per baris: Judul Lagu - Nama Artis';
 }
 $('#sfList').addEventListener('input', sfSummary);
 $('#spotifyFollowBtn').onclick = async () => {
   try {
     const cfg = await api('/api/spotify-follow');
-    $('#sfList').value = (cfg.artists || []).flatMap((a) => (a.songs && a.songs.length ? a.songs : ['']).map((t) => `${a.name} | ${t}`)).join('\n');
+    $('#sfList').value = (cfg.artists || []).flatMap((a) => (a.songs && a.songs.length ? a.songs : ['']).map((t) => `${t} - ${a.name}`)).join('\n');
     $('#sfShuffle').checked = !!cfg.shuffle;
     sfSummary();
     $('#dlgSpotifyFollow').showModal();
@@ -1723,7 +1733,7 @@ $('#sfCloseBtn').onclick = () => $('#dlgSpotifyFollow').close();
 $('#sfSaveBtn').onclick = async () => {
   try {
     const cfg = sfCollect();
-    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Nama Artis | Judul Lagu');
+    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Judul Lagu - Nama Artis');
     const saved = await api('/api/spotify-follow', 'POST', cfg);
     const songs = saved.artists.reduce((n, x) => n + x.songs.length, 0);
     toast(`💾 Daftar Follow Artis tersimpan: ${saved.artists.length} artis, ${songs} lagu.`);
@@ -1732,7 +1742,7 @@ $('#sfSaveBtn').onclick = async () => {
 $('#sfRunBtn').onclick = async () => {
   try {
     const cfg = sfCollect();
-    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Nama Artis | Judul Lagu');
+    if (!cfg.artists.length) return alert('Tempel minimal satu baris: Judul Lagu - Nama Artis');
     if (!selected.size) return alert('Ceklis profil tujuan dulu di dashboard, profilnya harus sedang Start.');
     await api('/api/spotify-follow', 'POST', cfg);
     const r = await api('/api/spotify-follow/run', 'POST', { ids: [...selected] });

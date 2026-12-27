@@ -5,6 +5,14 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-27
 
+### Parser Follow Artis format Judul - Artis (v104)
+- Satu kolom Follow Artis sekarang menerima format tempel Noah
+  "Judul Lagu - Nama Artis" per baris (pisah di " - " terakhir,
+  artis kolaborasi "A, B" artis utamanya yang pertama), selain
+  format lama "Nama Artis | Judul Lagu". Daftar tersimpan dibuka
+  lagi dalam format Judul - Artis.
+
+
 ### Makro Follow Artis satu kolom + perbaikan like (v103)
 - Laporan Noah: tombol Simpan di atas terus, daftar lagu
   dimasukkan tapi tidak ter-like, dan terlalu banyak kolom.
