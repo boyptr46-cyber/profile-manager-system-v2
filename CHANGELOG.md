@@ -3,6 +3,24 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-27
+
+### Makro Follow Artis Spotify multi-artis (v101)
+- Tombol baru di menu global: 🎤 Follow Artis. Dialognya berisi
+  daftar artis lebih dari 1 (tambah/hapus baris), tiap artis
+  punya daftar judul lagu satu per baris. Tempel massal juga
+  bisa: satu baris "Nama Artis | Judul Lagu", artis yang sama
+  dikelompokkan otomatis. Daftar tersimpan di setting.
+- Alur per profil terpilih yang sedang Start: cari artis di
+  pencarian Spotify, buka halaman artis, klik Follow (sudah
+  Following dilewati), lalu cari tiap judul lagu artis itu dan
+  klik Like/Simpan ke Liked Songs (sudah ter-like dilewati).
+- Opsi acak urutan artis & lagu tiap profil (toggle, bawaan
+  urutan sesuai daftar). Menunggu elemen siap untuk proxy ms
+  besar, jeda manusiawi antar aksi, log per langkah Bahasa
+  Indonesia tampil di status profil. Akun/cookies dan
+  fingerprint tidak berubah.
+
 ## 2026-12-26
 
 ### Play ulang khusus paused (v100)

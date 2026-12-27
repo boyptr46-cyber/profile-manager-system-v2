@@ -383,6 +383,7 @@
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="macroPlayBtn" title="Makro global semua profil: ON cuma klik Play Button Spotify sekali per profil, tidak looping, tidak perintah lain">🎵 Makro Play: OFF</button>
       <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
+      <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
       <button class="sec" id="macroPlayDisableBtn" title="Disable makro paksa: langsung terapkan dan simpan, attempt yang menunggu batal">🛑 Disable Makro</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
@@ -601,6 +602,23 @@
   </form>
 </dialog>
 
+
+<dialog id="dlgSpotifyFollow" style="max-width:760px;width:94%">
+  <h3 style="margin-top:0">🎤 Makro Follow Artis Spotify</h3>
+  <p class="mut" style="font-size:12px">Alur per profil: cari artis → follow → cari judul lagu artis itu → like. Sudah follow / sudah ter-like dilewati. Profil harus sedang Start dan Spotify sudah login.</p>
+  <div id="sfRows"></div>
+  <button type="button" class="sec" id="sfAddBtn">+ Tambah artis</button>
+  <h4>Tempel massal</h4>
+  <p class="mut" style="font-size:12px">Satu baris per lagu, format: <b>Nama Artis | Judul Lagu</b>. Baris artis yang sama dikelompokkan otomatis.</p>
+  <textarea id="sfBulk" rows="5" style="width:100%" placeholder="Hindia | Evaluasi&#10;Hindia | Cincin&#10;.Feast | Nina"></textarea>
+  <button type="button" class="sec" id="sfBulkBtn">Kelompokkan ke daftar di atas</button>
+  <label style="flex-direction:row;align-items:center;gap:6px;margin-top:10px"><input type="checkbox" id="sfShuffle"> Acak urutan artis &amp; lagu tiap profil (bawaan: urutan sesuai daftar)</label>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+    <button type="button" class="sec" id="sfCloseBtn">Tutup</button>
+    <button type="button" class="sec" id="sfSaveBtn">💾 Simpan daftar</button>
+    <button type="button" id="sfRunBtn">▶ Jalankan ke profil terpilih</button>
+  </div>
+</dialog>
 <dialog id="dlgProxy">
   <form id="pxForm" onsubmit="return false">
     <div class="px-hdr">
@@ -1671,6 +1689,81 @@ $('#macroPlayBtn').onclick = async () => {
     setTimeout(refresh, 1200);
   } catch (e) { alert(e.message); }
 };
+
+// ---- Makro Follow Artis Spotify multi-artis (v101) ----
+function sfRowHtml(a) {
+  return `<div class="sf-row" style="border:1px solid var(--line,#333);border-radius:8px;padding:8px;margin-bottom:8px">
+    <div style="display:flex;gap:6px"><input class="sf-artist" placeholder="Nama artis" value="${esc(a ? a.name : '')}" style="flex:1">
+    <button type="button" class="sec sf-del" title="Hapus artis ini">✕</button></div>
+    <textarea class="sf-songs" rows="3" style="width:100%;margin-top:6px" placeholder="Judul lagu, satu per baris">${esc(a ? (a.songs || []).join('\n') : '')}</textarea>
+  </div>`;
+}
+function sfRenderRows(artists) {
+  const box = $('#sfRows');
+  box.innerHTML = (artists && artists.length ? artists : [{ name: '', songs: [] }]).map(sfRowHtml).join('');
+  box.querySelectorAll('.sf-del').forEach((b) => b.onclick = () => { b.closest('.sf-row').remove(); if (!box.children.length) sfRenderRows([]); });
+}
+function sfCollect() {
+  const artists = [];
+  document.querySelectorAll('#sfRows .sf-row').forEach((r) => {
+    const name = r.querySelector('.sf-artist').value.trim();
+    if (!name) return;
+    const songs = r.querySelector('.sf-songs').value.split('\n').map((x) => x.trim()).filter(Boolean);
+    const ex = artists.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (ex) ex.songs = [...new Set([...ex.songs, ...songs])];
+    else artists.push({ name, songs });
+  });
+  return { artists, shuffle: $('#sfShuffle').checked };
+}
+$('#spotifyFollowBtn').onclick = async () => {
+  try {
+    const cfg = await api('/api/spotify-follow');
+    sfRenderRows(cfg.artists);
+    $('#sfShuffle').checked = !!cfg.shuffle;
+    $('#dlgSpotifyFollow').showModal();
+  } catch (e) { alert(e.message); }
+};
+$('#sfAddBtn').onclick = () => {
+  const cur = sfCollect().artists;
+  cur.push({ name: '', songs: [] });
+  sfRenderRows(cur);
+};
+$('#sfBulkBtn').onclick = () => {
+  const cur = sfCollect().artists;
+  for (const line of $('#sfBulk').value.split('\n')) {
+    const m = line.split('|');
+    if (m.length < 2) continue;
+    const name = m[0].trim(), title = m.slice(1).join('|').trim();
+    if (!name || !title) continue;
+    const ex = cur.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (ex) { if (!ex.songs.includes(title)) ex.songs.push(title); }
+    else cur.push({ name, songs: [title] });
+  }
+  sfRenderRows(cur);
+  toast('🎤 Tempelan dikelompokkan per artis. Cek daftarnya, lalu Simpan.');
+};
+$('#sfCloseBtn').onclick = () => $('#dlgSpotifyFollow').close();
+$('#sfSaveBtn').onclick = async () => {
+  try {
+    const cfg = sfCollect();
+    if (!cfg.artists.length) return alert('Isi minimal satu nama artis dulu.');
+    await api('/api/spotify-follow', 'POST', cfg);
+    toast(`💾 Daftar Follow Artis tersimpan: ${cfg.artists.length} artis.`);
+  } catch (e) { alert(e.message); }
+};
+$('#sfRunBtn').onclick = async () => {
+  try {
+    const cfg = sfCollect();
+    if (!cfg.artists.length) return alert('Isi minimal satu nama artis dulu.');
+    if (!selected.size) return alert('Ceklis profil tujuan dulu di dashboard, profilnya harus sedang Start.');
+    await api('/api/spotify-follow', 'POST', cfg);
+    const r = await api('/api/spotify-follow/run', 'POST', { ids: [...selected] });
+    toast(`🎤 Follow Artis jalan di ${r.applied} profil terpilih. Log per langkah tampil di status profil.`);
+    $('#dlgSpotifyFollow').close();
+    setTimeout(refresh, 1200);
+  } catch (e) { alert(e.message); }
+};
+
 let playRetryEnabled = false;
 function renderPlayRetry() {
   const b = $('#playRetryBtn');
@@ -1966,6 +2059,14 @@ function timerInfo(p) {
     parts.push('<div style="font-size:11px;color:#30a46c">✅ Makro Play berhasil</div>');
   } else if (p.macroPlay && p.macroPlay.state === 'disabled') {
     parts.push('<div class="mut" style="font-size:11px">🛑 Makro Play: dimatikan</div>');
+  }
+  if (p.spotifyFollow && p.spotifyFollow.state === 'pending') {
+    parts.push(`<div class="mut" style="font-size:11px">🎤 Follow Artis: ${esc(p.spotifyFollow.step || 'jalan')}…</div>`);
+  } else if (p.spotifyFollow && p.spotifyFollow.state === 'ok') {
+    parts.push(`<div style="font-size:11px;color:#30a46c">✅ Follow Artis ${esc(p.spotifyFollow.step || 'selesai')}</div>`);
+  } else if (p.spotifyFollow && p.spotifyFollow.state === 'error') {
+    const last = (p.spotifyFollow.log || []).slice(-1)[0] || p.spotifyFollow.step || 'error';
+    parts.push(`<div style="font-size:11px;color:#e5484d">⚠ Follow Artis: ${esc(last)}</div>`);
   }
   return parts.join('');
 }
