@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-27
 
+### Makro Follow Artis anti-unlike (v102)
+- Perbaikan laporan "terkadang jadi unlike": lagu yang sudah
+  ter-like tidak diklik lagi. Status ter-like dideteksi dari
+  beberapa sinyal (aria-checked/aria-pressed, label
+  Remove/Hapus/Added/Ditambahkan, class aktif, ikon hijau).
+- Bila status like tidak pasti, lagu dilewati tanpa klik supaya
+  tidak unlike. Perlindungan sama untuk Follow artis (sudah
+  Following / tidak pasti dilewati, tidak unfollow).
+- Sesudah klik Like/Follow, status diverifikasi; bila ternyata
+  kembali belum ter-like/belum follow, diklik sekali lagi untuk
+  mengembalikan dan kejadiannya dicatat di log.
+
 ### Makro Follow Artis Spotify multi-artis (v101)
 - Tombol baru di menu global: 🎤 Follow Artis. Dialognya berisi
   daftar artis lebih dari 1 (tambah/hapus baris), tiap artis
