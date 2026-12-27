@@ -5,6 +5,24 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-27
 
+### Makro Follow Artis satu kolom + perbaikan like (v103)
+- Laporan Noah: tombol Simpan di atas terus, daftar lagu
+  dimasukkan tapi tidak ter-like, dan terlalu banyak kolom.
+- Dialog Follow Artis sekarang SATU kolom teks besar: tempel
+  per baris "Nama Artis | Judul Lagu", pengelompokan per artis
+  otomatis, ringkasan "X artis, Y lagu" tampil langsung.
+  Tombol Simpan + Jalankan selalu terlihat di bawah dialog
+  (tidak lagi nempel di atas / terhalang daftar panjang).
+- Akar lagu tidak ter-like: tempelan massal lama tidak ikut
+  tersimpan bila tombol Kelompokkan belum diklik, dan pencarian
+  lagu membuka halaman hasil umum (kartu teratas tanpa tombol
+  Like baris). Sekarang daftar satu kolom selalu yang disimpan,
+  pencarian lagu membuka halaman hasil lagu (/tracks), dan
+  bila status tombol Like baris tidak pasti, makro mencoba
+  menu "..." lagu (teks Save/Remove to Liked Songs tegas)
+  sebelum menyerah. Anti-unlike v102 tetap berlaku.
+
+
 ### Makro Follow Artis anti-unlike (v102)
 - Perbaikan laporan "terkadang jadi unlike": lagu yang sudah
   ter-like tidak diklik lagi. Status ter-like dideteksi dari

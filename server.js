@@ -2720,7 +2720,7 @@ function disableMacroPlay(force) {
 }
 
 
-// ---------- Makro Follow Artis Spotify multi-artis (v101, anti-unlike v102) ----------
+// ---------- Makro Follow Artis Spotify multi-artis (v101, anti-unlike v102, perbaikan like v103) ----------
 // Perintah Noah: cari artis dulu, di-follow, lalu cari list judul
 // lagu artis itu dan di-like. Judul ditentukan Noah per artis.
 // Sudah Following / sudah ter-like dilewati. Menunggu elemen siap
@@ -2800,6 +2800,35 @@ function sfLikeActionInPage({ title, action }) {
     btn.click();
     return 'diklik';
   }
+  return 'belum';
+}
+// Cadangan menu "..." lagu (v103): bila tombol Like di baris tidak
+// memberi sinyal status jelas, menu lagu memberi teks tegas
+// "Save/Add to your Liked Songs" (belum) vs "Remove from your
+// Liked Songs" (sudah). Hanya klik yang jelas belum.
+function sfLikeMenuInPage({ title, action }) {
+  const norm = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (action === 'open') {
+    const rows = [...document.querySelectorAll('[data-testid="tracklist-row"], [role="row"]')];
+    const row = rows.find((r) => { const l = r.querySelector('a[href*="/track/"]'); return l && norm(l.textContent) === norm(title); })
+      || rows.find((r) => norm(r.textContent).includes(norm(title)) && r.querySelector('a[href*="/track/"]'));
+    if (!row) return 'tidak-ada';
+    row.scrollIntoView({ block: 'center' });
+    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const more = [...row.querySelectorAll('button')].find((b) =>
+      /more options|opsi lainnya|more/i.test(b.getAttribute('aria-label') || '')
+      || b.getAttribute('data-testid') === 'more-button');
+    if (!more) return 'tidak-ada';
+    more.click();
+    return 'dibuka';
+  }
+  const items = [...document.querySelectorAll('[role="menuitem"], [role="menu"] button, [data-testid="context-menu"] button')];
+  const label = (b) => String(b.getAttribute('aria-label') || b.textContent || '').trim();
+  const remove = items.find((b) => /remove from (your )?liked songs|hapus dari lagu yang disukai/i.test(label(b)));
+  if (remove) return 'aktif';
+  const add = items.find((b) => /(save|add) to (your )?liked songs|(simpan|tambahkan) ke lagu yang disukai/i.test(label(b)));
+  if (!add) return items.length ? 'tidak-pasti' : 'tidak-ada';
+  if (action === 'click') { add.click(); return 'diklik'; }
   return 'belum';
 }
 function sfFollowActionInPage({ action }) {
@@ -2889,13 +2918,33 @@ async function sfFollowArtist(page, artist) {
 // ter-like. Sudah ter-like / status tidak pasti dilewati tanpa klik
 // supaya tidak jadi unlike.
 async function sfLikeSong(page, artist, title) {
-  await page.goto('https://open.spotify.com/search/' + encodeURIComponent(`${title} ${artist}`), { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+  // Halaman hasil lagu (/tracks) supaya baris lagu selalu tampil,
+  // bukan kartu hasil teratas yang tidak punya tombol Like baris.
+  await page.goto('https://open.spotify.com/search/' + encodeURIComponent(`${title} ${artist}`) + '/tracks', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
   await waitSpotifyPageSettled(page, MACRO_LOAD_TIMEOUT_MS);
   const state = await sfPollState(page, sfLikeActionInPage, { title, action: 'state' }, SPOTIFY_FOLLOW_STEP_MS, 6000);
   if (state === 'aktif') return 'sudah';
-  if (state === 'tidak-pasti') return 'tidak-pasti';
-  if (state !== 'belum') return 'tidak-ditemukan';
-  return sfClickAndVerify(page, sfLikeActionInPage, { title });
+  if (state === 'belum') return sfClickAndVerify(page, sfLikeActionInPage, { title });
+  // Status baris tidak pasti / tombol tidak ketemu: coba menu "..."
+  // lagu yang teksnya tegas, sebelum menyerah. Anti-unlike tetap:
+  // menu "Remove" = sudah ter-like, tidak diklik.
+  const opened = await page.evaluate(sfLikeMenuInPage, { title, action: 'open' }).catch(() => 'tidak-ada');
+  if (opened === 'dibuka') {
+    await sfSleep(900);
+    const mState = await sfPollState(page, sfLikeMenuInPage, { title, action: 'state' }, 8000, 3000);
+    if (mState === 'aktif') { await page.keyboard.press('Escape').catch(() => {}); return 'sudah-menu'; }
+    if (mState === 'belum') {
+      const clicked = await page.evaluate(sfLikeMenuInPage, { title, action: 'click' }).catch(() => 'tidak-ada');
+      if (clicked === 'diklik') {
+        await sfHuman();
+        const after = await sfPollState(page, sfLikeActionInPage, { title, action: 'state' }, 10000, 4000);
+        return after === 'aktif' ? 'berhasil-menu' : 'diklik-belum-terverifikasi';
+      }
+    }
+    await page.keyboard.press('Escape').catch(() => {});
+    return state === 'tidak-pasti' ? 'tidak-pasti' : 'tidak-ditemukan';
+  }
+  return state === 'tidak-pasti' ? 'tidak-pasti' : 'tidak-ditemukan';
 }
 async function runSpotifyFollow(id) {
   if (spotifyFollowInFlight.has(id)) return { id, skipped: 'sedang jalan' };
@@ -2928,7 +2977,8 @@ async function runSpotifyFollow(id) {
         sfSet(id, 'pending', `cari lagu ${title}`);
         const lr = await sfLikeSong(page, a.name, title).catch((e) => 'error:' + String(e.message || e).split('\n')[0]);
         if (lr === 'berhasil') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) ditemukan, like berhasil`); }
-        else if (lr === 'sudah') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) sudah ter-like, dilewati`); }
+        else if (lr === 'sudah' || lr === 'sudah-menu') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) sudah ter-like, dilewati`); }
+        else if (lr === 'berhasil-menu') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) ditemukan, like berhasil lewat menu lagu`); }
         else if (lr === 'tidak-pasti') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) status like tidak pasti, dilewati supaya tidak unlike`); }
         else if (lr === 'berhasil-ulang') { okCount++; sfLog(id, `lagu "${title}" (${a.name}) sempat unlike/tidak terdaftar, diklik ulang dan like berhasil`); }
         else if (lr === 'tidak-ditemukan') { failCount++; sfLog(id, `lagu "${title}" (${a.name}) tidak ditemukan sesudah timeout ${SPOTIFY_FOLLOW_STEP_MS / 1000} dtk`); }
