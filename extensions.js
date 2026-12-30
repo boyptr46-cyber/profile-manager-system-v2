@@ -25,7 +25,7 @@ const CATALOG = [
   { id: 'kbfnbcaeplbcioakkpcpgfkobkghlhen', name: 'Grammarly', desc: 'Pemeriksa tata bahasa' },
 ];
 
-module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor }) {
+module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled }) {
   const EXT_DIR = path.join(DATA_DIR, 'extensions');
   const SOURCES_FILE = path.join(EXT_DIR, '.local-sources.json');
   fs.mkdirSync(EXT_DIR, { recursive: true });
@@ -106,6 +106,14 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
   function injectDirs(profile, profileDir) {
     const direct = directInstalledIds(profileDir);
     const dirs = [];
+    // Ekstensi bawaan Spotify Lock (v107): disuntik ke semua profil
+    // bila ON di dashboard, tanpa perlu pasang manual per profil.
+    try {
+      if (!spotifyLockEnabled || spotifyLockEnabled()) {
+        const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
+        if (fs.existsSync(path.join(builtin, 'manifest.json'))) dirs.push(builtin);
+      }
+    } catch (e) {}
     for (const id of (profile.extensions || []).filter(validId)) {
       const dir = extDir(id);
       if (!fs.existsSync(path.join(dir, 'manifest.json'))) continue;

@@ -1,0 +1,1 @@
+{"content_scripts":[{"js":["content.js"],"matches":["https://open.spotify.com/*"],"run_at":"document_idle"}],"description":"Mengunci shuffle, repeat (looping), dan play Spotify tetap ON, plus watchdog iklan stuck.","manifest_version":3,"name":"Spotify Lock - Profile Manager","version":"1.0.0"}

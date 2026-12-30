@@ -3,6 +3,21 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-30
+
+### Kunci Shuffle+Loop+Play Spotify + watchdog iklan stuck (v107)
+- Ekstensi bawaan baru `extensions-builtin/spotify-lock` disuntik
+  otomatis ke semua profil saat Start (tombol dashboard
+  "🔒 Kunci Shuffle+Loop+Play", bawaan ON). Shuffle yang mati
+  diklik ON, repeat dikunci di repeat-all (looping), lagu paused
+  diklik Play lagi. Yang sudah ON/playing tidak disentuh, jeda
+  antar-klik agar tidak berputar.
+- Watchdog iklan stuck: iklan yang pause >10 detik diklik Play,
+  iklan beku tanpa progress >75 detik di-reload sekali (jeda
+  reload 5 menit). Iklan normal yang jalan tidak diganggu.
+- Perubahan ON/OFF berlaku sesudah profil di-restart (ekstensi
+  dimuat saat profil Start).
+
 ## 2026-12-27
 
 ### Teks petunjuk Follow Artis disederhanakan (v106)

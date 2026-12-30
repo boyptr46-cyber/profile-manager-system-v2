@@ -581,6 +581,9 @@ const normMacroPlay = (v) => ({ enabled: !!(v && v.enabled === true) });
 // aktif yang Spotify-nya paused diklik Play sekali; yang playing
 // tidak disentuh (label tombol menentukan klik). Bukan makro lama.
 const normPlayRetry = (v) => ({ enabled: !!(v && v.enabled === true) });
+// Spotify Lock (v107): ekstensi bawaan mengunci shuffle+repeat+play
+// tetap ON + watchdog iklan stuck. Bawaan ON; OFF tersimpan.
+const normSpotifyLock = (v) => ({ enabled: !(v && v.enabled === false) });
 // Makro Follow Artis Spotify multi-artis (v101): daftar artis +
 // judul lagu per artis ditentukan Noah. shuffle=false (bawaan) =
 // urutan sesuai daftar; true = urutan artis/lagu diacak per profil.
@@ -604,10 +607,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), macroPlay: normMacroPlay(j.macroPlay), playRetry: normPlayRetry(j.playRetry), spotifyFollow: normSpotifyFollow(j.spotifyFollow) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), macroPlay: normMacroPlay(j.macroPlay), playRetry: normPlayRetry(j.playRetry), spotifyLock: normSpotifyLock(j.spotifyLock), spotifyFollow: normSpotifyFollow(j.spotifyFollow) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, macroPlay: normMacroPlay(null), playRetry: normPlayRetry(null), spotifyFollow: normSpotifyFollow(null) };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, macroPlay: normMacroPlay(null), playRetry: normPlayRetry(null), spotifyLock: normSpotifyLock(null), spotifyFollow: normSpotifyFollow(null) };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -622,6 +625,7 @@ function saveSettings(st) {
     timerGlobal: st && 'timerGlobal' in st ? normTimerGlobal(st.timerGlobal) : cur.timerGlobal,
     macroPlay: st && 'macroPlay' in st ? normMacroPlay(st.macroPlay) : cur.macroPlay,
     playRetry: st && 'playRetry' in st ? normPlayRetry(st.playRetry) : cur.playRetry,
+    spotifyLock: st && 'spotifyLock' in st ? normSpotifyLock(st.spotifyLock) : cur.spotifyLock,
     spotifyFollow: st && 'spotifyFollow' in st ? normSpotifyFollow(st.spotifyFollow) : cur.spotifyFollow,
   };
   if (!next.timerGlobal) delete next.timerGlobal;
@@ -3529,10 +3533,10 @@ app.use((req, res, next) => {
   }
   return res.status(401).json({ error: 'Dashboard terkunci. Masukkan password dashboard dulu.', code: 'LOCKED' });
 });
-const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor });
+const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 106;
+const SERVER_VERSION = 107;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3722,6 +3726,15 @@ app.post('/api/play-retry', (req, res) => {
   const saved = saveSettings({ playRetry: { enabled } });
   if (enabled) playRetryTick().catch((e) => console.error('[play-ulang]', e.message));
   res.json({ ...saved.playRetry });
+});
+// Spotify Lock ON/OFF (bawaan ON): ekstensi bawaan disuntik saat
+// profil Start, jadi perubahan berlaku sesudah profil di-restart.
+app.get('/api/spotify-lock', (req, res) => res.json(loadSettings().spotifyLock));
+app.post('/api/spotify-lock', (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  const saved = saveSettings({ spotifyLock: { enabled } });
+  res.json({ ...saved.spotifyLock, restartNeeded: running.size });
 });
 // Makro Follow Artis Spotify multi-artis (v101): simpan daftar
 // artis+judul, lalu jalankan ke profil terpilih yang sedang Start.
