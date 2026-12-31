@@ -382,7 +382,7 @@
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
-      <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. Berlaku sesudah profil di-restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
+      <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
       <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
       <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
@@ -1759,7 +1759,7 @@ $('#spotifyLockBtn').onclick = async () => {
     const next = !spotifyLockEnabled;
     const r = await api('/api/spotify-lock', 'POST', { enabled: next });
     spotifyLockEnabled = !!r.enabled; renderSpotifyLock();
-    toast(next ? '🔒 Kunci Shuffle+Loop+Play ON. Restart profil agar ekstensinya masuk.' : '🔒 Kunci Shuffle+Loop+Play OFF. Restart profil agar ekstensinya lepas.');
+    toast(next ? '🔒 Kunci Shuffle+Loop+Play ON. Sinkron live ke ekstensi profil yang jalan, tanpa restart.' : '🔒 Kunci Shuffle+Loop+Play OFF. Ekstensi di profil yang jalan ikut diam, tanpa restart.');
   } catch (e) { alert(e.message); }
 };
 let playRetryEnabled = false;

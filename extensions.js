@@ -107,12 +107,14 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     const direct = directInstalledIds(profileDir);
     const dirs = [];
     // Ekstensi bawaan Spotify Lock (v107): disuntik ke semua profil
-    // bila ON di dashboard, tanpa perlu pasang manual per profil.
+    // tanpa perlu pasang manual per profil. v113: SELALU disuntik
+    // walau toggle OFF, karena on/off-nya sinkron live dari
+    // dashboard/tombol ekstensi (content script diam saat OFF);
+    // dulu OFF saat Start = ekstensi tidak masuk dan menyalakan
+    // toggle mengharuskan restart profil.
     try {
-      if (!spotifyLockEnabled || spotifyLockEnabled()) {
-        const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
-        if (fs.existsSync(path.join(builtin, 'manifest.json'))) dirs.push(builtin);
-      }
+      const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
+      if (fs.existsSync(path.join(builtin, 'manifest.json'))) dirs.push(builtin);
     } catch (e) {}
     for (const id of (profile.extensions || []).filter(validId)) {
       const dir = extDir(id);

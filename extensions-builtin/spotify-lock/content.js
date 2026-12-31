@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v112): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v113): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -18,7 +18,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v112'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v113'; } catch (e) {}
 
   var CHECK_MS = 3000;
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
@@ -28,6 +28,60 @@
   var RELOAD_COOLDOWN_MS = 5 * 60 * 1000;
   var YANK_COOLDOWN_MS = 60000;   // jeda tarik-kembali ke Liked Songs
   var YANK_CONFIRM_TICKS = 2;     // melenceng harus terbaca 2x berturut
+
+  // ---- On/off sinkron dengan dashboard (v113, permintaan Noah) ----
+  // Ekstensi selalu terpasang; yang di-on/off adalah aksinya.
+  // Keadaan dibaca dari server dashboard lokal tiap 5 detik dan
+  // tombol kecil di halaman Spotify bisa mengubahnya balik, jadi
+  // dashboard dan semua profil selalu sinkron tanpa restart.
+  var SYNC_URL = 'http://127.0.0.1:3000/ext-sync/spotify-lock';
+  var lockEnabled = null; // null = belum sinkron pertama
+  var syncStartedAt = Date.now();
+  function renderToggle() {
+    try {
+      var b = document.getElementById('pm-spotify-lock-toggle');
+      if (!b) {
+        b = document.createElement('button');
+        b.id = 'pm-spotify-lock-toggle';
+        b.type = 'button';
+        b.title = 'Kunci Shuffle+Loop+Play (sinkron dengan dashboard Profile Manager)';
+        b.style.cssText = 'position:fixed;right:12px;bottom:96px;z-index:2147483647;'
+          + 'padding:4px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.35);'
+          + 'background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.4;'
+          + 'cursor:pointer;opacity:.88';
+        b.addEventListener('click', function () {
+          var next = lockEnabled !== true;
+          lockEnabled = next; renderToggle();
+          fetch(SYNC_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: next }),
+          }).then(function (r) { return r.json(); })
+            .then(function (j) { if (j && typeof j.enabled === 'boolean') { lockEnabled = j.enabled; renderToggle(); } })
+            .catch(function () { /* server dashboard mati: keadaan lokal tetap dipakai */ });
+        });
+        (document.body || document.documentElement).appendChild(b);
+      }
+      b.textContent = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF');
+      b.style.color = lockEnabled ? '#1ed760' : '#fff';
+    } catch (e) {}
+  }
+  function syncLock() {
+    fetch(SYNC_URL, { method: 'GET' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && typeof j.enabled === 'boolean') lockEnabled = j.enabled;
+        renderToggle();
+      })
+      .catch(function () {
+        // Dashboard tidak terjangkau: pakai keadaan terakhir; belum
+        // pernah sinkron sama sekali -> anggap ON (bawaan dashboard).
+        if (lockEnabled === null && Date.now() - syncStartedAt > 4000) lockEnabled = true;
+        renderToggle();
+      });
+  }
+  syncLock();
+  setInterval(syncLock, 5000);
 
   var lastClick = { shuffle: 0, repeat: 0, play: 0, yank: 0 };
   var yankSeen = { trackId: null, count: 0 };
@@ -220,6 +274,12 @@
 
   function tick() {
     try {
+      renderToggle(); // tombol bisa hilang saat Spotify render ulang
+      // OFF dari dashboard/tombol ekstensi: diam total (tidak klik
+      // apa pun). Belum sinkron pertama: tunggu sebentar agar
+      // keadaan OFF tidak dilanggar klik awal.
+      if (lockEnabled === false) return;
+      if (lockEnabled === null && Date.now() - syncStartedAt <= 4000) return;
       var now = Date.now();
       // Makro Follow Artis lagi jalan di tab ini: jangan klik player
       // bar / reload, bisa menutup menu like atau memotong langkahnya.

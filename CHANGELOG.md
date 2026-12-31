@@ -5,6 +5,39 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Restore pages auto-tutup, profil langsung Liked Songs, on/off sinkron ekstensi (v113)
+- Laporan Noah (screenshot): notif "Restore pages? Chrome didn't
+  shut down correctly" muncul di browser profil; minta auto-close
+  di ekstensi, profil terbuka langsung masuk
+  https://open.spotify.com/collection/tracks, dan on/off yang
+  sinkron di ekstensi.
+- Restore pages: dialog itu UI Chrome, bukan halaman web, jadi
+  ekstensi tidak bisa mengklik tutupnya. Dicegah munculnya dari
+  akarnya: sebelum Start/Login Manual profil ditandai keluar
+  bersih di Preferences (exit_type Normal + exited_cleanly) dan
+  launch mengirim --disable-session-crashed-bubble +
+  --hide-crash-restore-bubble. Hasilnya notif tidak muncul lagi,
+  bukan ditutup sesudah muncul.
+- Profil langsung Liked Songs: bila Kunci Shuffle+Loop+Play ON,
+  tab pertama profil yang Start dipaksa ke
+  https://open.spotify.com/collection/tracks (walau sesi Chrome
+  memulihkan tab lain); tab riwayat/URL awal lain tetap dibuka
+  sesudahnya. Lock OFF = perilaku lama.
+- On/off sinkron: ekstensi bawaan sekarang SELALU disuntik ke
+  semua profil; yang di-on/off adalah aksinya. Keadaan dibaca
+  live dari dashboard tiap 5 detik (endpoint khusus
+  /ext-sync/spotify-lock, hanya boolean enabled, Origin dibatasi
+  persis open.spotify.com), dan ada tombol kecil "🔒 Lock:
+  ON/OFF" di halaman Spotify yang mengubahnya balik. Mengubah
+  toggle di dashboard ATAU di ekstensi langsung berlaku di semua
+  profil yang jalan tanpa restart. OFF = ekstensi diam total,
+  tidak klik apa pun.
+- Penanda ekstensi naik: dataset.pmSpotifyLock=v113, manifest
+  ekstensi 1.4.0.
+- Cara pakai: update dari GitHub, lalu restart profil sekali agar
+  ekstensi v113 masuk; sesudah itu on/off sinkron tanpa restart.
+  Uji live di RDP Noah belum terkonfirmasi.
+
 ### Label "test" di browser profil dihilangkan, profil kembali Chrome asli (v112)
 - Laporan Noah: profil ada label test terus di browser profil dan
   profil tidak jalan, karena ada ekstensi.

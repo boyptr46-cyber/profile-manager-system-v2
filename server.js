@@ -732,6 +732,26 @@ function syncProfileLanguagePrefs(profileDir, locale) {
     fs.writeFileSync(prefFile, JSON.stringify(prefs));
   } catch (e) { /* gagal menulis Preferences tidak boleh menggagalkan Start */ }
 }
+// v113 (permintaan Noah): notif "Restore pages? Chrome didn't shut
+// down correctly" jangan muncul lagi. Dialog itu UI Chrome, BUKAN
+// halaman web, jadi ekstensi/content script tidak bisa mengklik
+// tutupnya. Cara yang benar: cegah munculnya — tandai profil
+// keluar bersih di Preferences sebelum launch (exit_type Normal +
+// exited_cleanly) dan kirim flag penekan bubble crash-restore di
+// argumen launch (Start maupun Login Manual).
+function cleanCrashRestorePrefs(profileDir) {
+  if (!profileDir) return;
+  try {
+    const prefFile = path.join(profileDir, 'Default', 'Preferences');
+    let prefs = {};
+    try { prefs = JSON.parse(fs.readFileSync(prefFile, 'utf8')); } catch (e) { prefs = {}; }
+    if (!prefs || typeof prefs !== 'object') prefs = {};
+    prefs.profile = { ...(prefs.profile || {}), exit_type: 'Normal', exited_cleanly: true };
+    fs.mkdirSync(path.dirname(prefFile), { recursive: true });
+    fs.writeFileSync(prefFile, JSON.stringify(prefs));
+  } catch (e) { /* gagal menulis Preferences tidak boleh menggagalkan Start */ }
+}
+const NO_RESTORE_BUBBLE_ARGS = ['--disable-session-crashed-bubble', '--hide-crash-restore-bubble'];
 
 // Fungsi ini diserialisasi (toString) dan dijalankan di halaman profil.
 // Harus self-contained: tidak boleh merujuk variabel server.
@@ -1876,7 +1896,16 @@ async function launchInner(profile, opts = {}) {
   const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
   const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
   const startUrls = String(profile.startUrl || '').split(/\r?\n/).map(normUrl).filter(isRestorableUrl);
-  const restoreUrls = savedUrls.length ? savedUrls : startUrls;
+  // v113 (permintaan Noah): profil terbuka LANGSUNG masuk Liked
+  // Songs sebagai tab pertama bila Kunci Shuffle+Loop+Play ON.
+  // Tab lain dari riwayat/URL awal tetap dibuka sesudahnya
+  // (duplikat Liked Songs dibuang). Lock OFF = perilaku lama.
+  const LIKED_SONGS_URL = 'https://open.spotify.com/collection/tracks';
+  const lockOnAtStart = loadSettings().spotifyLock.enabled;
+  const baseUrls = savedUrls.length ? savedUrls : startUrls;
+  const restoreUrls = lockOnAtStart
+    ? [LIKED_SONGS_URL, ...baseUrls.filter((u) => u.replace(/\/+$/, '') !== LIKED_SONGS_URL)]
+    : baseUrls;
   let isSmallApp = false;
   try {
     let geo = null;
@@ -1954,6 +1983,7 @@ async function launchInner(profile, opts = {}) {
       args: [
         '--no-first-run',
         '--no-default-browser-check',
+        ...NO_RESTORE_BUBBLE_ARGS,
         '--disable-search-engine-choice-screen',
         // JANGAN pakai --disable-blink-features=AutomationControlled: flag
         // blink-features ada di daftar bad-flags Chromium, memicu infobar
@@ -2045,6 +2075,7 @@ async function launchInner(profile, opts = {}) {
       if (wvSrc) { try { fs.mkdirSync(profileDir, { recursive: true }); fs.cpSync(wvSrc, wvDst, { recursive: true, force: true }); } catch (e) {} }
     }
     syncProfileLanguagePrefs(profileDir, eff.locale);
+    cleanCrashRestorePrefs(profileDir);
     ctx = await chromium.launchPersistentContext(profileDir, opts);
     // Muat ekstensi suntik ke Chrome asli lewat CDP (v112, lihat
     // catatan isRealChrome di atas). Kegagalan satu ekstensi TIDAK
@@ -2178,7 +2209,11 @@ async function launchInner(profile, opts = {}) {
   const firstPage = ctx.pages()[0] || (await ctx.newPage());
   if (restoreUrls.length) {
     const cur = firstPage.url();
-    if (!cur || cur === 'about:blank' || !isRestorableUrl(cur)) {
+    // Lock ON: tab pertama dipaksa ke Liked Songs walau sesi Chrome
+    // memulihkan tab lain (kecuali sudah di Liked Songs).
+    if (lockOnAtStart) {
+      if (!/open\.spotify\.com\/collection\/tracks\b/i.test(cur || '')) openUrl(firstPage, restoreUrls[0]);
+    } else if (!cur || cur === 'about:blank' || !isRestorableUrl(cur)) {
       openUrl(firstPage, restoreUrls[0]);
     }
     if (!isSmallApp && restoreUrls.length > 1) {
@@ -3229,6 +3264,12 @@ app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     return next();
   }
+  // v113: sinkron on/off ekstensi Spotify Lock. Endpoint ini hanya
+  // membaca/menulis boolean enabled (tanpa data profil/akun), jadi
+  // dikecualikan dari cookie sesi agar content script di
+  // open.spotify.com bisa sinkron live; Origin-nya tetap dibatasi
+  // persis https://open.spotify.com di handler-nya.
+  if (req.path === '/ext-sync/spotify-lock') return next();
   if (req.path.startsWith('/api/') || req.path.startsWith('/extfiles/')) {
     const origin = req.headers.origin;
     if (origin && !originAllowed(origin)) {
@@ -3365,7 +3406,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 112;
+const SERVER_VERSION = 113;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3539,14 +3580,49 @@ app.post('/api/play-retry', (req, res) => {
   if (enabled) playRetryTick().catch((e) => console.error('[play-ulang]', e.message));
   res.json({ ...saved.playRetry });
 });
-// Spotify Lock ON/OFF (bawaan ON): ekstensi bawaan disuntik saat
-// profil Start, jadi perubahan berlaku sesudah profil di-restart.
+// Spotify Lock ON/OFF (bawaan ON). v113: ekstensi bawaan SELALU
+// disuntik saat profil Start dan keadaan on/off-nya sinkron live
+// (ekstensi polling /ext-sync/spotify-lock tiap 5 detik + tombol
+// on/off kecil di halaman Spotify), jadi mengubah toggle di
+// dashboard ATAU di ekstensi langsung berlaku di semua profil
+// yang jalan tanpa restart.
 app.get('/api/spotify-lock', (req, res) => res.json(loadSettings().spotifyLock));
 app.post('/api/spotify-lock', (req, res) => {
   const enabled = req.body && req.body.enabled;
   if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
   const saved = saveSettings({ spotifyLock: { enabled } });
-  res.json({ ...saved.spotifyLock, restartNeeded: running.size });
+  res.json({ ...saved.spotifyLock, restartNeeded: 0 });
+});
+const extSyncCors = (req, res) => {
+  const origin = req.headers.origin;
+  if (origin && origin !== 'https://open.spotify.com') return false;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    // Halaman publik (https) mengambil loopback: Chrome mewajibkan
+    // izin Private Network Access pada preflight.
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    res.setHeader('Vary', 'Origin');
+  }
+  return true;
+};
+app.options('/ext-sync/spotify-lock', (req, res) => {
+  if (!extSyncCors(req, res)) return res.status(403).end();
+  res.status(204).end();
+});
+app.get('/ext-sync/spotify-lock', (req, res) => {
+  if (!extSyncCors(req, res)) return res.status(403).json({ error: 'Origin ditolak' });
+  res.json(loadSettings().spotifyLock);
+});
+app.post('/ext-sync/spotify-lock', (req, res) => {
+  if (!extSyncCors(req, res) || req.headers.origin !== 'https://open.spotify.com') {
+    return res.status(403).json({ error: 'Origin ditolak' });
+  }
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  const saved = saveSettings({ spotifyLock: { enabled } });
+  res.json({ ...saved.spotifyLock });
 });
 // Makro Follow Artis Spotify multi-artis (v101): simpan daftar
 // artis+judul, lalu jalankan ke profil terpilih yang sedang Start.
@@ -5215,6 +5291,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
+      ...NO_RESTORE_BUBBLE_ARGS,
       `--user-agent=${manualUA}`,
       // Chrome asli >=137 mengabaikan --load-extension (ekstensi di
       // bawah); matikan fitur penonaktifnya agar ekstensi suntik
@@ -5241,6 +5318,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
     if (manExt) args.push(...manExt);
     args.push('https://accounts.google.com');
 
+    cleanCrashRestorePrefs(profileDir);
     const proc = spawn(exe, args, { stdio: 'ignore', detached: false });
     // Spawn berhasil: baru hapus cache cookie JSON lama agar Start
     // berikutnya membaca cookie login baru dari browser. Bila proxy/
