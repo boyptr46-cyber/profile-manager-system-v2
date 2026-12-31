@@ -5,6 +5,26 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Penjaga Liked Songs semua halaman + label IP proxy (v118)
+- Permintaan Noah: penjaga jalan di semua halaman Spotify, lagu
+  melenceng langsung ditarik balik tanpa nunggu beres, dan IP
+  proxy dilabeli di ekstensi dekat ikon gembok.
+- Dulu penjaga hanya menilai di halaman Liked Songs; di beranda
+  lagu melenceng tidak ditarik. Sekarang daftar Liked Songs
+  di-cache tiap halaman itu terbuka, jadi di halaman mana pun
+  lagu di luar daftar terdeteksi melenceng dan ditarik balik
+  (pindah ke Liked Songs lalu play dari sana) dalam hitungan
+  detik. Lagu Liked yang diputar dari album/pencarian tidak
+  ditarik; cache belum lengkap diverifikasi dulu di halaman
+  Liked Songs sebelum menarik.
+- Tombol gembok ekstensi sekarang menampilkan label proxy profil
+  ini (negara + host:port, protokol di tooltip) supaya terlihat
+  proxy yang mana. Username/password proxy tidak ditulis ke
+  ekstensi. Label mengikuti proxy saat profil Start; switch
+  proxy berlaku Start berikutnya seperti sebelumnya.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v118 masuk.
+
 ### Switch HTTP/SOCKS5 semua proxy, setting tersimpan (v117)
 - Permintaan Noah: semua proxy bisa switch SOCKS5 atau HTTP,
   lalu settingannya disimpan.

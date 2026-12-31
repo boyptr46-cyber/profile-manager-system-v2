@@ -103,6 +103,42 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
   // Folder ekstensi suntik yang perlu dimuat untuk profil ini. Ekstensi
   // yang ID browser-nya sudah terpasang langsung di profil TIDAK disuntik
   // duplikat (versi langsung yang menang, storage-nya sama-sama di profil).
+  // Salinan ekstensi bawaan per profil (v118, permintaan Noah):
+  // label IP proxy di ekstensi dekat ikon gembok, supaya terlihat
+  // profil ini memakai proxy yang mana. Config hanya berisi nama
+  // profil + host:port + protokol + negara proxy; username dan
+  // password proxy TIDAK pernah ditulis ke ekstensi. Gagal membuat
+  // salinan = pakai folder bawaan bersama (tanpa label).
+  function builtinForProfile(builtin, profile) {
+    try {
+      const pid = String((profile && profile.id) || '');
+      if (!/^[\w-]{1,64}$/.test(pid)) return null;
+      let proxyLabel = 'Direct (tanpa proxy)';
+      let proxyTitle = 'Profil ini tidak memakai proxy';
+      const raw = String((profile && profile.proxyServer) || '').trim();
+      if (raw) {
+        const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'http://' + raw);
+        const proto = String(profile.proxyProtocol || u.protocol.replace(':', '') || 'http').toUpperCase();
+        const country = profile.proxyGeo && profile.proxyGeo.country
+          ? String(profile.proxyGeo.country).toUpperCase() + ' ' : '';
+        proxyLabel = country + u.hostname + (u.port ? ':' + u.port : '');
+        proxyTitle = 'Proxy profil ini: ' + proxyLabel + ' (' + proto + ')';
+      }
+      const dir = path.join(DATA_DIR, 'builtin-extensions', pid, 'spotify-lock');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const f of ['manifest.json', 'content.js']) {
+        fs.copyFileSync(path.join(builtin, f), path.join(dir, f));
+      }
+      const cfg = {
+        profileName: String((profile && profile.name) || ''),
+        proxyLabel,
+        proxyTitle,
+      };
+      fs.writeFileSync(path.join(dir, 'config.js'),
+        'window.__PM_SPOTIFY_LOCK_CONFIG__ = ' + JSON.stringify(cfg) + ';\n');
+      return dir;
+    } catch (e) { return null; }
+  }
   function injectDirs(profile, profileDir) {
     const direct = directInstalledIds(profileDir);
     const dirs = [];
@@ -114,7 +150,9 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     // toggle mengharuskan restart profil.
     try {
       const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
-      if (fs.existsSync(path.join(builtin, 'manifest.json'))) dirs.push(builtin);
+      if (fs.existsSync(path.join(builtin, 'manifest.json'))) {
+        dirs.push(builtinForProfile(builtin, profile) || builtin);
+      }
     } catch (e) {}
     for (const id of (profile.extensions || []).filter(validId)) {
       const dir = extDir(id);

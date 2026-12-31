@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v114): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v118): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -18,7 +18,12 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v114'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v118'; } catch (e) {}
+  // Label IP proxy profil ini (v118, permintaan Noah): diisi server
+  // lewat config.js salinan ekstensi per profil, ditampilkan di
+  // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
+  var pmCfg = window.__PM_SPOTIFY_LOCK_CONFIG__ || {};
+  var proxyLabel = String(pmCfg.proxyLabel || '').trim();
 
   var CHECK_MS = 3000;
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
@@ -44,7 +49,9 @@
         b = document.createElement('button');
         b.id = 'pm-spotify-lock-toggle';
         b.type = 'button';
-        b.title = 'Kunci Shuffle+Loop+Play (sinkron dengan dashboard Profile Manager)';
+        b.title = 'Kunci Shuffle+Loop+Play (sinkron dengan dashboard Profile Manager)'
+          + (pmCfg.proxyTitle ? ' — ' + pmCfg.proxyTitle : '')
+          + (pmCfg.profileName ? ' — profil ' + pmCfg.profileName : '');
         b.style.cssText = 'position:fixed;right:12px;bottom:96px;z-index:2147483647;'
           + 'padding:4px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.35);'
           + 'background:rgba(0,0,0,.72);color:#fff;font-size:12px;line-height:1.4;'
@@ -62,7 +69,8 @@
         });
         (document.body || document.documentElement).appendChild(b);
       }
-      b.textContent = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF');
+      b.textContent = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF')
+        + (proxyLabel ? ' • ' + proxyLabel : '');
       b.style.color = lockEnabled ? '#1ed760' : '#fff';
     } catch (e) {}
   }
@@ -291,27 +299,74 @@
     }
     return { titles: titles, count: n };
   }
+  // Cache daftar Liked Songs (v118): tiap halaman Liked Songs
+  // terbuka, id+judul baris yang termuat disimpan. Bila seluruh
+  // daftar termuat (baris = total), cache ditandai lengkap dan
+  // diganti utuh (lagu yang di-unlike ikut hilang). Cache lengkap
+  // ini yang membuat penjaga bisa menilai melenceng di SEMUA
+  // halaman Spotify, bukan cuma halaman Liked Songs (laporan Noah
+  // 31 Des 2026: di beranda lagu melenceng tidak ditarik).
+  var LIKED_CACHE_KEY = 'pmLikedCacheV1';
+  function readLikedCache() {
+    try {
+      var c = JSON.parse(localStorage.getItem(LIKED_CACHE_KEY) || 'null');
+      if (c && c.ids && c.titles) return c;
+    } catch (e) {}
+    return null;
+  }
+  function updateLikedCache(rows, rowTitles, total) {
+    try {
+      var loaded = Math.max(rows.count, rowTitles.count);
+      var complete = total != null && loaded >= total;
+      var prev = complete ? null : readLikedCache();
+      var ids = prev && prev.ids ? prev.ids : {};
+      var titles = prev && prev.titles ? prev.titles : {};
+      Object.keys(rows.ids).forEach(function (k) { ids[k] = true; });
+      Object.keys(rowTitles.titles).forEach(function (k) { titles[k] = true; });
+      localStorage.setItem(LIKED_CACHE_KEY, JSON.stringify({
+        ids: ids, titles: titles,
+        complete: complete || !!(prev && prev.complete && total != null && prev.total === total),
+        total: total, at: Date.now(),
+      }));
+    } catch (e) {}
+  }
   // 'in' masih di jalur, 'out' terbukti melenceng, 'unknown' belum
-  // bisa dipastikan (jangan tarik), 'suspect' dugaan kuat untuk
-  // daftar kecil yang barisnya belum termuat semua (virtual list):
-  // lagu tidak ada di baris termuat padahal totalnya kecil.
+  // bisa dipastikan (jangan tarik), 'suspect' dugaan kuat: di
+  // halaman Liked Songs daftar kecil belum termuat semua, atau di
+  // halaman lain context bukan Liked Songs tapi cache belum
+  // lengkap (perlu verifikasi di halaman Liked Songs). Suspect
+  // dikonfirmasi beberapa putaran berturut di tick() sebelum
+  // ditarik, jadi kedipan render tidak memicu tarikan.
   function likedLaneState() {
     var id = currentTrackId();
     var title = currentTrackTitle();
     var key = id || title || null;
-    if (!key || !onLikedPage()) return { state: 'unknown', trackId: key };
+    if (!key) return { state: 'unknown', trackId: key };
+    if (!onLikedPage()) {
+      // Semua halaman (v118): context Liked Songs = di jalur.
+      if (contextKind() === 'liked') return { state: 'in', trackId: key };
+      var cache = readLikedCache();
+      if (cache && ((id && cache.ids[id]) || (title && cache.titles[title]))) {
+        return { state: 'in', trackId: key };
+      }
+      if (cache && cache.complete) return { state: 'out', trackId: key };
+      // Cache belum lengkap: lagu Liked yang diputar dari album/
+      // pencarian context-nya memang bukan Liked Songs, jadi belum
+      // terbukti melenceng. 'suspect' -> yankBack memindahkan ke
+      // halaman Liked Songs untuk verifikasi, di sana lane dinilai
+      // ulang: masih di daftar = tidak ditarik, di luar = ditarik.
+      if (contextKind() === 'other') return { state: 'suspect', trackId: key };
+      return { state: 'unknown', trackId: key };
+    }
     var rows = likedRowIds();
     var rowTitles = likedRowTitles();
     if (!rows.count && !rowTitles.count) return { state: 'unknown', trackId: key };
-    if ((id && rows.ids[id]) || (title && rowTitles.titles[title])) return { state: 'in', trackId: key };
     var total = likedTotalCount();
+    updateLikedCache(rows, rowTitles, total);
+    if ((id && rows.ids[id]) || (title && rowTitles.titles[title])) return { state: 'in', trackId: key };
     var loaded = Math.max(rows.count, rowTitles.count);
     if (total != null && loaded >= total) return { state: 'out', trackId: key };
     if (contextKind() === 'other') return { state: 'out', trackId: key };
-    // Daftar kecil (<=30) tapi virtual list belum memuat semua
-    // baris: lagu yang main tidak ketemu = dugaan melenceng.
-    // Dikonfirmasi beberapa putaran berturut di tick() sebelum
-    // ditarik, jadi kedipan render tidak memicu tarikan.
     if (total != null && total <= 30 && loaded >= Math.min(total, 5)) {
       return { state: 'suspect', trackId: key };
     }
@@ -330,6 +385,17 @@
   //  - tidak ada baris terbaca -> klik hijau dua kali berjeda
   //    (pause, lalu play memulai Liked Songs).
   function yankBack(now) {
+    // Di halaman lain (beranda/album/pencarian): tidak ada tombol
+    // hijau/baris Liked Songs di sini, jadi pindah dulu ke halaman
+    // Liked Songs (pemutaran tidak berhenti). Di sana tick menilai
+    // ulang dan menarik balik langsung, tanpa nunggu lagu beres.
+    if (!onLikedPage()) {
+      if (now - lastClick.yank < YANK_COOLDOWN_MS) return false;
+      lastClick.yank = now;
+      try { sessionStorage.setItem('pmYankPendingAt', String(now)); } catch (e) {}
+      location.assign('/collection/tracks');
+      return true;
+    }
     var green = likedPlayButton();
     var gs = likedPlayState(green);
     if (green && gs === 'paused') return click('yank', green, now, YANK_COOLDOWN_MS);
@@ -463,9 +529,10 @@
       if (lane.state === 'out' || lane.state === 'suspect') {
         if (yankSeen.trackId === lane.trackId) yankSeen.count++;
         else yankSeen = { trackId: lane.trackId, count: 1 };
-        // 'out' terbukti: 2 putaran. 'suspect' daftar kecil: 3
-        // putaran (~9 dtk) agar render virtual list sempat termuat.
-        var need = lane.state === 'out' ? YANK_CONFIRM_TICKS : 3;
+        // 'out' terbukti maupun 'suspect': 2 putaran berturut
+        // (~3-6 dtk) agar kedipan ganti lagu tidak memicu tarikan,
+        // tapi tetap langsung ditarik, tidak nunggu lagu beres.
+        var need = YANK_CONFIRM_TICKS;
         if (yankSeen.count >= need) {
           if (yankBack(now)) {
             // Sesudah ditarik kembali, shuffle/loop dikunci ulang
@@ -497,7 +564,7 @@
         var msPlaying = navigator.mediaSession
           && navigator.mediaSession.playbackState === 'playing'
           && navigator.mediaSession.metadata;
-        if (!msPlaying) {
+        if (!msPlaying && onLikedPage()) {
           var liked = likedPlayButton();
           if (liked) click('play', liked, now, PLAY_COOLDOWN_MS);
         }
