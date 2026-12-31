@@ -5,6 +5,31 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Tombol hijau Liked Songs jadi patokan play (v110)
+- Laporan Noah: v109 tetap tidak bisa play. Patokannya tombol
+  hijau Play Liked Songs: ekstensi menargetkan ke sana ketika
+  diam/stay atau terdeteksi melenceng, baru play dan lock
+  shuffle/loop.
+- Penyebab v109 masih gagal: lagu lama masih terbaca ada dan
+  label player bar "Pause" basi (progress --:--) membuat
+  ekstensi mengira sedang main, jadi tombol hijau tidak pernah
+  diklik. Label tombol hijau juga tidak selalu "Play Liked
+  Songs", bisa cuma "Play"/"Pause" generik.
+- Perbaikan: tombol hijau header dikenali dari data-testid
+  play-button + latar hijau + ukuran besar, tombol baris lagu
+  dilewati. Di halaman Liked Songs, tombol hijau berlabel Play
+  = diam/stay dan langsung diklik apa pun kata player bar,
+  lalu shuffle/loop dikunci putaran berikutnya. Mengaku
+  playing tapi progress beku >15 detik / posisi --:-- juga
+  ditargetkan ke tombol hijau (jeda 60 detik). Melenceng dari
+  Liked Songs tetap ditarik ke tombol hijau yang sama.
+- Uji harness DOM lolos: keadaan screenshot (Play generik +
+  Pause basi) tombol hijau terklik, playing Liked Songs tombol
+  hijau tidak disentuh dan shuffle dikunci, tombol baris lagu
+  dilewati, belum ada lagu tombol hijau terklik.
+- Profil perlu di-restart sesudah update agar ekstensi v110
+  masuk. Uji live di RDP Noah belum terkonfirmasi.
+
 ### Ekstensi Kunci Shuffle+Loop+Play diperbaiki (v109)
 - Laporan Noah: ekstensi tidak work — screenshot Liked Songs,
   shuffle mati, lagu tidak jalan. Penyebabnya ketemu di kode:

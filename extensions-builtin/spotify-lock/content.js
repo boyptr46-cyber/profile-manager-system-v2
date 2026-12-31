@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108, diperbaiki v109): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v110): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -18,7 +18,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v109'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v110'; } catch (e) {}
 
   var CHECK_MS = 3000;
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
@@ -32,6 +32,7 @@
   var lastClick = { shuffle: 0, repeat: 0, play: 0, yank: 0 };
   var yankSeen = { trackId: null, count: 0 };
   var adSince = 0, adLastProgress = null, adProgressAt = 0, lastReload = 0;
+  var stallProgress = null, stallSince = 0;
   try { lastReload = Number(sessionStorage.getItem('spotifyLockReloadAt') || 0) || 0; } catch (e) {}
 
   function visible(el) {
@@ -100,17 +101,48 @@
     return !!(meta && String(meta.title || '').trim()
       && !/^(advertisement|iklan|sponsored|disponsori)$/i.test(String(meta.title).trim()));
   }
-  // Tombol Play hijau Liked Songs, toleran bahasa locale profil
-  // (label Inggris persis dulu, lalu pola Play/Putar + Liked/Disukai).
+  // Tombol Play HIJAU header Liked Songs = patokan utama (Noah
+  // 31 Des 2026): diam/stay atau melenceng -> targetkan ke tombol
+  // ini, klik, baru lock shuffle/loop. Labelnya tidak selalu
+  // "Play Liked Songs": di profil nyata bisa cuma "Play"/"Pause"
+  // generik, jadi kenali dari gabungan: data-testid play-button,
+  // BUKAN tombol baris lagu (tracklist-row), ukuran besar, dan
+  // latar hijau Spotify. Skor tertinggi yang menang.
+  function isGreen(el) {
+    try {
+      var m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(el).backgroundColor || '');
+      if (!m) return false;
+      var r = +m[1], g = +m[2], b = +m[3];
+      return g > 120 && g > r + 40 && g > b + 20;
+    } catch (e) { return false; }
+  }
   function likedPlayButton() {
-    var exact = document.querySelector('button[data-testid="play-button"][aria-label="Play Liked Songs"]');
-    if (visible(exact)) return exact;
-    var all = document.querySelectorAll('button[data-testid="play-button"]');
+    var all = document.querySelectorAll('button[data-testid="play-button"], main button[aria-label]');
+    var best = null, bestScore = 0;
     for (var i = 0; i < all.length; i++) {
-      var l = label(all[i]);
-      if (visible(all[i]) && /^(play|putar|mainkan)\b/i.test(l) && /(liked|disukai|favorit)/i.test(l)) return all[i];
+      var el = all[i];
+      if (!visible(el)) continue;
+      if (el.closest && el.closest('[data-testid="tracklist-row"]')) continue;
+      var l = label(el);
+      var st = playState(el);
+      if (!st && !/(liked|disukai|favorit)/i.test(l)) continue;
+      var score = 0;
+      if (el.getAttribute('data-testid') === 'play-button') score += 4;
+      if (/(liked|disukai|favorit)/i.test(l)) score += 4;
+      if (isGreen(el)) score += 4;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (r && r.width >= 40 && r.height >= 40) score += 2;
+      if (st) score += 1;
+      if (score > bestScore) { bestScore = score; best = el; }
     }
-    return null;
+    return bestScore >= 5 ? best : null;
+  }
+  // 'playing' = Liked Songs sedang jalan (label tombol hijau
+  // Pause), 'paused' = diam/stay (label Play), null tak terbaca.
+  function likedPlayState(el) { return el ? playState(el) : null; }
+  function positionText() {
+    var el = document.querySelector('[data-testid="playback-position"]');
+    return el ? String(el.textContent || '').trim() : '';
   }
   // ---- Penjaga jalur Liked Songs ----
   // Patokan (disepakati Noah): lagu yang sedang main ada di daftar
@@ -224,6 +256,42 @@
         return;
       }
       adSince = 0; adLastProgress = null; adProgressAt = 0;
+
+      // PATOKAN TOMBOL HIJAU (v110, laporan Noah tetap tidak bisa
+      // play): halaman Liked Songs terbuka dan tombol hijau
+      // berlabel Play = pemutaran DIAM/stay, apa pun kata player
+      // bar. Bug v109: lagu lama masih terbaca hasTrack dan label
+      // player bar "Pause" basi (progress --:--) membuat ekstensi
+      // mengira sedang main, jadi tombol hijau tidak pernah
+      // diklik. Sekarang tombol hijau yang jadi hakim: label Play
+      // -> klik dia, lalu shuffle/loop dikunci putaran berikutnya.
+      var green = onLikedPage() ? likedPlayButton() : null;
+      var greenState = likedPlayState(green);
+      if (green && greenState === 'paused') {
+        if (click('play', green, now, PLAY_COOLDOWN_MS)) {
+          lastClick.shuffle = 0; lastClick.repeat = 0;
+          stallProgress = null; stallSince = 0;
+        }
+        return;
+      }
+      // Stay beku: mengaku playing tapi progress tidak bergerak
+      // >15 dtk (atau posisi --:--): targetkan tombol hijau juga.
+      // Jeda yank 60 dtk agar tidak klik berputar saat buffering.
+      if (green && ps === 'playing' && hasTrack()) {
+        var pv = progressValue();
+        if (positionText() === '--:--' || pv == null) {
+          if (!stallSince) stallSince = now;
+        } else if (stallProgress == null || pv !== stallProgress) {
+          stallProgress = pv; stallSince = now;
+        }
+        if (stallSince && now - stallSince >= 15000) {
+          if (click('yank', green, now, YANK_COOLDOWN_MS)) {
+            lastClick.shuffle = 0; lastClick.repeat = 0; lastClick.play = now;
+            stallProgress = null; stallSince = 0;
+          }
+          return;
+        }
+      } else { stallProgress = null; stallSince = 0; }
 
       // Penjaga jalur Liked Songs: melenceng terbukti 2 putaran
       // berturut untuk lagu yang sama (bukan kedipan sesaat ganti
