@@ -5,6 +5,23 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Auto cek ekstensi 10 detik, hemat RAM (v119)
+- Permintaan Noah: auto cek ekstensi 10 detik, tidak membebani RAM.
+- Ekstensi Kunci Shuffle+Loop+Play dulu mengecek tiap 3 detik dan
+  sinkron on/off tiap 5 detik di tiap profil. Sekarang keduanya
+  10 detik. Cek pertama tetap 1,5 detik sesudah halaman termuat,
+  jadi profil baru Start tetap langsung play dan terkunci.
+- Kerja berulang tiap cek juga dikurangi: tombol gembok hanya
+  disentuh bila teksnya berubah, dan cache daftar Liked Songs
+  hanya ditulis/dibaca ulang bila isinya berubah (dulu
+  parse+tulis localStorage tiap cek di semua profil).
+- Akibat jujurnya: reaksi ekstensi paling lambat sekitar
+  10-20 detik (mis. lagu melenceng ditarik balik, shuffle/loop
+  yang lepas dikunci ulang), bukan lagi 3-6 detik. Fungsi tidak
+  ada yang dihilangkan.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v119 masuk.
+
 ### Penjaga Liked Songs semua halaman + label IP proxy (v118)
 - Permintaan Noah: penjaga jalan di semua halaman Spotify, lagu
   melenceng langsung ditarik balik tanpa nunggu beres, dan IP

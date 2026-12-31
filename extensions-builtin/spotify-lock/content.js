@@ -1,9 +1,12 @@
-// Spotify Lock (v107, diperbarui v108-v118): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v119): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
 // Di app Spotify tombol-tombol ini suka on/off sendiri (sinkron akun,
-// ganti playlist, sesudah iklan). Ekstensi ini mengecek tiap 3 detik
+// ganti playlist, sesudah iklan). Ekstensi ini mengecek tiap 10 detik
+// (v119, permintaan Noah: auto cek 10 detik agar tidak membebani RAM
+// bila banyak profil jalan bareng; cek pertama tetap 1,5 detik
+// sesudah halaman termuat supaya profil baru Start langsung jalan)
 // dan mengklik balik HANYA bila terbaca OFF, dengan jeda antar-klik
 // agar tidak berputar klik. Sekalian watchdog iklan stuck: iklan yang
 // pause diklik Play, iklan beku tanpa progress di-reload sekali.
@@ -18,14 +21,14 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v118'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v119'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
   var pmCfg = window.__PM_SPOTIFY_LOCK_CONFIG__ || {};
   var proxyLabel = String(pmCfg.proxyLabel || '').trim();
 
-  var CHECK_MS = 3000;
+  var CHECK_MS = 10000;           // auto cek 10 dtk (v119, hemat RAM)
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
   var PLAY_COOLDOWN_MS = 15000;   // jeda klik Play
   var AD_PAUSED_CLICK_MS = 10000; // iklan + tombol Play >10 dtk = stuck
@@ -36,12 +39,15 @@
 
   // ---- On/off sinkron dengan dashboard (v113, permintaan Noah) ----
   // Ekstensi selalu terpasang; yang di-on/off adalah aksinya.
-  // Keadaan dibaca dari server dashboard lokal tiap 5 detik dan
-  // tombol kecil di halaman Spotify bisa mengubahnya balik, jadi
+  // Keadaan dibaca dari server dashboard lokal tiap 10 detik
+  // (v119, disamakan dengan auto cek agar hemat RAM) dan tombol
+  // kecil di halaman Spotify bisa mengubahnya balik, jadi
   // dashboard dan semua profil selalu sinkron tanpa restart.
   var SYNC_URL = 'http://127.0.0.1:3000/ext-sync/spotify-lock';
+  var SYNC_MS = 10000;
   var lockEnabled = null; // null = belum sinkron pertama
   var syncStartedAt = Date.now();
+  var lastToggleEl = null, lastToggleText = ''; // hemat RAM (v119)
   function renderToggle() {
     try {
       var b = document.getElementById('pm-spotify-lock-toggle');
@@ -69,9 +75,16 @@
         });
         (document.body || document.documentElement).appendChild(b);
       }
-      b.textContent = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF')
+      // Hanya sentuh DOM bila teksnya berubah atau tombolnya baru
+      // (Spotify render ulang): menulis textContent/style tiap cek
+      // memicu layout ulang di semua profil (v119, hemat RAM).
+      var txt = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF')
         + (proxyLabel ? ' • ' + proxyLabel : '');
-      b.style.color = lockEnabled ? '#1ed760' : '#fff';
+      if (b !== lastToggleEl || txt !== lastToggleText) {
+        b.textContent = txt;
+        b.style.color = lockEnabled ? '#1ed760' : '#fff';
+        lastToggleEl = b; lastToggleText = txt;
+      }
     } catch (e) {}
   }
   function syncLock() {
@@ -89,7 +102,7 @@
       });
   }
   syncLock();
-  setInterval(syncLock, 5000);
+  setInterval(syncLock, SYNC_MS);
 
   var lastClick = { shuffle: 0, repeat: 0, play: 0, yank: 0 };
   var yankSeen = { trackId: null, count: 0 };
@@ -307,12 +320,31 @@
   // halaman Spotify, bukan cuma halaman Liked Songs (laporan Noah
   // 31 Des 2026: di beranda lagu melenceng tidak ditarik).
   var LIKED_CACHE_KEY = 'pmLikedCacheV1';
+  // Hemat RAM (v119): cache hasil parse ditahan di memori dan hanya
+  // dibaca ulang dari localStorage paling sering 60 detik sekali
+  // (tab lain di profil yang sama bisa memperbaruinya), dan tulisan
+  // ke localStorage hanya bila isinya benar-benar berubah. Dulu
+  // tiap cek ada JSON.parse + JSON.stringify + tulis localStorage
+  // di semua profil, padahal daftarnya hampir tidak pernah berubah.
+  var likedCacheMem = null, likedCacheMemAt = 0, likedCacheSig = '';
+  function hashKeys(obj) {
+    var h = 0, n = 0;
+    for (var k in obj) {
+      n++;
+      for (var i = 0; i < k.length; i++) h = ((h << 5) - h + k.charCodeAt(i)) | 0;
+    }
+    return n + ':' + h;
+  }
   function readLikedCache() {
+    if (likedCacheMem && Date.now() - likedCacheMemAt < 60000) return likedCacheMem;
     try {
       var c = JSON.parse(localStorage.getItem(LIKED_CACHE_KEY) || 'null');
-      if (c && c.ids && c.titles) return c;
+      if (c && c.ids && c.titles) {
+        likedCacheMem = c; likedCacheMemAt = Date.now();
+        return c;
+      }
     } catch (e) {}
-    return null;
+    return likedCacheMem;
   }
   function updateLikedCache(rows, rowTitles, total) {
     try {
@@ -323,11 +355,13 @@
       var titles = prev && prev.titles ? prev.titles : {};
       Object.keys(rows.ids).forEach(function (k) { ids[k] = true; });
       Object.keys(rowTitles.titles).forEach(function (k) { titles[k] = true; });
-      localStorage.setItem(LIKED_CACHE_KEY, JSON.stringify({
-        ids: ids, titles: titles,
-        complete: complete || !!(prev && prev.complete && total != null && prev.total === total),
-        total: total, at: Date.now(),
-      }));
+      var isComplete = complete || !!(prev && prev.complete && total != null && prev.total === total);
+      likedCacheMem = { ids: ids, titles: titles, complete: isComplete, total: total, at: Date.now() };
+      likedCacheMemAt = Date.now();
+      var sig = isComplete + '|' + total + '|' + hashKeys(ids) + '|' + hashKeys(titles);
+      if (sig === likedCacheSig) return; // tidak berubah: jangan tulis ulang
+      likedCacheSig = sig;
+      localStorage.setItem(LIKED_CACHE_KEY, JSON.stringify(likedCacheMem));
     } catch (e) {}
   }
   // 'in' masih di jalur, 'out' terbukti melenceng, 'unknown' belum
@@ -530,7 +564,8 @@
         if (yankSeen.trackId === lane.trackId) yankSeen.count++;
         else yankSeen = { trackId: lane.trackId, count: 1 };
         // 'out' terbukti maupun 'suspect': 2 putaran berturut
-        // (~3-6 dtk) agar kedipan ganti lagu tidak memicu tarikan,
+        // (~10-20 dtk sejak v119) agar kedipan ganti lagu tidak
+        // memicu tarikan,
         // tapi tetap langsung ditarik, tidak nunggu lagu beres.
         var need = YANK_CONFIRM_TICKS;
         if (yankSeen.count >= need) {
