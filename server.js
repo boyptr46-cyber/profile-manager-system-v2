@@ -3164,9 +3164,17 @@ const app = express();
 // lolos middleware sesi/kunci yang case-sensitive tapi tetap cocok route.
 app.set('case sensitive routing', true);
 app.set('strict routing', true);
-// Tolak Host asing (cegah DNS rebinding mencuri cookies/password lewat API lokal)
+// Tolak Host asing (cegah DNS rebinding mencuri cookies/password lewat API lokal).
+// Pengecualian: nama Tailscale Serve (*.ts.net) — hanya bisa dijangkau perangkat
+// yang punya akses tailnet/share, tidak dari internet publik.
+const TS_HOST_RE = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/i;
+const hostAllowed = (host) =>
+  [`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(host) || TS_HOST_RE.test(host || '');
+const originAllowed = (origin) =>
+  [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin) ||
+  /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/i.test(origin || '');
 app.use((req, res, next) => {
-  if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return res.status(403).end();
+  if (!hostAllowed(req.headers.host)) return res.status(403).end();
   next();
 });
 // Token sesi lokal: digenerate tiap server start (tanpa PIN harian). Halaman UI yang
@@ -3187,7 +3195,7 @@ app.use((req, res, next) => {
   }
   if (req.path.startsWith('/api/') || req.path.startsWith('/extfiles/')) {
     const origin = req.headers.origin;
-    if (origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) {
+    if (origin && !originAllowed(origin)) {
       return res.status(403).json({ error: 'Origin ditolak' });
     }
     const given = Buffer.from(cookieValue(req, 'pm_session'));
@@ -3321,7 +3329,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 110;
+const SERVER_VERSION = 111;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
