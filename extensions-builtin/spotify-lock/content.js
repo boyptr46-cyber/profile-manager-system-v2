@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v119): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v120): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -21,7 +21,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v119'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v120'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
@@ -32,8 +32,9 @@
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
   var PLAY_COOLDOWN_MS = 15000;   // jeda klik Play
   var AD_PAUSED_CLICK_MS = 10000; // iklan + tombol Play >10 dtk = stuck
-  var AD_FROZEN_RELOAD_MS = 75000;
-  var RELOAD_COOLDOWN_MS = 5 * 60 * 1000;
+  var AD_NEXT_MS = 20000;         // iklan beku/di ujung >20 dtk: coba Next
+  var AD_FROZEN_RELOAD_MS = 40000; // masih beku >40 dtk: reload (dulu 75)
+  var RELOAD_COOLDOWN_MS = 2 * 60 * 1000; // dulu 5 menit
   var YANK_COOLDOWN_MS = 25000;   // jeda tarik-kembali ke Liked Songs
   var YANK_CONFIRM_TICKS = 2;     // melenceng harus terbaca 2x berturut
 
@@ -106,7 +107,7 @@
 
   var lastClick = { shuffle: 0, repeat: 0, play: 0, yank: 0 };
   var yankSeen = { trackId: null, count: 0 };
-  var adSince = 0, adLastProgress = null, adProgressAt = 0, lastReload = 0;
+  var adSince = 0, adLastProgress = null, adProgressAt = 0, lastReload = 0, adNextAt = 0, adPlayClicks = 0;
   var stallProgress = null, stallSince = 0;
   try { lastReload = Number(sessionStorage.getItem('spotifyLockReloadAt') || 0) || 0; } catch (e) {}
 
@@ -164,11 +165,28 @@
     if (/^(play|putar|mainkan|wiedergabe|abspielen|lecture|reproducir|spela|afspelen|riproduci|toista|çal|tocar|reproduzir)\b/i.test(l)) return 'paused';
     return null;
   }
+  // Kata iklan semua bahasa profil (v120, laporan Noah 31 Des
+  // 2026: iklan Jerman "Werbung" stuck tidak next). Dulu deteksi
+  // cuma Advertisement/Iklan, jadi profil DE/ES/FR/dll iklannya
+  // tidak pernah dikenali watchdog dan bengong selamanya.
+  var AD_WORD_RE = /^(advertisement|iklan|werbung|publicidad|publicit[eé]|annuncio|an[uú]ncio|reclame|reklam|reklama|og[lł]oszenie|mainos|annons|annonce|sponsored|disponsori|gesponsert|patrocinado|patrocinat|gesponsord|sponsorlu)$/i;
+  function isAdText(t) { return AD_WORD_RE.test(String(t || '').trim()); }
   function adPlaying() {
-    var adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid*="advertisement" i], [aria-label="Advertisement" i], [aria-label="Iklan" i]');
+    var adEl = document.querySelector('[data-testid="ad-countdown"], [data-testid^="ad-" i], [data-testid*="advertisement" i]');
     if (visible(adEl)) return true;
     var meta = navigator.mediaSession && navigator.mediaSession.metadata;
-    if (meta && /^(advertisement|iklan|sponsored|disponsori)$/i.test(String(meta.title || '').trim())) return true;
+    if (meta && (isAdText(meta.title) || isAdText(meta.artist))) return true;
+    // Now-playing: judul "Spotify", artis kata iklan bahasa profil
+    // (mis. "Spotify / Werbung \u00b7 1 von 1"), atau sebaliknya.
+    var np = document.querySelector('[data-testid="now-playing-widget"], [data-testid="now-playing-widget-v2"]');
+    if (np) {
+      var parts = String(np.textContent || '').split(/[\u00b7\u2022|]/);
+      for (var i = 0; i < parts.length; i++) if (isAdText(parts[i])) return true;
+      if (/\b(werbung|advertisement|iklan|publicidad)\b/i.test(String(np.textContent || ''))
+        && !np.querySelector('a[href*="/track/"]')) return true;
+    }
+    // Judul tab: "Spotify \u2013 Werbung" / "Spotify - Advertisement".
+    if (/spotify\s*[\-\u2013\u2014]\s*(werbung|advertisement|iklan|publicidad|publicit[eé]|annuncio|reclame|reklam)\b/i.test(document.title || '')) return true;
     return false;
   }
   function progressValue() {
@@ -177,12 +195,18 @@
     var v = Number(prog.getAttribute('aria-valuenow') || prog.value);
     return Number.isFinite(v) ? v : null;
   }
+  function durationValue() {
+    var prog = document.querySelector('[data-testid="playback-progressbar"] [role="slider"], [data-testid="playback-progressbar"] input');
+    if (!prog) return null;
+    var v = Number(prog.getAttribute('aria-valuemax') || prog.max);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  }
   function hasTrack() {
     if (document.querySelector('[data-testid="context-item-info-title"] a, [data-testid="now-playing-widget"] a[href*="/track/"], [data-testid="now-playing-widget-v2"] a[href*="/track/"]')) return true;
     // Cadangan: metadata mediaSession berisi judul lagu asli (bukan iklan).
     var meta = navigator.mediaSession && navigator.mediaSession.metadata;
     return !!(meta && String(meta.title || '').trim()
-      && !/^(advertisement|iklan|sponsored|disponsori)$/i.test(String(meta.title).trim()));
+      && !isAdText(meta.title));
   }
   // Tombol Play HIJAU header Liked Songs = patokan utama (Noah
   // 31 Des 2026): diam/stay atau melenceng -> targetkan ke tombol
@@ -289,7 +313,7 @@
   function currentTrackTitle() {
     var meta = navigator.mediaSession && navigator.mediaSession.metadata;
     if (meta && String(meta.title || '').trim()
-      && !/^(advertisement|iklan|sponsored|disponsori)$/i.test(String(meta.title).trim())) {
+      && !isAdText(meta.title)) {
       return normText(meta.title);
     }
     var el = document.querySelector('[data-testid="context-item-info-title"], [data-testid="now-playing-widget"] [data-testid="context-item-info-title"]');
@@ -503,20 +527,41 @@
       var ps = playpause ? playState(playpause) : null;
       var ad = adPlaying();
       if (ad) {
-        if (!adSince) { adSince = now; adLastProgress = progressValue(); adProgressAt = now; }
+        if (!adSince) { adSince = now; adLastProgress = progressValue(); adProgressAt = now; adNextAt = 0; adPlayClicks = 0; }
         var prog = progressValue();
-        if (prog != null && adLastProgress != null && prog > adLastProgress) { adLastProgress = prog; adProgressAt = now; }
+        var dur = durationValue();
+        // Progress jalan (naik, atau iklan baru mulai dari awal):
+        // watchdog tenang. Iklan normal tidak diganggu.
+        if (prog != null && adLastProgress != null && prog !== adLastProgress
+          && !(dur != null && prog >= dur - 1)) {
+          adLastProgress = prog; adProgressAt = now; adNextAt = 0;
+        }
+        var frozenMs = now - adProgressAt;
+        var atEnd = prog != null && dur != null && prog >= dur - 1;
         // Iklan stuck pause: tombol Play nongol terus selama iklan.
-        if (playpause && ps === 'paused' && now - adSince >= AD_PAUSED_CLICK_MS) {
-          if (click('play', playpause, now, PLAY_COOLDOWN_MS)) adSince = now;
-        } else if (now - adProgressAt >= AD_FROZEN_RELOAD_MS && now - lastReload >= RELOAD_COOLDOWN_MS) {
-          // Iklan beku total (progress diam >75 dtk): reload sekali.
+        // adSince TIDAK direset sesudah klik (dulu direset, jadi
+        // klik Play gagal berputar selamanya tanpa eskalasi).
+        if (playpause && ps === 'paused' && now - adSince >= AD_PAUSED_CLICK_MS
+          && adPlayClicks < 2) {
+          if (click('play', playpause, now, PLAY_COOLDOWN_MS)) adPlayClicks++;
+        } else if ((frozenMs >= AD_NEXT_MS || (atEnd && frozenMs >= AD_NEXT_MS))
+          && !adNextAt) {
+          // Beku / sudah di ujung (0:30/0:30 screenshot Noah) tapi
+          // tidak next: coba tombol Next sekali bila aktif.
+          var nxt = btn('control-button-skip-forward');
+          adNextAt = now;
+          if (nxt) nxt.click();
+        } else if ((frozenMs >= AD_FROZEN_RELOAD_MS || adPlayClicks >= 2 && frozenMs >= AD_NEXT_MS)
+          && now - lastReload >= RELOAD_COOLDOWN_MS) {
+          // Masih beku sesudah Next/Play: reload. Sesudah reload
+          // halaman Liked Songs termuat dan ekstensi play lagi.
           try { sessionStorage.setItem('spotifyLockReloadAt', String(now)); } catch (e) {}
+          lastReload = now;
           location.reload();
         }
         return;
       }
-      adSince = 0; adLastProgress = null; adProgressAt = 0;
+      adSince = 0; adLastProgress = null; adProgressAt = 0; adNextAt = 0; adPlayClicks = 0;
 
       // PATOKAN TOMBOL HIJAU (v110, laporan Noah tetap tidak bisa
       // play): halaman Liked Songs terbuka dan tombol hijau

@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Watchdog iklan semua bahasa, stuck langsung next/reload (v120)
+- Laporan Noah: iklan Spotify bahasa Jerman ("Werbung") stuck
+  di ujung (0:30/0:30), tidak next, watchdog tidak jalan.
+- Penyebab: deteksi iklan cuma mengenali Advertisement/Iklan,
+  jadi iklan profil bahasa lain tidak pernah dikenali. Sekarang
+  kata iklan semua bahasa profil dikenali (Werbung, Publicidad,
+  Publicite, Annuncio, Reclame, Reklam, dll) dari now-playing,
+  judul tab, dan metadata.
+- Eskalasi dipercepat: iklan beku/di ujung >20 detik dicoba
+  tombol Next sekali, masih beku >40 detik reload (dulu 75
+  detik, jeda reload 5 menit -> 2 menit). Klik Play iklan pause
+  gagal 2x juga eskalasi reload, tidak berputar selamanya.
+  Iklan normal yang progress-nya jalan tidak diganggu.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v120 masuk.
+
 ### Auto cek ekstensi 10 detik, hemat RAM (v119)
 - Permintaan Noah: auto cek ekstensi 10 detik, tidak membebani RAM.
 - Ekstensi Kunci Shuffle+Loop+Play dulu mengecek tiap 3 detik dan
