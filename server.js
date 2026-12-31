@@ -1960,15 +1960,23 @@ async function launchInner(profile, opts = {}) {
   const isRestorableUrl = (u) => /^https?:\/\//i.test(String(u || ''));
   const savedUrls = Array.isArray(profile.lastUrls) ? profile.lastUrls.map(normUrl).filter(isRestorableUrl) : [];
   const startUrls = String(profile.startUrl || '').split(/\r?\n/).map(normUrl).filter(isRestorableUrl);
-  // v113 (permintaan Noah): profil terbuka LANGSUNG masuk Liked
+  // v113 (permintaan Noah): profil terbuka langsung masuk Liked
   // Songs sebagai tab pertama bila Kunci Shuffle+Loop+Play ON.
-  // Tab lain dari riwayat/URL awal tetap dibuka sesudahnya
-  // (duplikat Liked Songs dibuang). Lock OFF = perilaku lama.
+  // v123 (permintaan Noah 31 Des 2026): langsung Liked Songs
+  // kadang blank/"something wrong", jadi tab pertama mendarat di
+  // beranda https://open.spotify.com/ dulu, lalu ekstensi
+  // meneruskan ke Liked Songs sesudah beranda termuat. Tab lain
+  // dari riwayat/URL awal tetap dibuka sesudahnya (duplikat
+  // beranda/Liked Songs dibuang). Lock OFF = perilaku lama.
+  const SPOTIFY_HOME_URL = 'https://open.spotify.com/';
   const LIKED_SONGS_URL = 'https://open.spotify.com/collection/tracks';
   const lockOnAtStart = loadSettings().spotifyLock.enabled;
   const baseUrls = savedUrls.length ? savedUrls : startUrls;
   const restoreUrls = lockOnAtStart
-    ? [LIKED_SONGS_URL, ...baseUrls.filter((u) => u.replace(/\/+$/, '') !== LIKED_SONGS_URL)]
+    ? [SPOTIFY_HOME_URL, ...baseUrls.filter((u) => {
+        const t = u.replace(/\/+$/, '');
+        return t !== LIKED_SONGS_URL && t !== 'https://open.spotify.com';
+      })]
     : baseUrls;
   let isSmallApp = false;
   try {
@@ -3473,7 +3481,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 122;
+const SERVER_VERSION = 123;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------

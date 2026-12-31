@@ -5,6 +5,19 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Buka/refresh lewat beranda dulu, baru Liked Songs (v123)
+- Permintaan Noah: refresh radar ke beranda
+  https://open.spotify.com/ dulu lalu ke Liked Songs, karena
+  langsung Liked Songs terkadang blank atau "something wrong".
+- Profil Start (Lock ON) sekarang mendarat di beranda sebagai tab
+  pertama; sesudah beranda termuat ekstensi meneruskan ke Liked
+  Songs sekali, lalu klik tombol hijau + lock seperti biasa.
+  Kembali ke beranda manual di tengah sesi tidak dibounce.
+- Refresh radar diam/blank dan reload watchdog iklan juga lewat
+  beranda dulu, bukan reload halaman Liked Songs yang macet itu.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v123 masuk.
+
 ### Radar diam/blank auto refresh (v122)
 - Permintaan Noah: harus ada radar kalau tidak jalan/blank/tidak
   ada suara play, auto refresh, jangan diam ketika ekstensi sudah

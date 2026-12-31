@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v122): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v123): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -21,7 +21,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v122'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v123'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
@@ -310,6 +310,20 @@
     return a ? trackIdFromHref(a.getAttribute('href')) : null;
   }
   function onLikedPage() { return /\/collection\/tracks\b/.test(location.pathname || ''); }
+  // Beranda dulu, baru Liked Songs (v123, permintaan Noah 31 Des
+  // 2026): langsung membuka /collection/tracks kadang blank atau
+  // "something wrong". Jadi buka/refresh selalu mendarat di beranda
+  // https://open.spotify.com/ dulu, sesudah beranda termuat baru
+  // ekstensi meneruskan ke Liked Songs. Penanda sessionStorage
+  // membuat penerusan ini sekali per kedatangan di beranda: Noah
+  // yang sengaja kembali ke beranda di tengah sesi tidak dibounce.
+  function onHomePage() {
+    return /^\/(intl-[a-z]{2}(-[a-z]{2})?\/?)?$/i.test(location.pathname || '/');
+  }
+  function goHomeFirst() {
+    try { sessionStorage.removeItem('pmHomeFirstDone'); } catch (e) {}
+    location.assign('/');
+  }
   function likedRowIds() {
     var ids = {}, n = 0;
     var rows = document.querySelectorAll('[data-testid="tracklist-row"] a[href*="/track/"]');
@@ -531,7 +545,10 @@
       sessionStorage.setItem('pmRadarReloadAt', String(now));
       sessionStorage.setItem('pmRadarReloadCount', String(radarReloadCount));
     } catch (e) {}
-    location.reload();
+    // Refresh radar mendarat di beranda dulu (v123), bukan reload
+    // halaman Liked Songs yang blank/something wrong itu sendiri;
+    // dari beranda ekstensi meneruskan lagi ke Liked Songs.
+    goHomeFirst();
     return true;
   }
   function radarCheck() {
@@ -595,6 +612,22 @@
       // Makro Follow Artis lagi jalan di tab ini: jangan klik player
       // bar / reload, bisa menutup menu like atau memotong langkahnya.
       try { if (Number(sessionStorage.getItem('pmMacroBusyUntil') || 0) > now) return; } catch (e) {}
+      // Beranda dulu -> Liked Songs (v123): baru tiba di beranda
+      // (profil baru Start / sesudah refresh radar) dan beranda
+      // sudah termuat (main/player bar ada, beri napas 2 dtk),
+      // teruskan ke Liked Songs sekali. Beranda blank ditangani
+      // radar. Lagu yang sedang main tidak berhenti karena pindah
+      // halaman; di Liked Songs tombol hijau dinilai seperti biasa.
+      if (onHomePage()) {
+        var homeDone = false;
+        try { homeDone = sessionStorage.getItem('pmHomeFirstDone') === '1'; } catch (e) {}
+        if (!homeDone && now - radarBootAt >= 2000
+          && (document.querySelector('main') || btn('control-button-playpause'))) {
+          try { sessionStorage.setItem('pmHomeFirstDone', '1'); } catch (e) {}
+          location.assign('/collection/tracks');
+          return;
+        }
+      }
       var shuffle = btn('control-button-shuffle');
       var repeat = btn('control-button-repeat');
       var playpause = btn('control-button-playpause');
@@ -648,11 +681,12 @@
           if (nxt) nxt.click();
         } else if ((frozenMs >= AD_FROZEN_RELOAD_MS || adPlayClicks >= 2 && frozenMs >= AD_NEXT_MS)
           && now - lastReload >= RELOAD_COOLDOWN_MS) {
-          // Masih beku sesudah Next/Play: reload. Sesudah reload
-          // halaman Liked Songs termuat dan ekstensi play lagi.
+          // Masih beku sesudah Next/Play: refresh lewat beranda
+          // dulu (v123), lalu ekstensi meneruskan ke Liked Songs
+          // dan play lagi.
           try { sessionStorage.setItem('spotifyLockReloadAt', String(now)); } catch (e) {}
           lastReload = now;
-          location.reload();
+          goHomeFirst();
         }
         return;
       }
