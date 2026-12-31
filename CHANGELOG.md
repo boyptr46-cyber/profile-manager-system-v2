@@ -3,6 +3,27 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2026-12-31
+
+### Makro Play dihapus, ekstensi yang menjaga (v108)
+- Perintah Noah: tombol 🎵 Makro Play dan 🛑 Disable Makro
+  dihapus dari dashboard, fungsi makro Play di server dihapus
+  total (endpoint, status per profil, pemicu saat Start dan
+  sesudah refresh tab RAM Guard).
+- Menjaga Play/shuffle/looping sekarang tugas ekstensi
+  🔒 Kunci Shuffle+Loop+Play saja. Ekstensi ditambah: bila belum
+  ada lagu termuat dan halaman Liked Songs terbuka, tombol Play
+  hijaunya diklik supaya musik mulai (pengganti klik awal makro).
+- Audit tabrakan makro vs ekstensi: Makro Play sebenarnya tidak
+  bertabrakan (label tombol dicek ulang atomik saat klik, makro
+  tidak menyentuh shuffle/repeat), tapi makro Follow Artis bisa
+  terganggu klik player bar ekstensi (menu like tertutup) atau
+  reload watchdog iklan. Sekarang ekstensi diam selama Follow
+  Artis jalan di tab itu, dan Play ulang paused melewati profil
+  yang Follow Artis-nya sedang jalan.
+- Setting lama macroPlay di settings.json diabaikan, tidak error.
+  Profil perlu di-restart agar ekstensi versi baru masuk.
+
 ## 2026-12-30
 
 ### Kunci Shuffle+Loop+Play Spotify + watchdog iklan stuck (v107)

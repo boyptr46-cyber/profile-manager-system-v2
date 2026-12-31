@@ -1,4 +1,7 @@
-// Spotify Lock (v107): kunci shuffle + repeat/looping + play tetap ON.
+// Spotify Lock (v107, diperbarui v108): kunci shuffle + repeat/
+// looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
+// penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
+// tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
 // Di app Spotify tombol-tombol ini suka on/off sendiri (sinkron akun,
 // ganti playlist, sesudah iklan). Ekstensi ini mengecek tiap 3 detik
 // dan mengklik balik HANYA bila terbaca OFF, dengan jeda antar-klik
@@ -92,6 +95,9 @@
   function tick() {
     try {
       var now = Date.now();
+      // Makro Follow Artis lagi jalan di tab ini: jangan klik player
+      // bar / reload, bisa menutup menu like atau memotong langkahnya.
+      try { if (Number(sessionStorage.getItem('pmMacroBusyUntil') || 0) > now) return; } catch (e) {}
       var shuffle = btn('control-button-shuffle');
       var repeat = btn('control-button-repeat');
       var playpause = btn('control-button-playpause');
@@ -124,7 +130,14 @@
       // Kunci Play: lagu ada tapi paused -> klik Play (jeda 15 dtk,
       // jadi pause manual sesaat tidak dilawan seketika, tapi profil
       // tidak pernah diam lama).
-      if (ps === 'paused' && hasTrack()) click('play', playpause, now, PLAY_COOLDOWN_MS);
+      if (ps === 'paused' && hasTrack()) { click('play', playpause, now, PLAY_COOLDOWN_MS); return; }
+      // Belum ada lagu termuat (profil baru Start, halaman Liked
+      // Songs terbuka): klik tombol Play hijau-nya supaya musik
+      // mulai, pengganti klik awal Makro Play yang sudah dihapus.
+      if (ps !== 'playing' && !hasTrack()) {
+        var liked = document.querySelector('button[data-testid="play-button"][aria-label="Play Liked Songs"]');
+        if (visible(liked)) click('play', liked, now, PLAY_COOLDOWN_MS);
+      }
     } catch (e) { /* halaman berubah: putaran berikutnya coba lagi */ }
   }
   setInterval(tick, CHECK_MS);
