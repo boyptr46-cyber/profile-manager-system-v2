@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Ms cek proxy realistis (v115)
+- Laporan Noah: proxy yang sama di GoLogin tampil ~250 ms dan
+  speedtest ping 304 ms, tapi daftar proxy Profile Manager
+  menampilkan 2754-6369 ms.
+- Penyebab: ms lama = total request HTTPS geo (ipapi + cek silang
+  datacenter) lewat proxy, bukan latensi proxy-nya.
+- Sekarang ms = waktu koneksi TCP ke server proxy (2 percobaan,
+  ambil tercepat), seperti Check Proxy GoLogin. Geo tetap dicek
+  untuk IP/lokasi, tapi tidak ikut dihitung ke ms.
+- Cara pakai: update dari GitHub, lalu Cek proxy lagi agar angka
+  ms tersimpan terbarui.
+
 ### Penjaga melenceng Liked Songs diperbaiki (v114)
 - Laporan Noah (screenshot): Liked Songs 12 lagu, lagu yang main
   tidak ada di daftar, shuffle mati, Lock ON, tapi penjaga

@@ -22,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const net = require('net');
 const { spawn, spawnSync, execFile } = require('child_process');
 const ProxyChain = require('proxy-chain');
 const { assignProxies } = require('./proxy-assign');
@@ -1426,6 +1427,26 @@ async function resolveProxy(p, override) {
   return { proxy, cleanup: async () => {}, norm: n, protocol };
 }
 
+// Ukur ms proxy realistis (v115): waktu koneksi TCP ke server proxy,
+// seperti angka Check Proxy GoLogin (~250ms Indo->US) dan ping speedtest
+// (~300ms). Cara lama menghitung total request HTTPS geo (ipapi + cek
+// silang datacenter) lewat proxy, hasilnya ribuan ms dan tidak realistis.
+// Dua percobaan, ambil tercepat; gagal = null (pemanggil pakai total lama).
+function measureTcpMs(host, port) {
+  const once = () => new Promise((resolve) => {
+    const t0 = Date.now();
+    const sock = net.connect({ host, port: Number(port) });
+    const done = (v) => { try { sock.destroy(); } catch (e) {} resolve(v); };
+    sock.setTimeout(5000, () => done(null));
+    sock.once('connect', () => done(Date.now() - t0));
+    sock.once('error', () => done(null));
+  });
+  return Promise.all([once(), once()]).then((r) => {
+    const ok = r.filter((x) => x != null);
+    return ok.length ? Math.min(...ok) : null;
+  });
+}
+
 async function detectGeo(proxy, hasProxy, deep, timeoutMs) {
   const api = await request.newContext({ proxy, timeout: timeoutMs || 20000 });
   // GET + parse JSON dengan pesan error yang bisa dipahami
@@ -1507,7 +1528,8 @@ async function checkProxy(p, deep, smart, allowDirect, timeoutMs) {
         const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
         cleanup = r.cleanup;
         const geo = await detectGeo(r.proxy, true, deep, timeoutMs);
-        return { ok: true, ms: Date.now() - t0, ...geo, protocol, swapped: ord.swapped, username: ord.user, host: n.host, port: n.port };
+        const tcpMs = await measureTcpMs(n.host, n.port);
+        return { ok: true, ms: tcpMs != null ? tcpMs : Date.now() - t0, ...geo, protocol, swapped: ord.swapped, username: ord.user, host: n.host, port: n.port };
       } catch (e) { lastErr = e; } finally { await cleanup(); }
     }
   }
@@ -1539,7 +1561,8 @@ async function checkProxyBoth(p) {
           detectGeo(r.proxy, true, true),
           new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy')), 20000)),
         ]);
-        return { ok: true, ms: Date.now() - t0, protocol, swapped: ord.swapped, username: ord.user, ...geo };
+        const tcpMs = await measureTcpMs(n.host, n.port);
+        return { ok: true, ms: tcpMs != null ? tcpMs : Date.now() - t0, protocol, swapped: ord.swapped, username: ord.user, ...geo };
       } catch (e) { lastErr = e; } finally { await cleanup(); }
     }
     return { ok: false, protocol, error: String((lastErr && lastErr.message) || 'gagal').split('\n')[0] };
@@ -3406,7 +3429,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 114;
+const SERVER_VERSION = 115;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
