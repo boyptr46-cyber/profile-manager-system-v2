@@ -5,6 +5,47 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Ekstensi Kunci Shuffle+Loop+Play diperbaiki (v109)
+- Laporan Noah: ekstensi tidak work — screenshot Liked Songs,
+  shuffle mati, lagu tidak jalan. Penyebabnya ketemu di kode:
+  belum ada lagu termuat membuat tombol player bar disabled
+  (abu-abu, progress --:--), dan ekstensi langsung `return`
+  bila tombol play/pause tidak terbaca, SEBELUM sempat mengklik
+  tombol Play hijau Liked Songs. Jadi dari keadaan diam total
+  ekstensi tidak pernah mengklik apa pun; ia hanya bekerja bila
+  lagu sudah jalan sendiri.
+- Perbaikan: tidak ada lagi early-return itu. Belum ada lagu
+  termuat -> Play hijau Liked Songs diklik (toleran bahasa
+  locale), label play/pause basi tidak dipercaya, yang dijaga
+  hanya mediaSession yang benar-benar playing. Sesudah lagu
+  mulai, shuffle/repeat yang tadinya disabled jadi enabled dan
+  diklik ON di putaran cek berikutnya.
+- Penjaga jalur Liked Songs (perintah Noah 31 Des 2026): lagu
+  yang main patokannya ada di daftar Liked Songs dan context
+  pemutarannya masih Liked Songs. Bila melenceng keluar jalur
+  terbukti (seluruh daftar termuat dan lagu yang main tidak ada
+  di dalamnya, atau context now-playing menunjuk playlist/album/
+  artis lain dan lagunya tidak ada di baris termuat) selama 2
+  putaran cek berturut, ekstensi klik Play hijau Liked Songs
+  menarik pemutaran kembali (jeda tarik 60 detik), lalu shuffle/
+  loop dikunci ulang. Daftar panjang yang belum termuat semua
+  tidak ditebak melenceng, dan lagu Liked yang main lewat album
+  ditunggu sampai lagu berikutnya keluar daftar. Penjaga ini
+  bekerja saat halaman Liked Songs terbuka di profil.
+- Penanda diagnostik `dataset.pmSpotifyLock=v109` di halaman
+  Spotify membuktikan content script termuat.
+- Uji harness DOM 5 skenario lolos: keadaan screenshot (Play
+  hijau terklik), label Pause basi, lagu paused + shuffle/repeat
+  mati (ketiganya terklik), playing + semua ON (tidak disentuh),
+  transisi penuh diam -> Play -> shuffle/repeat ON. Penjaga jalur
+  diuji 11 skenario lolos: di jalur tidak disentuh, melenceng
+  ditarik di putaran ke-2 lalu shuffle dikunci ulang, daftar
+  panjang belum termuat tidak ditarik, context album/artis
+  ditarik, lagu salah yang paused tidak di-resume, di luar
+  halaman Liked Songs tidak ditarik, jeda tarik 60 detik jalan.
+- Profil perlu di-restart sesudah update agar ekstensi v109
+  masuk. Uji live di RDP Noah belum terkonfirmasi.
+
 ### Makro Play dihapus, ekstensi yang menjaga (v108)
 - Perintah Noah: tombol 🎵 Makro Play dan 🛑 Disable Makro
   dihapus dari dashboard, fungsi makro Play di server dihapus
