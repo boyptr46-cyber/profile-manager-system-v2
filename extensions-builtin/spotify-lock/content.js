@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v120): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v121): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -21,7 +21,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v120'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v121'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
@@ -232,10 +232,16 @@
       if (el.closest && el.closest('[data-testid="tracklist-row"]')) continue;
       var l = label(el);
       var st = playState(el);
-      if (!st && !/(liked|disukai|favorit)/i.test(l)) continue;
+      // v121: label tombol hijau bahasa profil bisa "Lieblingssongs
+      // abspielen" (kata play di belakang) sehingga playState null
+      // dan tombol dilewati -- awal buka ekstensi diam, Noah harus
+      // klik hijau manual. data-testid play-button + hijau + besar
+      // cukup jadi bukti, label tidak wajib terbaca.
+      if (!st && !/(liked|disukai|favorit|liebling)/i.test(l)
+        && el.getAttribute('data-testid') !== 'play-button') continue;
       var score = 0;
       if (el.getAttribute('data-testid') === 'play-button') score += 4;
-      if (/(liked|disukai|favorit)/i.test(l)) score += 4;
+      if (/(liked|disukai|favorit|liebling)/i.test(l)) score += 4;
       if (isGreen(el)) score += 4;
       var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       if (r && r.width >= 40 && r.height >= 40) score += 2;
@@ -246,7 +252,16 @@
   }
   // 'playing' = Liked Songs sedang jalan (label tombol hijau
   // Pause), 'paused' = diam/stay (label Play), null tak terbaca.
-  function likedPlayState(el) { return el ? playState(el) : null; }
+  function likedPlayState(el) {
+    if (!el) return null;
+    var st = playState(el);
+    if (st) return st;
+    var l = label(el).toLowerCase();
+    if (/(pause|jeda|anhalten|pausieren)/.test(l)) return 'playing';
+    if (/(play|abspielen|wiedergabe|putar|lecture|reproducir|afspelen|riproduci|spela|tocar)/.test(l)) return 'paused';
+    // Label tak terbaca: belum ada lagu = diam, tombol hijau harus diklik.
+    return hasTrack() ? null : 'paused';
+  }
   function positionText() {
     var el = document.querySelector('[data-testid="playback-position"]');
     return el ? String(el.textContent || '').trim() : '';
@@ -496,6 +511,7 @@
       // keadaan OFF tidak dilanggar klik awal.
       if (lockEnabled === false) return;
       if (lockEnabled === null && Date.now() - syncStartedAt <= 4000) return;
+      if (lockEnabled === null) lockEnabled = true; // v121: fetch sinkron menggantung jangan membuat ekstensi diam selamanya
       var now = Date.now();
       // Makro Follow Artis lagi jalan di tab ini: jangan klik player
       // bar / reload, bisa menutup menu like atau memotong langkahnya.
@@ -652,5 +668,8 @@
     } catch (e) { /* halaman berubah: putaran berikutnya coba lagi */ }
   }
   setInterval(tick, CHECK_MS);
-  setTimeout(tick, 1500);
+  // v121: awal buka profil shuffle/loop masih disabled sampai lagu
+  // termuat; cek beruntun singkat di awal saja (lalu kembali 10 dtk
+  // hemat RAM) supaya klik hijau + lock langsung, tanpa klik manual.
+  [1500, 3500, 6000, 10000, 16000].forEach(function (ms) { setTimeout(tick, ms); });
 })();

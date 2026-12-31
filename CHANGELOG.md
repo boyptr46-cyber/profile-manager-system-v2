@@ -5,6 +5,22 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Awal buka profil langsung klik hijau + lock (v121)
+- Laporan Noah: awal buka profil looping/shuffle disable, ekstensi
+  tidak merespon, harus klik tombol hijau manual; sesudah diklik
+  lalu close-buka lagi berfungsi.
+- Penyebab: label tombol hijau bahasa profil (mis. Jerman
+  "Lieblingssongs abspielen", kata play di belakang) tidak terbaca,
+  jadi tombol hijau dilewati. Sekarang data-testid play-button +
+  hijau + besar cukup bukti, label semua bahasa dikenali, dan
+  belum ada lagu = diam harus diklik.
+- Cek beruntun singkat di awal buka (1,5-16 detik) lalu kembali
+  10 detik hemat RAM, supaya shuffle/loop yang tadinya disabled
+  langsung terkunci sesudah lagu termuat. Sinkron dashboard yang
+  menggantung tidak lagi membuat ekstensi diam selamanya.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v121 masuk.
+
 ### Watchdog iklan semua bahasa, stuck langsung next/reload (v120)
 - Laporan Noah: iklan Spotify bahasa Jerman ("Werbung") stuck
   di ujung (0:30/0:30), tidak next, watchdog tidak jalan.
