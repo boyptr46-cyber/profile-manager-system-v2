@@ -1920,7 +1920,8 @@ async function launchInner(profile, opts = {}) {
     const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
     const isMobileOs = osKey === 'android' || osKey === 'ios';
     const extArgsEarly = extensionArgs(profile);
-    const launchExe = resolveLaunchExecutable(profile, extArgsEarly);
+    const extDirsEarly = extensionArgs.injectDirs ? extensionArgs.injectDirs(profile) : [];
+    const launchExe = resolveLaunchExecutable(profile);
     eff._actualBrowser = launchExe.browserId;
     eff._geoGranted = !!(geo && geo.lat != null && geo.lon != null);
     // Normalisasi nilai mustahil profil lama tanpa mengubah seed/identitas lain.
@@ -1933,6 +1934,20 @@ async function launchInner(profile, opts = {}) {
         versionInfoFor(launchExe.browserId, launchExe.exe));
       eff.userAgent = b.userAgent; eff.platform = OS_PRESETS[osKey].platform; uaMeta = b.meta; eff.os = osKey;
     }
+    // v112: profil Chrome tetap memakai Chrome ASLI (channel chrome),
+    // BUKAN Chromium bawaan Playwright ("Chrome for Testing", label
+    // "test" di browser profil + profil tidak jalan normal). Sejak
+    // v107 ekstensi bawaan selalu disuntik, dan kode lama memaksa
+    // Chrome+ekstensi pindah ke Chromium bawaan itu — itulah sumber
+    // label test terus-menerus di semua profil Chrome.
+    // Chrome asli >=137 mengabaikan --load-extension, jadi ekstensi
+    // dimuat sesudah browser jalan lewat CDP Extensions.loadUnpacked
+    // (perlu --enable-unsafe-extension-debugging). --load-extension
+    // tetap dikirim + fitur penonaktifnya dimatikan sebagai cadangan
+    // untuk Chrome yang masih menghormatinya.
+    const isRealChrome = launchExe.browserId === 'chrome';
+    const disableFeatures = ['WebGPU'];
+    if (isRealChrome && extDirsEarly.length) disableFeatures.push('DisableLoadExtensionCommandLineSwitch');
     const opts = {
       headless: HEADLESS,
       viewport: { width: Number(eff.width) || (isMobileOs ? 390 : 1366), height: Number(eff.height) || (isMobileOs ? 844 : 768) },
@@ -1947,7 +1962,7 @@ async function launchInner(profile, opts = {}) {
         // diabaikan (ignoreDefaultArgs di bawah) + patch init script
         // fingerprint (berlaku frame utama & iframe; worker native false
         // selama --enable-automation tidak dipakai).
-        '--disable-features=WebGPU', // WebGPU membocorkan GPU asli; matikan konsisten
+        `--disable-features=${disableFeatures.join(',')}`, // WebGPU membocorkan GPU asli; matikan konsisten
         // Musik (Spotify Web) boleh bunyi tanpa klik manual pertama;
         // tanpa ini sebagian profil terbuka tapi play ditahan kebijakan
         // autoplay Chrome sampai ada interaksi user.
@@ -2013,6 +2028,7 @@ async function launchInner(profile, opts = {}) {
       // flag itu memicu infobar unsupported, jadi selalu abaikan.
       '--disable-blink-features', '--enable-blink-features'];
     if (extArgsEarly) opts.args.push(...extArgsEarly);
+    if (isRealChrome && extDirsEarly.length) opts.args.push('--enable-unsafe-extension-debugging');
     opts.ignoreDefaultArgs = ignore;
     if (launchExe.channel) opts.channel = launchExe.channel;
     else if (launchExe.executablePath) opts.executablePath = launchExe.executablePath;
@@ -2030,6 +2046,26 @@ async function launchInner(profile, opts = {}) {
     }
     syncProfileLanguagePrefs(profileDir, eff.locale);
     ctx = await chromium.launchPersistentContext(profileDir, opts);
+    // Muat ekstensi suntik ke Chrome asli lewat CDP (v112, lihat
+    // catatan isRealChrome di atas). Kegagalan satu ekstensi TIDAK
+    // menggagalkan Start: profil tetap jalan, kegagalan dicatat di
+    // log server agar kelihatan, bukan diam-diam.
+    if (isRealChrome && extDirsEarly.length) {
+      try {
+        const cdp = await ctx.browser().newBrowserCDPSession();
+        for (const dir of extDirsEarly) {
+          try {
+            const r = await cdp.send('Extensions.loadUnpacked', { path: dir });
+            console.log(`[ekstensi:${profile.name || profile.id}] termuat ${path.basename(dir)} id=${(r && r.id) || '?'}`);
+          } catch (e) {
+            console.error(`[ekstensi:${profile.name || profile.id}] GAGAL muat ${dir}: ${String(e.message || e).split('\n')[0]}`);
+          }
+        }
+        await cdp.detach().catch(() => {});
+      } catch (e) {
+        console.error(`[ekstensi:${profile.name || profile.id}] sesi CDP ekstensi gagal: ${String(e.message || e).split('\n')[0]}`);
+      }
+    }
     await ctx.addInitScript(fingerprintScript(eff));
     if (wmode === 'block') await ctx.addInitScript(webrtcBlockScript());
     ctx.geo = geo && { ...geo, locale: eff.locale, direct: !profile.proxyServer };
@@ -3329,7 +3365,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 111;
+const SERVER_VERSION = 112;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -4923,20 +4959,22 @@ function findChromeExecutable() { return findBrowserExecutable('chrome'); }
 function findEdgeExecutable() { return findBrowserExecutable('edge'); }
 
 // Tentukan executable/channel untuk Start. Chrome & Edge memakai channel Playwright
-// seperti perilaku lama (kunci cookie & Widevine konsisten dengan Login Manual;
-// Chrome+ekstensi tetap Chromium bawaan Playwright). Brave/Opera/Opera GX/Vivaldi
+// (browser ASLI terinstall; kunci cookie & Widevine konsisten dengan Login Manual).
+// v112: ekstensi TIDAK lagi memaksa profil Chrome pindah ke Chromium bawaan
+// Playwright ("Chrome for Testing" — label "test" di browser profil dan profil
+// tidak jalan normal, laporan Noah 31 Des). Ekstensi dimuat ke Chrome asli
+// lewat CDP Extensions.loadUnpacked di launchInner. Brave/Opera/Opera GX/Vivaldi
 // memakai executablePath hasil deteksi. Bila browser pilihan profil tidak terinstall:
-// fallback default global -> Chrome terdeteksi -> Chromium bawaan Playwright.
-function resolveLaunchExecutable(profile, extArgs) {
+// fallback default global -> Chrome terdeteksi -> Chromium bawaan Playwright
+// (hanya bila tidak ada browser asli sama sekali).
+function resolveLaunchExecutable(profile) {
   const lockId = lockedBrowser(profile);
   if (lockId) {
     // Terkunci: hanya browser ini, tanpa fallback ke browser lain.
     const exe = findBrowserExecutable(lockId);
     if (!exe) throw lockedMissingError(lockId);
     if (lockId === 'edge') return { channel: 'msedge', browserId: 'edge', exe };
-    if (lockId === 'chrome') return extArgs
-      ? { browserId: 'chromium', exe: null } // Chrome+ekstensi: Chromium bawaan
-      : { channel: 'chrome', browserId: 'chrome', exe };
+    if (lockId === 'chrome') return { channel: 'chrome', browserId: 'chrome', exe };
     return { executablePath: exe, browserId: lockId, exe };
   }
   const wanted = effectiveBrowser(profile);
@@ -4945,13 +4983,13 @@ function resolveLaunchExecutable(profile, extArgs) {
     const exe = findBrowserExecutable(id);
     if (id === 'edge') { if (exe) return { channel: 'msedge', browserId: 'edge', exe }; continue; }
     if (id === 'chrome') {
-      if (extArgs) return { browserId: 'chromium', exe: null };
       if (exe) return { channel: 'chrome', browserId: 'chrome', exe };
       continue;
     }
     if (exe) return { executablePath: exe, browserId: id, exe };
     console.warn(`Browser ${browserLabel(id)} tidak terinstall, mencoba fallback berikutnya.`);
   }
+  console.warn('Tidak ada browser asli terinstall; memakai Chromium bawaan Playwright (Chrome for Testing).');
   return { browserId: 'chromium', exe: null }; // Chromium bawaan Playwright
 }
 
@@ -5178,7 +5216,12 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       '--no-first-run',
       '--no-default-browser-check',
       `--user-agent=${manualUA}`,
-      '--disable-features=WebGPU',
+      // Chrome asli >=137 mengabaikan --load-extension (ekstensi di
+      // bawah); matikan fitur penonaktifnya agar ekstensi suntik
+      // tetap termuat di Login Manual (v112).
+      loginBrowser === 'chrome'
+        ? '--disable-features=WebGPU,DisableLoadExtensionCommandLineSwitch'
+        : '--disable-features=WebGPU',
       '--autoplay-policy=no-user-gesture-required', // konsisten dgn Start
     ];
     if (manualLocale) {

@@ -431,6 +431,12 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     if (!dirs.length) return null;
     return [`--load-extension=${dirs.join(',')}`];
   }
+  // Folder ekstensi suntik profil ini (untuk dimuat lewat CDP
+  // Extensions.loadUnpacked di Chrome asli; lihat server.js v112).
+  extensionArgs.injectDirs = (profile, profileDir) => {
+    if (process.env.HEADLESS === '1') return [];
+    return injectDirs(profile, profileDir || (PROFILES_DIR && profile.id ? path.join(PROFILES_DIR, profile.id) : null));
+  };
   extensionArgs.collectExtBackup = collectExtBackup;
   extensionArgs.restoreExtBackup = restoreExtBackup;
   return extensionArgs;

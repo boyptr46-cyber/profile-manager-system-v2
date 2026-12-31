@@ -5,6 +5,33 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Label "test" di browser profil dihilangkan, profil kembali Chrome asli (v112)
+- Laporan Noah: profil ada label test terus di browser profil dan
+  profil tidak jalan, karena ada ekstensi.
+- Penyebabnya ketemu: label "test" itu Chrome for Testing, yaitu
+  Chromium bawaan Playwright. Kode lama memaksa profil Chrome yang
+  memakai ekstensi suntik pindah ke Chromium bawaan itu (karena
+  Chrome asli >=137 mengabaikan --load-extension). Sejak v107
+  ekstensi bawaan Kunci Shuffle+Loop+Play selalu disuntik ke semua
+  profil, jadi SEMUA profil Chrome kena label test terus-menerus
+  dan tidak jalan seperti Chrome asli (cookie/Widevine tidak
+  konsisten dengan Login Manual).
+- Perbaikan: profil Chrome tetap memakai Chrome ASLI terinstall
+  (channel chrome), terkunci maupun tidak. Ekstensi suntik dimuat
+  ke Chrome asli sesudah browser jalan lewat CDP
+  Extensions.loadUnpacked (--enable-unsafe-extension-debugging),
+  dengan --load-extension + DisableLoadExtensionCommandLineSwitch
+  dimatikan sebagai cadangan. Login Manual Chrome memakai cadangan
+  yang sama. Kegagalan memuat satu ekstensi tidak menggagalkan
+  Start; profil tetap jalan dan kegagalannya dicatat di log server.
+  Chromium bawaan hanya dipakai bila tidak ada browser asli sama
+  sekali terinstall.
+- Penanda ekstensi naik: dataset.pmSpotifyLock=v112, manifest
+  ekstensi 1.3.0.
+- Cara pakai: update dari GitHub, lalu restart profil. Label test
+  hilang karena browsernya Chrome asli lagi. Uji live di RDP Noah
+  belum terkonfirmasi.
+
 ### Tombol hijau Liked Songs jadi patokan play (v110)
 - Laporan Noah: v109 tetap tidak bisa play. Patokannya tombol
   hijau Play Liked Songs: ekstensi menargetkan ke sana ketika

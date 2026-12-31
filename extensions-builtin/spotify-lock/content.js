@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v110): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v112): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -18,7 +18,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v110'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v112'; } catch (e) {}
 
   var CHECK_MS = 3000;
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
