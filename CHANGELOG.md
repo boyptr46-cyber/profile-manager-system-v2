@@ -5,6 +5,51 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Switch HTTP/SOCKS5 semua proxy, setting tersimpan (v117)
+- Permintaan Noah: semua proxy bisa switch SOCKS5 atau HTTP,
+  lalu settingannya disimpan.
+- Di Daftar Proxy tiap proxy tersimpan sekarang ada switch
+  HTTP | SOCKS5 | Auto, plus tombol Semua HTTP / Semua SOCKS5 /
+  Semua Auto. Klik = langsung tersimpan per proxy, dan semua
+  profil yang memakai proxy itu ikut berubah protokolnya
+  (berlaku Start berikutnya bila profil sedang jalan).
+- Proxy tempelan baru juga punya switch per baris; pilihan itu
+  dipakai saat Cek proxy, Save, dan Terapkan ke profil.
+- Pilihan manual tidak ditimpa cek otomatis/cek kesehatan:
+  proxy yang diset SOCKS5 tetap SOCKS5 walau HTTP lebih cepat,
+  sampai user sendiri yang switch. Auto = yang berhasil tercepat.
+- Cek ms tetap menampilkan HTTP dan SOCKS5 sekaligus untuk
+  perbandingan, sesuai protokol tersimpan tiap proxy.
+- Cara pakai: update dari GitHub, buka Daftar Proxy, klik
+  HTTP/SOCKS5/Auto di baris proxy. Tidak perlu restart server.
+
+
+### Mode Ringan banyak profil seperti GoLogin (v116)
+- Permintaan Noah: profil dimodifikasi ringan seperti GoLogin,
+  tanpa menghilangkan fungsi, tanpa jadi terdeteksi, dan bisa
+  dikembalikan ke pengaturan awal bila banyak trouble.
+- Tombol dashboard baru "🪶 Mode Ringan: ON/OFF" (bawaan ON).
+  OFF = kembali persis pengaturan awal mulai Start berikutnya;
+  data, cookie, dan profil yang sedang jalan tidak disentuh.
+- Yang diringankan hanya beban latar yang tidak terlihat situs:
+  mode background sesudah tutup, crash reporter, aplikasi bawaan,
+  hang monitor, prompt repost, upload metrik, service autorun,
+  cache disk/media per profil dibatasi 64 MB, proses renderer
+  dibatasi + per-situs, pelaporan domain reliability dan ping
+  auditing mati, cache halaman belakang/hints optimasi/saran feed
+  tab baru/hitung oklusi jendela mati.
+- TIDAK diubah: User-Agent, fingerprint, bahasa, WebGL/GPU,
+  cookie, ekstensi, Widevine/DRM, sync, translate, cast,
+  safe browsing, autofill. Chrome asli tetap dipakai (bukan
+  Chromium "test"), ekstensi tetap masuk otomatis.
+- Beban server dikurangi: cookie berkala 15 detik dan tidak
+  ditulis ulang bila isinya sama, monitor RAM efektif 5 detik
+  (discovery 30 detik) selama Mode Ringan ON.
+- Cara pakai: update dari GitHub, restart profil agar flag ringan
+  masuk. Bila trouble, klik Mode Ringan jadi OFF lalu Start ulang
+  profilnya; tidak perlu hapus data apa pun.
+
+
 ### Ms cek proxy realistis (v115)
 - Laporan Noah: proxy yang sama di GoLogin tampil ~250 ms dan
   speedtest ping 304 ms, tapi daftar proxy Profile Manager

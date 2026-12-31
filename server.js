@@ -572,6 +572,10 @@ const normPlayRetry = (v) => ({ enabled: !!(v && v.enabled === true) });
 // Spotify Lock (v107): ekstensi bawaan mengunci shuffle+repeat+play
 // tetap ON + watchdog iklan stuck. Bawaan ON; OFF tersimpan.
 const normSpotifyLock = (v) => ({ enabled: !(v && v.enabled === false) });
+// Mode Ringan (v116): profil ringan seperti GoLogin. Bawaan ON;
+// OFF = kembali persis pengaturan awal (flag launch + beban berkala
+// server), tanpa menghapus/mengubah data, cookie, atau profil apa pun.
+const normLightMode = (v) => ({ enabled: !(v && v.enabled === false) });
 // Makro Follow Artis Spotify multi-artis (v101): daftar artis +
 // judul lagu per artis ditentukan Noah. shuffle=false (bawaan) =
 // urutan sesuai daftar; true = urutan artis/lagu diacak per profil.
@@ -595,10 +599,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), playRetry: normPlayRetry(j.playRetry), spotifyLock: normSpotifyLock(j.spotifyLock), spotifyFollow: normSpotifyFollow(j.spotifyFollow) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), playRetry: normPlayRetry(j.playRetry), spotifyLock: normSpotifyLock(j.spotifyLock), spotifyFollow: normSpotifyFollow(j.spotifyFollow), lightMode: normLightMode(j.lightMode) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, playRetry: normPlayRetry(null), spotifyLock: normSpotifyLock(null), spotifyFollow: normSpotifyFollow(null) };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, playRetry: normPlayRetry(null), spotifyLock: normSpotifyLock(null), spotifyFollow: normSpotifyFollow(null), lightMode: normLightMode(null) };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -614,6 +618,7 @@ function saveSettings(st) {
     playRetry: st && 'playRetry' in st ? normPlayRetry(st.playRetry) : cur.playRetry,
     spotifyLock: st && 'spotifyLock' in st ? normSpotifyLock(st.spotifyLock) : cur.spotifyLock,
     spotifyFollow: st && 'spotifyFollow' in st ? normSpotifyFollow(st.spotifyFollow) : cur.spotifyFollow,
+    lightMode: st && 'lightMode' in st ? normLightMode(st.lightMode) : cur.lightMode,
   };
   if (!next.timerGlobal) delete next.timerGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
@@ -753,6 +758,36 @@ function cleanCrashRestorePrefs(profileDir) {
   } catch (e) { /* gagal menulis Preferences tidak boleh menggagalkan Start */ }
 }
 const NO_RESTORE_BUBBLE_ARGS = ['--disable-session-crashed-bubble', '--hide-crash-restore-bubble'];
+// Mode ringan banyak profil (v116, permintaan Noah: seperti GoLogin,
+// TANPA menghilangkan fungsi dan TANPA jadi terdeteksi). Hanya flag
+// yang tidak terlihat situs: tidak menyentuh UA, fingerprint, bahasa,
+// WebGL/GPU, cookie, ekstensi, Widevine, sync, translate, cast,
+// safe browsing, atau autofill. Yang dikurangi murni beban latar:
+// mode background sesudah tutup, crash reporter, aplikasi bawaan,
+// hang monitor, prompt repost, upload metrik, service autorun,
+// ukuran cache disk/media per profil, dan batas proses renderer
+// agar belasan tab tidak meledakkan RAM (tab sedikit tidak terpengaruh).
+const LIGHT_PROFILE_ARGS = [
+  '--disable-background-mode',
+  '--disable-breakpad',
+  '--disable-crash-reporter',
+  '--disable-default-apps',
+  '--disable-hang-monitor',
+  '--disable-prompt-on-repost',
+  '--metrics-recording-only',
+  '--no-service-autorun',
+  '--disk-cache-size=67108864',
+  '--media-cache-size=67108864',
+  '--renderer-process-limit=10',
+  '--process-per-site',
+  '--disable-domain-reliability',
+  '--no-pings',
+];
+// Fitur latar berat yang dimatikan (v116): cache halaman belakang
+// (RAM; tombol Back tetap jalan, halaman dimuat ulang), hints
+// optimasi/prefetch, saran feed tab baru, dan hitung oklusi jendela
+// Windows (CPU; jendela tertutup memang tidak di-background-kan).
+const LIGHT_DISABLE_FEATURES = ['BackForwardCache', 'OptimizationHints', 'InterestFeedContentSuggestions', 'CalculateNativeWinOcclusion'];
 
 // Fungsi ini diserialisasi (toString) dan dijalankan di halaman profil.
 // Harus self-contained: tidak boleh merujuk variabel server.
@@ -1735,7 +1770,13 @@ async function saveCookiesNow(id) {
     // dari context selalu menang untuk kunci yang sama.
     const keys = new Set(current.map(cookieKey));
     const preserved = (ctx.preserveCookies || []).filter((c) => !keys.has(cookieKey(c)));
-    writeCookies(id, [...current, ...preserved]);
+    const all = [...current, ...preserved];
+    // v116 ringan: jangan enkripsi + tulis file tiap simpan berkala
+    // bila isi cookie persis sama seperti simpanan terakhir.
+    const hash = crypto.createHash('sha256').update(JSON.stringify(all)).digest('hex');
+    if (ctx._cookieHash === hash) return;
+    writeCookies(id, all);
+    ctx._cookieHash = hash;
   } catch (e) { /* konteks sedang menutup */ }
 }
 
@@ -1998,7 +2039,8 @@ async function launchInner(profile, opts = {}) {
     // tetap dikirim + fitur penonaktifnya dimatikan sebagai cadangan
     // untuk Chrome yang masih menghormatinya.
     const isRealChrome = launchExe.browserId === 'chrome';
-    const disableFeatures = ['WebGPU'];
+    const lightOn = loadSettings().lightMode.enabled;
+    const disableFeatures = lightOn ? ['WebGPU', ...LIGHT_DISABLE_FEATURES] : ['WebGPU'];
     if (isRealChrome && extDirsEarly.length) disableFeatures.push('DisableLoadExtensionCommandLineSwitch');
     const opts = {
       headless: HEADLESS,
@@ -2020,6 +2062,7 @@ async function launchInner(profile, opts = {}) {
         // tanpa ini sebagian profil terbuka tapi play ditahan kebijakan
         // autoplay Chrome sampai ada interaksi user.
         '--autoplay-policy=no-user-gesture-required',
+        ...(lightOn ? LIGHT_PROFILE_ARGS : []),
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
@@ -2208,7 +2251,8 @@ async function launchInner(profile, opts = {}) {
   };
   ctx.pages().forEach(trackPage);
   ctx.on('page', trackPage);
-  const syncTimer = setInterval(() => { captureUrls(); if (ctx.saveCookies) saveCookiesNow(profile.id); }, 5000);
+  let syncTick = 0;
+  const syncTimer = setInterval(() => { captureUrls(); syncTick++; if (ctx.saveCookies && (!loadSettings().lightMode.enabled || syncTick % 3 === 0)) saveCookiesNow(profile.id); }, 5000); // cookie berkala 15 detik (v116); navigasi/tutup tetap simpan langsung
   ctx.on('close', () => {
     clearInterval(syncTimer);
     if (ckDebounce) clearTimeout(ckDebounce);
@@ -3429,7 +3473,7 @@ app.use((req, res, next) => {
 const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 115;
+const SERVER_VERSION = 117;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3616,6 +3660,16 @@ app.post('/api/spotify-lock', (req, res) => {
   const saved = saveSettings({ spotifyLock: { enabled } });
   res.json({ ...saved.spotifyLock, restartNeeded: 0 });
 });
+// Mode Ringan ON/OFF (v116, bawaan ON). OFF mengembalikan pengaturan
+// awal persis untuk Start/Login Manual berikutnya dan beban berkala
+// server; profil yang sedang jalan tidak diganggu, data/cookie utuh.
+app.get('/api/light-mode', (req, res) => res.json(loadSettings().lightMode));
+app.post('/api/light-mode', (req, res) => {
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  const saved = saveSettings({ lightMode: { enabled } });
+  res.json({ ...saved.lightMode, appliesOn: 'start-berikutnya' });
+});
 const extSyncCors = (req, res) => {
   const origin = req.headers.origin;
   if (origin && origin !== 'https://open.spotify.com') return false;
@@ -3701,12 +3755,15 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
   const lines = allLines.slice(0, 100);
   const skippedCount = allLines.length - lines.length; // >100: dilaporkan, tidak dipotong diam-diam
   const protocol = normProxyProtocol(req.body && req.body.protocol, 'auto');
+  // Protokol per baris (switch tersimpan tiap proxy) mengalahkan protokol global.
+  const protoList = Array.isArray(req.body && req.body.protocols) ? req.body.protocols : [];
+  const protoAt = (i) => normProxyProtocol(protoList[i], '') || protocol;
   // Duplikat (host:port+username sama) hanya dicek sekali; hasil yang sama
   // dipetakan ke semua baris duplikatnya + ditandai duplicate.
   const uniq = [], slotOf = new Map();
   lines.forEach((line, i) => {
     let key = 'raw:' + line.toLowerCase();
-    try { const q = parseProxyInput(line, protocol); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
+    try { const q = parseProxyInput(line, protoAt(i)); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
     if (!slotOf.has(key)) { slotOf.set(key, uniq.length); uniq.push({ line, first: i }); }
   });
   const uniqResults = new Array(uniq.length);
@@ -3715,7 +3772,7 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
     while (idx < uniq.length) {
       const i = idx++;
       try {
-        const parsed = parseProxyInput(uniq[i].line, protocol);
+        const parsed = parseProxyInput(uniq[i].line, protoAt(uniq[i].first));
         uniqResults[i] = await checkProxyBoth(parsed);
       } catch (e) {
         uniqResults[i] = { ok: false, error: String(e.message || e).split('\n')[0] };
@@ -3725,11 +3782,11 @@ app.post('/api/proxy/check-bulk', async (req, res) => {
   await Promise.all(Array.from({ length: Math.min(4, uniq.length || 1) }, worker));
   const results = lines.map((line, i) => {
     let key = 'raw:' + line.toLowerCase();
-    try { const q = parseProxyInput(line, protocol); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
+    try { const q = parseProxyInput(line, protoAt(i)); key = poolKey(q.host, q.port, q.proxyUsername || ''); } catch (e) {}
     const slot = slotOf.get(key);
     return { index: i, ...uniqResults[slot], ...(uniq[slot].first !== i ? { duplicate: true } : {}) };
   });
-  try { updatePoolFromCheck(uniq.map((u) => u.line), protocol, uniqResults); } catch (e) { console.error('[proxy-pool]', e.message); }
+  try { updatePoolFromCheck(uniq.map((u) => u.line), uniq.map((u) => protoAt(u.first)), uniqResults); } catch (e) { console.error('[proxy-pool]', e.message); }
   res.json({ results, duplicates: lines.length - uniq.length, truncated: skippedCount > 0, skippedCount, totalLines: allLines.length, checkedLines: lines.length });
 });
 
@@ -3754,7 +3811,7 @@ function dedupePool(list) {
     const score = (e) => (e.health === 'alive' ? 4 : e.health === 'dead' ? 0 : 2) + (e.type ? 2 : 0) + (e.country ? 1 : 0);
     const keep = score(x) > score(cur) ? { ...x, id: cur.id || x.id } : cur;
     const other = keep === cur ? x : cur;
-    for (const f of ['type', 'country', 'city', 'lat', 'lon', 'timezone', 'ms', 'protocol', 'health', 'lastError', 'username', 'password']) {
+    for (const f of ['type', 'country', 'city', 'lat', 'lon', 'timezone', 'ms', 'protocol', 'protocolManual', 'health', 'lastError', 'username', 'password']) {
       if (!keep[f] && other[f]) keep[f] = other[f];
     }
     if (keep.ms && other.ms) keep.ms = Math.min(keep.ms, other.ms);
@@ -3815,7 +3872,7 @@ function poolPublic(x, usageOf) {
   const usedBy = usageOf ? usageOf(x) : [];
   return {
     id: x.id, host: x.host, port: x.port, usernameMasked: maskUser(decryptValue(x.username || '')),
-    protocol: x.protocol || 'auto', type: x.type || '', group: poolGroupOf(x),
+    protocol: x.protocol || 'auto', protocolManual: !!x.protocolManual, type: x.type || '', group: poolGroupOf(x),
     country: normCountry(x.country), city: x.city || '', lat: x.lat != null ? x.lat : null, lon: x.lon != null ? x.lon : null,
     timezone: x.timezone || '', ms: x.ms || null, lastChecked: x.lastChecked || null,
     health: x.health || null, dead: x.health === 'dead', lastError: x.lastError || '',
@@ -3849,7 +3906,10 @@ function upsertPoolEntry(pool, norm, info) {
   entry.password = encryptValue(norm.proxyPassword || '');
   const inf = info || {};
   const proto = normProxyProtocol(inf.protocol, '') || normProxyProtocol(norm.proxyProtocol, '');
-  if (proto) entry.protocol = proto;
+  // Pilihan protokol manual user (switch HTTP/SOCKS5/Otomatis) tidak
+  // ditimpa hasil cek otomatis; hanya switch eksplisit yang mengubahnya.
+  if (proto && (inf.protocolManual || !entry.protocolManual)) entry.protocol = proto;
+  if (inf.protocolManual) entry.protocolManual = true;
   if (inf.type) entry.type = String(inf.type).slice(0, 20);
   if (inf.country) entry.country = normCountry(inf.country);
   if (inf.city) entry.city = String(inf.city).slice(0, 80);
@@ -3867,7 +3927,7 @@ function upsertPoolEntry(pool, norm, info) {
 // Sinkronkan proxy profil ke daftar tersimpan. Proxy kosong/Direct
 // tidak menghapus apa pun dari daftar. Kegagalan sinkron tidak boleh
 // menggagalkan simpan profil.
-function syncPoolFromProfile(profile, check) {
+function syncPoolFromProfile(profile, check, explicitProtocol) {
   try {
     if (!profile || !String(profile.proxyServer || '').trim()) return null;
     const norm = normalizeProxyFields(profile);
@@ -3881,7 +3941,8 @@ function syncPoolFromProfile(profile, check) {
       lon: check && check.lon != null ? check.lon : geo.lon,
       timezone: (check && check.timezone) || geo.timezone || '',
       ms: check && check.ms,
-      protocol: (check && check.protocol) || '',
+      protocol: explicitProtocol ? norm.proxyProtocol : ((check && check.protocol) || ''),
+      protocolManual: !!explicitProtocol,
       health: check && typeof check.ok === 'boolean' ? (check.ok ? 'alive' : 'dead') : '',
       lastError: check && check.ok === false ? check.error : '',
     };
@@ -3915,13 +3976,14 @@ function poolEntryById(id) {
 // daftar): tipe DC/ISP, negara, ms, protokol, waktu cek ikut ter-update,
 // jadi proxy "Belum dicek" pindah grup otomatis setelah dicek.
 function updatePoolFromCheck(lines, protocol, results) {
+  const protoAt = (i) => normProxyProtocol(Array.isArray(protocol) ? protocol[i] : protocol, 'auto');
   const pool = loadPool();
   if (!pool.length) return;
   let changed = false;
   lines.forEach((line, i) => {
     const res = results[i];
     if (!res) return;
-    let parsed; try { parsed = parseProxyInput(line, protocol); } catch (e) { return; }
+    let parsed; try { parsed = parseProxyInput(line, protoAt(i)); } catch (e) { return; }
     const user = res.username || parsed.proxyUsername || '';
     const entry = pool.find((x) => poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, user)
       || poolKey(x.host, x.port, decryptValue(x.username || '')) === poolKey(parsed.host, parsed.port, parsed.proxyUsername || ''));
@@ -3934,7 +3996,7 @@ function updatePoolFromCheck(lines, protocol, results) {
     if (res.ok && validLatLon(res.lat, res.lon)) { entry.lat = Number(res.lat); entry.lon = Number(res.lon); }
     if (res.ok && validTimezone(res.timezone)) entry.timezone = validTimezone(res.timezone);
     if (res.ok && res.ms) entry.ms = res.ms;
-    if (res.ok && res.protocol) entry.protocol = res.protocol;
+    if (res.ok && res.protocol && !entry.protocolManual) entry.protocol = res.protocol;
     if (res.swapped && res.username) entry.username = encryptValue(res.username);
     entry.lastChecked = new Date().toISOString();
     entry.updatedAt = entry.lastChecked;
@@ -3976,7 +4038,8 @@ app.post('/api/proxy/pool', (req, res) => {
     } else updated++;
     entry.username = encryptValue(user || '');
     entry.password = encryptValue(pass || '');
-    entry.protocol = (r && r.ok && r.protocol) || parsed.proxyProtocol || 'auto';
+    if (it && it.protocolManual) { entry.protocol = normProxyProtocol(it.protocol, 'auto'); entry.protocolManual = true; }
+    else if (!entry.protocolManual) entry.protocol = (r && r.ok && r.protocol) || parsed.proxyProtocol || 'auto';
     if (r && r.ipType) entry.type = r.ipType;
     if (r && r.country) entry.country = normCountry(r.country);
     if (r && r.ok && r.city) entry.city = String(r.city).slice(0, 80);
@@ -4162,6 +4225,47 @@ async function ensureLiveProxy(profile, opts = {}) {
     throw e;
   } finally { proxySwapBusy.delete(profile.id); }
 }
+
+
+// Switch protokol proxy tersimpan (HTTP / SOCKS5 / Otomatis): setting
+// disimpan per proxy (protocolManual, tidak ditimpa cek otomatis) dan
+// langsung diterapkan ke semua profil yang memakai proxy itu, jadi
+// setting per proxy dan per profil selalu sama. Body: {id|ids|all, protocol}.
+app.post('/api/proxy/pool/protocol', (req, res) => {
+  const protocol = normProxyProtocol(req.body && req.body.protocol, '');
+  if (!protocol) return res.status(400).json({ error: 'Protokol harus http, socks5, atau auto' });
+  const pool = loadPool();
+  const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids.map(String)
+    : (req.body && req.body.id ? [String(req.body.id)] : []));
+  const targets = (req.body && req.body.all) ? pool : pool.filter((x) => ids.has(String(x.id)));
+  if (!targets.length) return res.status(404).json({ error: 'Proxy tersimpan tidak ditemukan' });
+  const now = new Date().toISOString();
+  for (const e of targets) { e.protocol = protocol; e.protocolManual = true; e.updatedAt = now; }
+  savePool(pool);
+  // Terapkan ke profil pemakai: cocok persis host:port+username, atau
+  // host:port sama bila salah satu username kosong dan entri itu satu-satunya.
+  const hpCount = new Map();
+  for (const x of pool) { const hp = `${String(x.host).toLowerCase()}:${x.port}`; hpCount.set(hp, (hpCount.get(hp) || 0) + 1); }
+  const list = load();
+  let profilesUpdated = 0;
+  for (const p of list) {
+    if (!p || !String(p.proxyServer || '').trim()) continue;
+    let n; try { n = normalizeProxyFields(p); } catch (e) { continue; }
+    if (!n.host || !n.port) continue;
+    const hp = `${String(n.host).toLowerCase()}:${n.port}`;
+    const hit = targets.some((e) => {
+      const eu = decryptValue(e.username || '');
+      if (poolKey(e.host, e.port, eu) === poolKey(n.host, n.port, n.proxyUsername || '')) return true;
+      return `${String(e.host).toLowerCase()}:${e.port}` === hp && hpCount.get(hp) === 1 && (!eu || !n.proxyUsername);
+    });
+    if (!hit) continue;
+    p.proxyProtocol = protocol;
+    if (protocol !== 'auto') p.proxyServer = `${protocol}://${n.host}:${n.port}`;
+    profilesUpdated++;
+  }
+  if (profilesUpdated) save(list);
+  res.json({ ok: true, protocol, proxiesUpdated: targets.length, profilesUpdated });
+});
 
 app.post('/api/proxy/pool/delete', (req, res) => {
   const ids = new Set(Array.isArray(req.body && req.body.ids) ? req.body.ids : []);
@@ -4783,7 +4887,7 @@ app.post('/api/profiles/proxy', (req, res) => {
         ipType: (p && (p.type || p.ipType)) || '', country: p && p.country,
         city: p && p.city, lat: p && p.lat, lon: p && p.lon, timezone: p && p.timezone,
         ms: p && p.ms, protocol: list[i].proxyProtocol, ok: true,
-      });
+      }, !!(p && p.protocolManual));
     }
     res.json({ updated: result.assignments.length, skipped: result.skipped, summary: result.summary, countryChanges, geoChanges });
   } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -4950,7 +5054,7 @@ app.post('/api/profiles', (req, res) => {
   list.push(p);
   save(list);
   // Proxy manual profil baru ikut masuk daftar tersimpan (sinkron).
-  const poolSync = syncPoolFromProfile(p, req.body && req.body.proxyCheck);
+  const poolSync = syncPoolFromProfile(p, req.body && req.body.proxyCheck, true);
   res.status(201).json({ ...withStatus(p), poolSync });
 });
 
@@ -5034,7 +5138,7 @@ app.put('/api/profiles/:id', async (req, res) => {
   // diperbarui (dedupe host:port+username), bukan duplikat. Direct/
   // kosong tidak menghapus entri pool.
   const poolSync = ('proxyServer' in patch || (req.body && req.body.proxyPoolId))
-    ? syncPoolFromProfile(list[i], req.body && req.body.proxyCheck)
+    ? syncPoolFromProfile(list[i], req.body && req.body.proxyCheck, true)
     : null;
   res.json({ ...withStatus(list[i]), poolSync });
 });
@@ -5320,8 +5424,9 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
       // bawah); matikan fitur penonaktifnya agar ekstensi suntik
       // tetap termuat di Login Manual (v112).
       loginBrowser === 'chrome'
-        ? '--disable-features=WebGPU,DisableLoadExtensionCommandLineSwitch'
-        : '--disable-features=WebGPU',
+        ? `--disable-features=WebGPU,DisableLoadExtensionCommandLineSwitch${loadSettings().lightMode.enabled ? ',' + LIGHT_DISABLE_FEATURES.join(',') : ''}`
+        : `--disable-features=WebGPU${loadSettings().lightMode.enabled ? ',' + LIGHT_DISABLE_FEATURES.join(',') : ''}`,
+      ...(loadSettings().lightMode.enabled ? LIGHT_PROFILE_ARGS : []),
       '--autoplay-policy=no-user-gesture-required', // konsisten dgn Start
     ];
     if (manualLocale) {
@@ -6329,8 +6434,8 @@ async function openUi(ownsServer) {
 // berubah). RAM guard tidak ikut jadi sensitif: aksi hanya bila RAM
 // di atas batas terus-menerus ±30 detik. PID hanya disimpan internal
 // untuk kill paksa bila close timeout; tidak dikirim ke UI.
-const RAM_CHECK_MS = 2500;
-const RAM_DISCOVERY_MS = 15000;
+const RAM_CHECK_MS = 2500; // mode ringan ON: sampel efektif 5 detik (ramTick melewati selang-seling)
+const RAM_DISCOVERY_MS = 15000; // mode ringan ON: discovery efektif 30 detik
 const RAM_OVER_MS = 30000; // di atas batas terus-menerus sebelum aksi guard
 const RAM_RESTART_COOLDOWN_MS = 10 * 60000;
 const RAM_MAX_RESTARTS_PER_HOUR = 3;
@@ -6456,7 +6561,7 @@ async function measureProfileRam(ids) {
   }
   const idsKey = [...ids].sort().join(',');
   const needDiscovery = ramTreeCache.idsKey !== idsKey
-    || Date.now() - ramTreeCache.at > RAM_DISCOVERY_MS
+    || Date.now() - ramTreeCache.at > (loadSettings().lightMode.enabled ? RAM_DISCOVERY_MS * 2 : RAM_DISCOVERY_MS)
     || ids.some((id) => !ramTreeCache.trees.has(id));
   const q = await queryWindowsRam(needDiscovery);
   if (!q) return result;
@@ -6471,7 +6576,7 @@ async function measureProfileRam(ids) {
   for (const [pid, bytes] of q.priv) { ramPidBytes.set(pid, bytes); ramPidMiss.delete(pid); }
   // PID pohon yang tidak muncul lagi di perf-counter: prosesnya kemungkinan
   // sudah mati (tab ditutup). Beri toleransi 1 sampel hilang di tengah
-  // query, setelah 2x berturut-turut (~5 detik) berhenti dihitung agar
+  // query, setelah 2x berturut-turut (~10 detik) berhenti dihitung agar
   // angka cepat turun seperti Task Manager, tidak menunggu discovery.
   for (const tree of ramTreeCache.trees.values()) for (const pid of tree.pids) {
     if (q.priv.has(pid)) continue;
@@ -6635,8 +6740,13 @@ async function refreshTabsForRam(id, bytesAtTrigger, mode) {
   }
 }
 
+let lastRamMeasureAt = 0;
 async function ramTick() {
   if (ramMeasureBusy) return;
+  // Mode ringan: ukur RAM tiap 5 detik, bukan 2,5 (PowerShell spawn
+  // separuhnya). OFF: kembali 2,5 detik seperti awal.
+  if (loadSettings().lightMode.enabled && Date.now() - lastRamMeasureAt < 4500) return;
+  lastRamMeasureAt = Date.now();
   const ids = [...running.keys()];
   if (!ids.length) return;
   ramMeasureBusy = true;
@@ -6660,7 +6770,7 @@ async function ramTick() {
       if (!st.overSince) st.overSince = now;
       st.overCount++;
       const recent = st.restartTimes.filter((t) => now - t < 3600000).length;
-      // Sampel kini tiap 2,5 detik, tapi aksi guard tetap tidak sensitif
+      // Sampel kini tiap 5 detik, tapi aksi guard tetap tidak sensitif
       // lonjakan sesaat: harus di atas batas terus-menerus ±30 detik.
       if (now - st.overSince < RAM_OVER_MS) continue;
       // Koordinasi timer looping: restart RAM hanya di dalam periode NYALA

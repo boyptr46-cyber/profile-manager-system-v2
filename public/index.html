@@ -211,7 +211,7 @@
   .pool-grp-hdr { display:flex; gap:6px; align-items:center; font-weight:600; color:var(--mut); font-size:11.5px; padding:2px 0; }
   .pool-grp-hdr .px-tool { margin-left:auto; }
   .pool-list { max-height:150px; overflow-y:auto; scrollbar-width:thin; border:1px solid color-mix(in srgb,var(--line) 60%,transparent); border-radius:7px; }
-  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) minmax(130px,auto) 58px 26px; cursor:pointer; gap:7px; align-items:center; padding:2.5px 7px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pool-row { display:grid; grid-template-columns:18px 62px 66px minmax(90px,1fr) 168px minmax(120px,auto) 58px 26px; cursor:pointer; gap:7px; align-items:center; padding:2.5px 7px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pool-use { font-size:11px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
   .pool-use.free { color:var(--ok); }
   .pool-use.used { color:#f59e0b; }
@@ -223,6 +223,10 @@
   .pool-row:nth-child(even) { background:color-mix(in srgb,var(--hover) 55%,transparent); }
   .pool-row .px-host { font-family:Consolas,monospace; font-size:11.5px; color:var(--mut); overflow:hidden; text-overflow:ellipsis; }
   .pool-del { padding:1px 6px; font-size:11px; }
+  .px-proto-sw { display:inline-flex; border:1px solid var(--line,#333); border-radius:7px; overflow:hidden; }
+  .px-proto-sw button { border:0; background:transparent; color:var(--mut); font-size:10.5px; font-weight:700; padding:2px 7px; cursor:pointer; }
+  .px-proto-sw button.on { background:var(--acc,#2f7); color:#06281a; }
+  .px-proto-sw button:hover { color:var(--txt); }
   .pool-filter { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:2px 0 4px; }
   .pool-filter select { flex:1 1 220px; max-width:340px; padding:6px 8px; font-size:12.5px; }
   .pool-cc-counts { color:var(--mut); font-size:11px; margin:2px 0 4px; }
@@ -383,6 +387,7 @@
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
       <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
+      <button class="sec" id="lightModeBtn" title="Mode Ringan banyak profil seperti GoLogin: beban latar Chrome dan server dikurangi, fungsi dan fingerprint tidak diubah. OFF = kembali persis pengaturan awal mulai Start berikutnya, data dan cookie utuh, profil yang jalan tidak diganggu">🪶 Mode Ringan: ON</button>
       <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
       <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
@@ -1762,6 +1767,22 @@ $('#spotifyLockBtn').onclick = async () => {
     toast(next ? '🔒 Kunci Shuffle+Loop+Play ON. Sinkron live ke ekstensi profil yang jalan, tanpa restart.' : '🔒 Kunci Shuffle+Loop+Play OFF. Ekstensi di profil yang jalan ikut diam, tanpa restart.');
   } catch (e) { alert(e.message); }
 };
+let lightModeEnabled = true;
+function renderLightMode() {
+  const b = $('#lightModeBtn');
+  if (b) b.textContent = `🪶 Mode Ringan: ${lightModeEnabled ? 'ON' : 'OFF'}`;
+}
+async function loadLightMode() {
+  try { const r = await api('/api/light-mode'); lightModeEnabled = !!r.enabled; renderLightMode(); } catch (e) {}
+}
+$('#lightModeBtn').onclick = async () => {
+  try {
+    const next = !lightModeEnabled;
+    const r = await api('/api/light-mode', 'POST', { enabled: next });
+    lightModeEnabled = !!r.enabled; renderLightMode();
+    toast(next ? '🪶 Mode Ringan ON. Berlaku mulai Start profil berikutnya; data dan cookie utuh.' : '🪶 Mode Ringan OFF. Pengaturan awal kembali mulai Start profil berikutnya; data dan cookie utuh, profil yang jalan tidak diganggu.');
+  } catch (e) { alert(e.message); }
+};
 let playRetryEnabled = false;
 function renderPlayRetry() {
   const b = $('#playRetryBtn');
@@ -1785,6 +1806,7 @@ async function refresh(opts) {
   loadActivity();
   loadPlayRetry();
   loadSpotifyLock();
+  loadLightMode();
   loadTimerMode();
   for (const id of [...selected]) if (!profiles.some((p) => p.id === id)) selected.delete(id);
   renderDashboard();
@@ -2473,8 +2495,11 @@ function pxSyncRows() {
     if (seen.has(base)) { pxDupCount++; continue; } // proxy sama tidak tampil dua kali
     seen.add(base);
     const key = pxKeyOf(parsed, 0), old = prev.get(key);
+    const protoSet = (old && old.line === line && old.protocolSetting) || parsed.proxyProtocol || 'auto';
+    parsed.proxyProtocol = protoSet;
     pxRows.push({
-      key, line, parsed, parseError: '',
+      key, line, parsed, parseError: '', protocolSetting: protoSet,
+      protocolManual: !!(old && old.line === line && old.protocolManual),
       result: old && old.line === line ? old.result : null,
       selected: old ? old.selected : true,
     });
@@ -2491,6 +2516,9 @@ const pxSelectedRows = () => {
   }
   return out;
 };
+const pxProtoSw = (cur, attr) => '<span class="px-proto-sw" title="Switch protokol proxy ini — tersimpan">'
+  + [['http','HTTP'],['socks5','SOCKS5'],['auto','Auto']].map(([v,l]) =>
+    `<button type="button" data-${attr}="${v}" class="${cur === v ? 'on' : ''}">${l}</button>`).join('') + '</span>';
 const pxRowLabel = (r) => r.fromPool ? (r.parsed.host + ':' + r.parsed.port) : ('#' + (pxRows.indexOf(r) + 1));
 const pxMatchCountry = () => { const el = $('#pxMatchCountry'); return !el || el.checked; };
 // Pratinjau pembagian: sama persis dengan aturan server (proxy-assign.js) —
@@ -2590,7 +2618,8 @@ function renderPxRows() {
       + pCell(r, 'http') + pCell(r, 'socks5')
       + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
       + `<span class="px-type">${esc((x && x.ipType) || '—')}</span>`
-      + `<span class="px-host">${esc(r.parsed.host + ':' + r.parsed.port)}</span></label>`;
+      + `<span class="px-host">${esc(r.parsed.host + ':' + r.parsed.port)}</span>`
+      + pxProtoSw(r.protocolSetting || r.parsed.proxyProtocol || 'auto', 'pxproto="' + i) + `</label>`;
   }).join('');
   box.innerHTML =
     `<div class="px-sum">`
@@ -2611,6 +2640,13 @@ function renderPxRows() {
   box.querySelectorAll('[data-pxsel]').forEach((cb) => cb.onchange = () => {
     const r = pxRows[Number(cb.dataset.pxsel)];
     r.selected = cb.checked; pxSelManual.add(r.key); renderPxRows();
+  });
+  box.querySelectorAll('[data-pxproto]').forEach((b) => b.onclick = (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const r = pxRows[Number(b.dataset.pxproto)]; if (!r || !r.parsed) return;
+    r.protocolSetting = b.textContent === 'HTTP' ? 'http' : b.textContent === 'SOCKS5' ? 'socks5' : 'auto';
+    r.protocolManual = true; r.parsed.proxyProtocol = r.protocolSetting;
+    renderPxRows();
   });
   box.querySelectorAll('[data-pxtool]').forEach((b) => b.onclick = () => {
     const mode = b.dataset.pxtool;
@@ -2642,7 +2678,7 @@ async function pxCheckRows(onlySelected) {
     ? pxSelectedRows()
     : [...pxPoolRows.filter((r) => r.parsed && r.selected), ...pxRows.filter((r) => r.parsed)];
   if (!targets.length) throw new Error(onlySelected ? 'Pilih minimal 1 proxy dulu (ceklis barisnya)' : 'Ceklis proxy tersimpan atau tempel proxy baru dulu');
-  const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: protoOf('pxProtoUi') });
+  const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: protoOf('pxProtoUi'), protocols: targets.map((t) => t.protocolSetting || (t.fromPool ? (t.parsed && t.parsed.proxyProtocol) : '') || '') });
   // Cek >100: server memotong daftar. Beri tahu, jangan diam-diam
   // seolah semua proxy sudah dicek.
   const skippedN = Number(r.skippedCount) || Math.max(0, targets.length - (r.results || []).length);
@@ -2764,9 +2800,12 @@ pxBtns('ok').forEach((b) => b.onclick = async () => {
     }
     const proxies = okRows.map((r) => {
       const fixed = applyCheckResult(r.parsed, r.result);
+      const manual = r.protocolManual || (r.fromPool && r.protocolManual);
+      const proto = manual ? (r.protocolSetting || fixed.proxyProtocol) : fixed.proxyProtocol;
       return {
-        proxyServer: fixed.proxyServer, proxyUsername: fixed.proxyUsername,
-        proxyPassword: fixed.proxyPassword, proxyProtocol: fixed.proxyProtocol,
+        proxyServer: proto === 'auto' ? fixed.proxyServer : `${proto}://${r.parsed.host}:${r.parsed.port}`,
+        proxyUsername: fixed.proxyUsername,
+        proxyPassword: fixed.proxyPassword, proxyProtocol: proto, protocolManual: !!manual,
         country: normCountry(r.result.country), type: r.result.ipType || '',
         city: r.result.city || '', lat: r.result.lat, lon: r.result.lon, timezone: r.result.timezone || '', ms: r.result.ms || null,
       };
@@ -2849,7 +2888,7 @@ async function pxPoolRefresh() {
         key: 'pool:' + x.id, poolId: x.id, group: x.group, line: x.line, parsed,
         parseError: '', result: x.result,
         selected: prevSel.has(x.id) ? !!prevSel.get(x.id) : !!prevBaseSel.get(pxBaseKey(parsed)),
-        fromPool: true,
+        fromPool: true, protocolSetting: x.protocol || 'auto', protocolManual: !!x.protocolManual,
         usedBy: Array.isArray(x.usedBy) ? x.usedBy : [], usedCount: x.usedCount || 0,
         health: x.health || null, dead: !!x.dead, lastError: x.lastError || '', lastChecked: x.lastChecked || null,
       };
@@ -2870,7 +2909,7 @@ async function pxAutoCheckPool() {
   pxAutoChecking = true; pxAutoCheckAt = Date.now();
   try {
     const targets = pxPoolRows.filter((r) => r.parsed);
-    const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: 'auto' });
+    const r = await api('/api/proxy/check-bulk', 'POST', { lines: targets.map((t) => t.line), protocol: 'auto', protocols: targets.map((t) => t.protocolSetting || '') });
     const skippedN = Number(r.skippedCount) || Math.max(0, targets.length - (r.results || []).length);
     if (r.truncated || skippedN > 0) {
       pxCheckNote = `⚠ Cek otomatis hanya memeriksa ${(r.results || []).length} dari ${targets.length} proxy tersimpan (${skippedN} dilewati, batas 100 sekali cek).`;
@@ -2918,6 +2957,7 @@ function renderPxPool() {
         + `<span class="px-cc">${cc ? flag(cc) + ' ' + esc(cc) : '—'}</span>`
         + `<span>${esc(ms)}</span>`
         + `<span class="px-host" title="${esc(r.parsed.host + ':' + r.parsed.port)}">${esc(r.parsed.host + ':' + r.parsed.port)}</span>`
+        + pxProtoSw(r.protocolSetting || 'auto', 'poolproto="' + esc(r.poolId))
         + useLabel(r)
         + `<span class="px-type">${esc((x && x.ipType) || g)}</span>`
         + `<button type="button" class="sec pool-del" data-pooldel="${esc(r.poolId)}" title="Hapus dari daftar">✕</button></label>`;
@@ -2933,6 +2973,7 @@ function renderPxPool() {
     `<div class="pool-hdr"><b>📦 Proxy tersimpan</b>`
     + `<button type="button" class="sec px-tool" data-poolpick="free"${pxPoolRows.some((r) => !r.usedCount && !r.dead && matchPool(r)) ? '' : ' disabled'} title="Ceklis hanya proxy yang belum dipakai profil mana pun${cc ? ' di negara terpilih' : ''}">🟢 Pilih belum dipakai</button>`
     + `<button type="button" class="sec px-tool" data-poolpick="none"${selCount ? '' : ' disabled'}>Kosongkan</button>`
+    + (pxPoolRows.length ? `<span class="px-proto-sw" title="Switch semua proxy tersimpan — tersimpan + profil pemakai ikut"><button type="button" data-poolprotoall="http">Semua HTTP</button><button type="button" data-poolprotoall="socks5">Semua SOCKS5</button><button type="button" data-poolprotoall="auto">Semua Auto</button></span>` : '')
     + (deadCount ? `<button type="button" class="sec px-tool" data-pooldead="1" style="color:var(--bad,#e5484d);font-weight:700">🗑 Buang mati (${deadCount})</button>` : '')
     + (pxMode === 'pool' && selCount ? `<button type="button" class="sec px-tool" data-pooldelsel="1">🗑 Hapus terpilih (${selCount})</button>` : '')
     + `</div>`
@@ -2949,6 +2990,21 @@ function renderPxPool() {
     const r = pxPoolRows.find((x) => x.poolId === cb.dataset.poolsel);
     if (r) { r.selected = cb.checked; pxSelManual.add(r.key); }
     renderPxPool(); renderPxRows();
+  });
+  const poolProtoSet = async (body, label) => {
+    try {
+      const r = await api('/api/proxy/pool/protocol', 'POST', body);
+      toast(`✅ ${r.proxiesUpdated} proxy jadi ${label} (tersimpan)${r.profilesUpdated ? ` · ${r.profilesUpdated} profil pemakai ikut` : ''}`, 4500);
+      await pxPoolRefresh(); refresh();
+    } catch (e) { pxStatus('❌ ' + e.message, 'err'); }
+  };
+  box.querySelectorAll('[data-poolproto]').forEach((b) => b.onclick = (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const proto = b.textContent === 'HTTP' ? 'http' : b.textContent === 'SOCKS5' ? 'socks5' : 'auto';
+    poolProtoSet({ id: b.dataset.poolproto, protocol: proto }, b.textContent);
+  });
+  box.querySelectorAll('[data-poolprotoall]').forEach((b) => b.onclick = () => {
+    poolProtoSet({ all: true, protocol: b.dataset.poolprotoall }, b.textContent.replace('Semua ', ''));
   });
   box.querySelectorAll('[data-poolpick]').forEach((b) => b.onclick = () => {
     const g = b.dataset.poolpick;
@@ -2982,7 +3038,7 @@ function renderPxPool() {
 }
 async function pxPoolSaveRows(rows, silent) {
   const r = await api('/api/proxy/pool', 'POST', {
-    items: rows.map((row) => ({ line: row.line, protocol: protoOf('pxProtoUi'), result: row.result || null })),
+    items: rows.map((row) => ({ line: row.line, protocol: row.protocolSetting || protoOf('pxProtoUi'), protocolManual: !!row.protocolManual, result: row.result || null })),
   });
   if (!silent) pxStatus(`✅ Proxy tersimpan: ${r.added} baru, ${r.updated} diperbarui${r.duplicates ? `, ♻ ${r.duplicates} duplikat dilewati` : ''}${r.skipped ? `, ${r.skipped} dilewati (format rusak)` : ''}. Total ${r.total} proxy.`, 'ok');
   await pxPoolRefresh();
