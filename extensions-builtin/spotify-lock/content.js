@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v121): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v122): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -21,7 +21,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v121'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v122'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
@@ -37,6 +37,23 @@
   var RELOAD_COOLDOWN_MS = 2 * 60 * 1000; // dulu 5 menit
   var YANK_COOLDOWN_MS = 25000;   // jeda tarik-kembali ke Liked Songs
   var YANK_CONFIRM_TICKS = 2;     // melenceng harus terbaca 2x berturut
+  // Radar diam/blank (v122, permintaan Noah 31 Des 2026): ekstensi
+  // tidak boleh diam saja bila tidak ada suara play, halaman blank,
+  // atau macet. "Ada suara" tidak bisa didengar ekstensi, patokannya
+  // progress lagu benar-benar bergerak. Diam/blank melewati ambang
+  // sesudah usaha klik/navigasi biasa gagal -> auto refresh, dengan
+  // cooldown + batas beruntun agar tidak reload berputar membebani.
+  var RADAR_BLANK_RELOAD_MS = 25000;
+  var RADAR_SILENT_RELOAD_MS = 40000;
+  var RADAR_RELOAD_COOLDOWN_MS = 60000;
+  var RADAR_MAX_RELOADS = 5;
+  var radarBootAt = Date.now(), radarSilentSince = 0;
+  var radarLastProgress = null, radarProgressAt = 0, radarWarn = false;
+  var radarReloadAt = 0, radarReloadCount = 0;
+  try {
+    radarReloadAt = Number(sessionStorage.getItem('pmRadarReloadAt') || 0) || 0;
+    radarReloadCount = Number(sessionStorage.getItem('pmRadarReloadCount') || 0) || 0;
+  } catch (e) {}
 
   // ---- On/off sinkron dengan dashboard (v113, permintaan Noah) ----
   // Ekstensi selalu terpasang; yang di-on/off adalah aksinya.
@@ -80,7 +97,8 @@
       // (Spotify render ulang): menulis textContent/style tiap cek
       // memicu layout ulang di semua profil (v119, hemat RAM).
       var txt = '🔒 Lock: ' + (lockEnabled === null ? '…' : lockEnabled ? 'ON' : 'OFF')
-        + (proxyLabel ? ' • ' + proxyLabel : '');
+        + (proxyLabel ? ' • ' + proxyLabel : '')
+        + (radarWarn ? ' • ⚠ radar' : '');
       if (b !== lastToggleEl || txt !== lastToggleText) {
         b.textContent = txt;
         b.style.color = lockEnabled ? '#1ed760' : '#fff';
@@ -503,7 +521,68 @@
     return true;
   }
 
-  function tick() {
+  function radarReload(now) {
+    if (now - radarReloadAt < RADAR_RELOAD_COOLDOWN_MS) return false;
+    if (radarReloadCount >= RADAR_MAX_RELOADS
+      && now - radarReloadAt < 5 * 60 * 1000) return false;
+    if (radarReloadCount >= RADAR_MAX_RELOADS) radarReloadCount = 0;
+    radarReloadAt = now; radarReloadCount++;
+    try {
+      sessionStorage.setItem('pmRadarReloadAt', String(now));
+      sessionStorage.setItem('pmRadarReloadCount', String(radarReloadCount));
+    } catch (e) {}
+    location.reload();
+    return true;
+  }
+  function radarCheck() {
+    try {
+      var now = Date.now();
+      if (lockEnabled !== true) { radarSilentSince = 0; radarWarn = false; return; }
+      try { if (Number(sessionStorage.getItem('pmMacroBusyUntil') || 0) > now) { radarSilentSince = 0; return; } } catch (e) {}
+      if (adPlaying()) { radarSilentSince = 0; radarWarn = false; return; } // watchdog iklan yang pegang
+      var prog = progressValue();
+      if (prog != null && prog !== radarLastProgress) {
+        radarLastProgress = prog; radarProgressAt = now;
+      }
+      var ps = playState(btn('control-button-playpause'));
+      var msPlaying = !!(navigator.mediaSession
+        && navigator.mediaSession.playbackState === 'playing'
+        && navigator.mediaSession.metadata);
+      var playingReal = (ps === 'playing' || msPlaying)
+        && radarProgressAt && now - radarProgressAt < 25000;
+      if (playingReal) {
+        radarSilentSince = 0; radarWarn = false;
+        if (radarReloadCount) {
+          radarReloadCount = 0;
+          try { sessionStorage.setItem('pmRadarReloadCount', '0'); } catch (e) {}
+        }
+        renderToggle();
+        return;
+      }
+      if (now - radarBootAt < 15000) return; // halaman baru termuat, beri napas
+      if (!radarSilentSince) radarSilentSince = now;
+      var silentMs = now - radarSilentSince;
+      radarWarn = silentMs >= 20000;
+      renderToggle();
+      var blank = !document.querySelector('main')
+        && !btn('control-button-playpause')
+        && String((document.body && document.body.textContent) || '').trim().length < 20;
+      // Tidak ada lagu dan bukan di Liked Songs: pindah ke sana dulu
+      // (usaha ringan sebelum refresh).
+      if (!blank && !hasTrack() && !onLikedPage() && silentMs >= 20000
+        && now - lastClick.yank >= YANK_COOLDOWN_MS) {
+        lastClick.yank = now;
+        location.assign('/collection/tracks');
+        return;
+      }
+      // Ambang diam sudah memberi waktu klik Play/tarik berulang
+      // membuktikan diri; klik gagal berulang tidak boleh menunda
+      // refresh selamanya.
+      var threshold = blank ? RADAR_BLANK_RELOAD_MS : RADAR_SILENT_RELOAD_MS;
+      if (silentMs >= threshold) radarReload(now);
+    } catch (e) {}
+  }
+  function tickInner() {
     try {
       renderToggle(); // tombol bisa hilang saat Spotify render ulang
       // OFF dari dashboard/tombol ekstensi: diam total (tidak klik
@@ -667,6 +746,9 @@
       }
     } catch (e) { /* halaman berubah: putaran berikutnya coba lagi */ }
   }
+  // Radar jalan sesudah tiap tick, termasuk tick yang return awal
+  // (diam/blank justru sering lewat jalur return itu).
+  function tick() { tickInner(); radarCheck(); }
   setInterval(tick, CHECK_MS);
   // v121: awal buka profil shuffle/loop masih disabled sampai lagu
   // termuat; cek beruntun singkat di awal saja (lalu kembali 10 dtk

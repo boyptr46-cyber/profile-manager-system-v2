@@ -5,6 +5,20 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Radar diam/blank auto refresh (v122)
+- Permintaan Noah: harus ada radar kalau tidak jalan/blank/tidak
+  ada suara play, auto refresh, jangan diam ketika ekstensi sudah
+  berjalan atau macet.
+- Radar mengecek tiap 10 detik: lagu benar-benar main dibuktikan
+  progress bergerak. Diam/blank/macet melewati ambang (blank 25
+  detik, diam 40 detik) sesudah klik Play/tarik biasa gagal ->
+  auto refresh. Tombol gembok menampilkan tanda radar saat diam.
+- Aman: Lock OFF atau makro Follow Artis jalan = radar diam,
+  iklan dipegang watchdog iklan, lagu main normal tidak diganggu,
+  cooldown refresh 60 detik dan batas 5x beruntun lalu jeda.
+- Cara pakai: update dari GitHub, restart profil sekali agar
+  ekstensi v122 masuk.
+
 ### Awal buka profil langsung klik hijau + lock (v121)
 - Laporan Noah: awal buka profil looping/shuffle disable, ekstensi
   tidak merespon, harus klik tombol hijau manual; sesudah diklik
