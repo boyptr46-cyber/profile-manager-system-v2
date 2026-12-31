@@ -1,4 +1,4 @@
-// Spotify Lock (v107, diperbarui v108-v113): kunci shuffle + repeat/
+// Spotify Lock (v107, diperbarui v108-v114): kunci shuffle + repeat/
 // looping + play tetap ON. Sejak v108 ekstensi ini satu-satunya
 // penjaga Play (Makro Play dashboard dihapus perintah Noah), jadi
 // tombol Play Liked Songs ikut diklik bila belum ada lagu termuat.
@@ -18,7 +18,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v113'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v114'; } catch (e) {}
 
   var CHECK_MS = 3000;
   var CLICK_COOLDOWN_MS = 8000;   // jeda klik shuffle/repeat yang sama
@@ -26,7 +26,7 @@
   var AD_PAUSED_CLICK_MS = 10000; // iklan + tombol Play >10 dtk = stuck
   var AD_FROZEN_RELOAD_MS = 75000;
   var RELOAD_COOLDOWN_MS = 5 * 60 * 1000;
-  var YANK_COOLDOWN_MS = 60000;   // jeda tarik-kembali ke Liked Songs
+  var YANK_COOLDOWN_MS = 25000;   // jeda tarik-kembali ke Liked Songs
   var YANK_CONFIRM_TICKS = 2;     // melenceng harus terbaca 2x berturut
 
   // ---- On/off sinkron dengan dashboard (v113, permintaan Noah) ----
@@ -108,6 +108,14 @@
     if (checked === 'true') return true;
     if (checked === 'false') return false;
     var l = label(el).toLowerCase();
+    // Smart Shuffle AKTIF (label "Disable Smart Shuffle"): Spotify
+    // menyisipkan lagu rekomendasi yang BUKAN Liked Songs -- ini
+    // penyebab melenceng laporan Noah 31 Des 2026. Harus dimatikan:
+    // siklusnya smart -> off -> shuffle biasa, jadi klik, lalu
+    // putaran berikutnya klik lagi dari off ke on. Sebaliknya label
+    // "Enable Smart Shuffle" berarti shuffle biasa sedang ON (benar).
+    if (/smart/.test(l) && /disable|turn off|matikan|nonaktifkan/.test(l)) return 'smart';
+    if (/smart/.test(l) && /enable|turn on|aktifkan|nyalakan/.test(l)) return true;
     if (/disable|turn off|matikan|nonaktifkan/.test(l)) return true;
     if (/enable|turn on|aktifkan|nyalakan/.test(l)) return false;
     if (el.classList && [...el.classList].some(function (c) { return /active/i.test(c); })) return true;
@@ -252,18 +260,102 @@
     if (/\/(playlist|album|artist|show|episode|track)\//.test(href)) return 'other';
     return null;
   }
+  // Judul lagu yang main: mediaSession paling andal (selalu ada
+  // saat lagu jalan), cadangan teks now-playing. Dipakai bila link
+  // /track/ di now-playing tidak terbaca (DOM Spotify berubah-ubah;
+  // itu salah satu sebab penjaga v113 diam saja).
+  function normText(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function currentTrackTitle() {
+    var meta = navigator.mediaSession && navigator.mediaSession.metadata;
+    if (meta && String(meta.title || '').trim()
+      && !/^(advertisement|iklan|sponsored|disponsori)$/i.test(String(meta.title).trim())) {
+      return normText(meta.title);
+    }
+    var el = document.querySelector('[data-testid="context-item-info-title"], [data-testid="now-playing-widget"] [data-testid="context-item-info-title"]');
+    return el ? normText(el.textContent) : '';
+  }
+  function likedRowTitles() {
+    var titles = {}, n = 0;
+    var rows = document.querySelectorAll('[data-testid="tracklist-row"]');
+    for (var i = 0; i < rows.length; i++) {
+      // Judul baris: link track pertama, atau aria-label tombol
+      // play baris "Play <judul> by <artis>".
+      var a = rows[i].querySelector('a[href*="/track/"]');
+      var t = a ? normText(a.textContent) : '';
+      if (!t) {
+        var b = rows[i].querySelector('button[aria-label]');
+        var m = /^(?:play|putar)\s+(.+?)\s+(?:by|oleh)\s+/i.exec(label(b));
+        if (m) t = normText(m[1]);
+      }
+      if (t && !titles[t]) { titles[t] = true; n++; }
+    }
+    return { titles: titles, count: n };
+  }
   // 'in' masih di jalur, 'out' terbukti melenceng, 'unknown' belum
-  // bisa dipastikan (jangan tarik).
+  // bisa dipastikan (jangan tarik), 'suspect' dugaan kuat untuk
+  // daftar kecil yang barisnya belum termuat semua (virtual list):
+  // lagu tidak ada di baris termuat padahal totalnya kecil.
   function likedLaneState() {
     var id = currentTrackId();
-    if (!id || !onLikedPage()) return { state: 'unknown', trackId: id };
+    var title = currentTrackTitle();
+    var key = id || title || null;
+    if (!key || !onLikedPage()) return { state: 'unknown', trackId: key };
     var rows = likedRowIds();
-    if (!rows.count) return { state: 'unknown', trackId: id };
-    if (rows.ids[id]) return { state: 'in', trackId: id };
+    var rowTitles = likedRowTitles();
+    if (!rows.count && !rowTitles.count) return { state: 'unknown', trackId: key };
+    if ((id && rows.ids[id]) || (title && rowTitles.titles[title])) return { state: 'in', trackId: key };
     var total = likedTotalCount();
-    if (total != null && rows.count >= total) return { state: 'out', trackId: id };
-    if (contextKind() === 'other') return { state: 'out', trackId: id };
-    return { state: 'unknown', trackId: id };
+    var loaded = Math.max(rows.count, rowTitles.count);
+    if (total != null && loaded >= total) return { state: 'out', trackId: key };
+    if (contextKind() === 'other') return { state: 'out', trackId: key };
+    // Daftar kecil (<=30) tapi virtual list belum memuat semua
+    // baris: lagu yang main tidak ketemu = dugaan melenceng.
+    // Dikonfirmasi beberapa putaran berturut di tick() sebelum
+    // ditarik, jadi kedipan render tidak memicu tarikan.
+    if (total != null && total <= 30 && loaded >= Math.min(total, 5)) {
+      return { state: 'suspect', trackId: key };
+    }
+    return { state: 'unknown', trackId: key };
+  }
+  // Tarik pemutaran kembali ke Liked Songs. BUG v113 (screenshot
+  // Noah): tombol hijau lagi berlabel Pause (lagu salah sedang
+  // main), jadi klik tombol hijau cuma mem-PAUSE lagu salah itu,
+  // bukan memulai Liked Songs; putaran berikutnya tombol hijau
+  // Play diklik dan lagu salah jalan lagi. Jadi:
+  //  - tombol hijau Play  -> klik dia (memulai Liked Songs);
+  //  - tombol hijau Pause -> klik tombol play salah satu baris
+  //    Liked Songs (acak, meniru shuffle) supaya context pindah
+  //    ke Liked Songs; tombol baris biasanya sembunyi sampai
+  //    hover, tapi klik programatik tetap jalan;
+  //  - tidak ada baris terbaca -> klik hijau dua kali berjeda
+  //    (pause, lalu play memulai Liked Songs).
+  function yankBack(now) {
+    var green = likedPlayButton();
+    var gs = likedPlayState(green);
+    if (green && gs === 'paused') return click('yank', green, now, YANK_COOLDOWN_MS);
+    var rows = document.querySelectorAll('[data-testid="tracklist-row"]');
+    var candidates = [];
+    for (var i = 0; i < rows.length; i++) {
+      var b = rows[i].querySelector('button[aria-label]');
+      if (b && !b.disabled && playState(b) === 'paused') candidates.push(b);
+    }
+    if (candidates.length) {
+      if (now - lastClick.yank < YANK_COOLDOWN_MS) return false;
+      lastClick.yank = now;
+      candidates[Math.floor(Math.random() * candidates.length)].click();
+      return true;
+    }
+    if (green) {
+      if (!click('yank', green, now, YANK_COOLDOWN_MS)) return false;
+      setTimeout(function () {
+        try {
+          var g2 = likedPlayButton();
+          if (g2 && likedPlayState(g2) === 'paused') g2.click();
+        } catch (e) {}
+      }, 900);
+      return true;
+    }
+    return false;
   }
   function click(kind, el, now, cooldown) {
     if (now - lastClick[kind] < cooldown) return false;
@@ -293,7 +385,16 @@
       // diklik dari keadaan itu. Bug v107/v108: early-return di sini
       // membuat ekstensi tidak pernah mengklik apa pun sampai ada
       // lagu yang jalan sendiri (laporan Noah 31 Des 2026).
-      if (shuffle && shuffleState(shuffle) === false) click('shuffle', shuffle, now, CLICK_COOLDOWN_MS);
+      if (shuffle) {
+        var shState = shuffleState(shuffle);
+        if (shState === false || shState === 'smart') {
+          if (click('shuffle', shuffle, now, CLICK_COOLDOWN_MS) && shState === 'smart') {
+            // Baru turun smart -> off; jangan tunggu cooldown penuh
+            // untuk klik off -> shuffle biasa di putaran berikutnya.
+            lastClick.shuffle = 0;
+          }
+        }
+      }
       if (repeat) {
         var rs = repeatState(repeat);
         if (rs === 'off' || rs === 'one') click('repeat', repeat, now, CLICK_COOLDOWN_MS);
@@ -345,7 +446,7 @@
           stallProgress = pv; stallSince = now;
         }
         if (stallSince && now - stallSince >= 15000) {
-          if (click('yank', green, now, YANK_COOLDOWN_MS)) {
+          if (yankBack(now)) {
             lastClick.shuffle = 0; lastClick.repeat = 0; lastClick.play = now;
             stallProgress = null; stallSince = 0;
           }
@@ -359,12 +460,14 @@
       // kembali, jeda tarik 60 dtk. Selama dugaan melenceng belum
       // terkonfirmasi, Play lagu yang salah tidak di-resume.
       var lane = hasTrack() ? likedLaneState() : { state: 'unknown', trackId: null };
-      if (lane.state === 'out') {
+      if (lane.state === 'out' || lane.state === 'suspect') {
         if (yankSeen.trackId === lane.trackId) yankSeen.count++;
         else yankSeen = { trackId: lane.trackId, count: 1 };
-        if (yankSeen.count >= YANK_CONFIRM_TICKS) {
-          var likedBtn = likedPlayButton();
-          if (likedBtn && click('yank', likedBtn, now, YANK_COOLDOWN_MS)) {
+        // 'out' terbukti: 2 putaran. 'suspect' daftar kecil: 3
+        // putaran (~9 dtk) agar render virtual list sempat termuat.
+        var need = lane.state === 'out' ? YANK_CONFIRM_TICKS : 3;
+        if (yankSeen.count >= need) {
+          if (yankBack(now)) {
             // Sesudah ditarik kembali, shuffle/loop dikunci ulang
             // tanpa menunggu cooldown klik sebelumnya.
             lastClick.shuffle = 0; lastClick.repeat = 0; lastClick.play = now;
@@ -373,7 +476,11 @@
         }
         return;
       }
-      yankSeen = { trackId: null, count: 0 };
+      // 'unknown' sesaat (DOM lagi render ulang) TIDAK mereset
+      // hitungan dugaan; hanya 'in' yang membersihkannya. Di v113
+      // reset tiap unknown membuat konfirmasi 2x berturut sering
+      // tidak pernah tercapai.
+      if (lane.state === 'in') yankSeen = { trackId: null, count: 0 };
 
       // Kunci Play: lagu ada tapi paused -> klik Play (jeda 15 dtk,
       // jadi pause manual sesaat tidak dilawan seketika, tapi profil

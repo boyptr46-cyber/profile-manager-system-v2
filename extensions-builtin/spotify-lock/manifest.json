@@ -13,7 +13,7 @@
   "description": "Mengunci shuffle, repeat (looping), dan play Spotify tetap ON, menjaga pemutaran tetap di Liked Songs, watchdog iklan stuck, plus tombol on/off yang sinkron dengan dashboard Profile Manager.",
   "manifest_version": 3,
   "name": "Spotify Lock - Profile Manager",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "host_permissions": [
     "http://127.0.0.1/*"
   ]

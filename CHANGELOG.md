@@ -5,6 +5,35 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2026-12-31
 
+### Penjaga melenceng Liked Songs diperbaiki (v114)
+- Laporan Noah (screenshot): Liked Songs 12 lagu, lagu yang main
+  tidak ada di daftar, shuffle mati, Lock ON, tapi penjaga
+  melenceng v113 gagal menarik balik.
+- Penyebab 1: tombol hijau lagi berlabel Pause (lagu salah sedang
+  main), jadi klik tombol hijau cuma mem-pause lagu salah itu,
+  bukan memulai Liked Songs; putaran berikutnya lagu salah jalan
+  lagi. Sekarang tarik-balik: tombol hijau Play diklik (memulai
+  Liked Songs), tombol hijau Pause berarti klik tombol play salah
+  satu baris Liked Songs (acak) supaya context pindah ke Liked
+  Songs. Catatan Noah: tombol hijau itu meneruskan lagu, jadi
+  jangan asal klik bila lagu masih di daftar -- keadaan di jalur
+  tetap nol klik, dibuktikan harness.
+- Penyebab 2: Smart Shuffle aktif menyisipkan lagu rekomendasi
+  bukan Liked Songs dan labelnya terbaca shuffle ON, jadi tidak
+  pernah dimatikan. Sekarang Smart Shuffle dikenali dan
+  diturunkan ke shuffle biasa (smart -> off -> on).
+- Deteksi melenceng diperkuat: judul lagu dari mediaSession
+  dibandingkan ke judul baris (cadangan bila link track
+  now-playing tidak terbaca), daftar kecil (<=30 lagu) yang
+  barisnya belum termuat semua karena virtual list kini dugaan
+  melenceng sesudah 3 putaran berturut, dan hitungan konfirmasi
+  tidak lagi direset kedipan render. Jeda tarik-balik 60 -> 25
+  detik.
+- Penanda ekstensi naik: dataset.pmSpotifyLock=v114, manifest
+  ekstensi 1.5.0.
+- Cara pakai: update dari GitHub, lalu restart profil sekali agar
+  ekstensi v114 masuk. Uji live di RDP Noah belum terkonfirmasi.
+
 ### Restore pages auto-tutup, profil langsung Liked Songs, on/off sinkron ekstensi (v113)
 - Laporan Noah (screenshot): notif "Restore pages? Chrome didn't
   shut down correctly" muncul di browser profil; minta auto-close
