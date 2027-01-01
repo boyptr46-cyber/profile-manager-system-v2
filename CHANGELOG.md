@@ -3,6 +3,31 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2027-01-01
+
+### YouTube Music tanpa akun, modul terpisah dari Spotify (v124)
+- Perintah Noah: pindah dari Spotify ke YouTube Music tanpa akun,
+  1 dashboard dengan modul Spotify dan YT Music terpisah, list
+  terpisah, tiap profil memilih platformnya.
+- Tombol dashboard baru "▶ YouTube Music": dua daftar terpisah —
+  Manda Mendoan (1 profil, playlist artis, play/shuffle/repeat
+  all) dan Han Feng Tenzu (1 profil, 4 single dicari satu-satu
+  lewat pencarian YT Music lalu antrean/play/shuffle ON/repeat
+  all ON). Ceklis profil lalu tetapkan: Spotify / YT Manda /
+  YT Han. Berlaku pada Start berikutnya.
+- Ekstensi bawaan baru YouTube Music Lock disuntik otomatis ke
+  semua profil tanpa load manual; Spotify Lock diam di profil
+  YT Music dan sebaliknya. Profil YT Music mendarat di
+  music.youtube.com tanpa login, tab Spotify lama tidak dibuka.
+- Shuffle/repeat dibaca state-nya dulu: yang sudah ON/all tidak
+  diklik. Paused diputar lagi. Melenceng dari daftar (2x cek)
+  antrean dibangun ulang. Fase/status/gagal tampil di tombol
+  kecil di halaman YT Music, tidak diam.
+- 1 proxy 1 profil tetap seperti sebelumnya. Proxy untuk
+  YT Music belum teruji live; uji di RDP: update dari GitHub,
+  restart profil sekali, tetapkan 1 profil YT Manda dan
+  1 profil YT Han, Start, cek antrean + shuffle/repeat ON.
+
 ## 2026-12-31
 
 ### Buka/refresh lewat beranda dulu, baru Liked Songs (v123)

@@ -25,7 +25,7 @@ const CATALOG = [
   { id: 'kbfnbcaeplbcioakkpcpgfkobkghlhen', name: 'Grammarly', desc: 'Pemeriksa tata bahasa' },
 ];
 
-module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled }) {
+module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled, ytMusicConfig }) {
   const EXT_DIR = path.join(DATA_DIR, 'extensions');
   const SOURCES_FILE = path.join(EXT_DIR, '.local-sources.json');
   fs.mkdirSync(EXT_DIR, { recursive: true });
@@ -109,7 +109,8 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
   // profil + host:port + protokol + negara proxy; username dan
   // password proxy TIDAK pernah ditulis ke ekstensi. Gagal membuat
   // salinan = pakai folder bawaan bersama (tanpa label).
-  function builtinForProfile(builtin, profile) {
+  function builtinForProfile(builtin, profile, extName) {
+    extName = extName || 'spotify-lock';
     try {
       const pid = String((profile && profile.id) || '');
       if (!/^[\w-]{1,64}$/.test(pid)) return null;
@@ -124,7 +125,7 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
         proxyLabel = country + u.hostname + (u.port ? ':' + u.port : '');
         proxyTitle = 'Proxy profil ini: ' + proxyLabel + ' (' + proto + ')';
       }
-      const dir = path.join(DATA_DIR, 'builtin-extensions', pid, 'spotify-lock');
+      const dir = path.join(DATA_DIR, 'builtin-extensions', pid, extName);
       fs.mkdirSync(dir, { recursive: true });
       for (const f of ['manifest.json', 'content.js']) {
         fs.copyFileSync(path.join(builtin, f), path.join(dir, f));
@@ -134,8 +135,16 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
         proxyLabel,
         proxyTitle,
       };
+      // v124: platform musik + daftar YT Music profil ini ikut di
+      // config kedua ekstensi bawaan, supaya Spotify Lock diam di
+      // profil YT Music dan sebaliknya. Tanpa kredensial apa pun.
+      let ytCfg = {};
+      try { ytCfg = (typeof ytMusicConfig === 'function' && ytMusicConfig(profile)) || {}; } catch (e) {}
+      Object.assign(cfg, ytCfg);
+      const globalName = extName === 'yt-music-lock'
+        ? '__PM_YT_MUSIC_CONFIG__' : '__PM_SPOTIFY_LOCK_CONFIG__';
       fs.writeFileSync(path.join(dir, 'config.js'),
-        'window.__PM_SPOTIFY_LOCK_CONFIG__ = ' + JSON.stringify(cfg) + ';\n');
+        'window.' + globalName + ' = ' + JSON.stringify(cfg) + ';\n');
       return dir;
     } catch (e) { return null; }
   }
@@ -151,7 +160,17 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     try {
       const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
       if (fs.existsSync(path.join(builtin, 'manifest.json'))) {
-        dirs.push(builtinForProfile(builtin, profile) || builtin);
+        dirs.push(builtinForProfile(builtin, profile, 'spotify-lock') || builtin);
+      }
+    } catch (e) {}
+    // Ekstensi bawaan YouTube Music Lock (v124): modul terpisah dari
+    // Spotify, disuntik otomatis ke semua profil tanpa load manual.
+    // Content script-nya diam di profil platform Spotify, dan
+    // Spotify Lock diam di profil platform YT Music.
+    try {
+      const builtinYt = path.join(__dirname, 'extensions-builtin', 'yt-music-lock');
+      if (fs.existsSync(path.join(builtinYt, 'manifest.json'))) {
+        dirs.push(builtinForProfile(builtinYt, profile, 'yt-music-lock') || builtinYt);
       }
     } catch (e) {}
     for (const id of (profile.extensions || []).filter(validId)) {

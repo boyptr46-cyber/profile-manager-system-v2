@@ -14,7 +14,7 @@
   "description": "Mengunci shuffle, repeat (looping), dan play Spotify tetap ON, menjaga pemutaran tetap di Liked Songs di semua halaman, watchdog iklan stuck, radar diam/blank auto refresh lewat beranda lalu Liked Songs, label IP proxy profil, plus tombol on/off yang sinkron dengan dashboard Profile Manager.",
   "manifest_version": 3,
   "name": "Spotify Lock - Profile Manager",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "host_permissions": [
     "http://127.0.0.1/*"
   ]

@@ -27,6 +27,7 @@ const { spawn, spawnSync, execFile } = require('child_process');
 const ProxyChain = require('proxy-chain');
 const { assignProxies } = require('./proxy-assign');
 const { decideUpdate } = require('./update-check');
+const ytMusic = require('./ytmusic');
 
 const PORT = process.env.PORT || 3000;
 const HEADLESS = process.env.HEADLESS === '1';
@@ -331,7 +332,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'connectionMode', 'hadProxy', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'musicPlatform', 'ytMusicList',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -599,10 +600,10 @@ const normActivity = (a) => {
 function loadSettings() {
   try {
     const j = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), playRetry: normPlayRetry(j.playRetry), spotifyLock: normSpotifyLock(j.spotifyLock), spotifyFollow: normSpotifyFollow(j.spotifyFollow), lightMode: normLightMode(j.lightMode) };
+    return { defaultBrowser: normBrowser(j.defaultBrowser) || 'chrome', autoRefresh: normAutoRefresh(j.autoRefresh), ramGuard: normRamGuardSettings(j.ramGuard), activity: normActivity(j.activity), timerGlobal: normTimerGlobal(j.timerGlobal), playRetry: normPlayRetry(j.playRetry), spotifyLock: normSpotifyLock(j.spotifyLock), spotifyFollow: normSpotifyFollow(j.spotifyFollow), lightMode: normLightMode(j.lightMode), ytMusic: ytMusic.normYtMusic(j.ytMusic) };
   } catch (e) {
     if (fs.existsSync(SETTINGS_FILE)) quarantineCorrupt(SETTINGS_FILE, e);
-    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, playRetry: normPlayRetry(null), spotifyLock: normSpotifyLock(null), spotifyFollow: normSpotifyFollow(null), lightMode: normLightMode(null) };
+    return { defaultBrowser: 'chrome', autoRefresh: normAutoRefresh(null), ramGuard: normRamGuardSettings(null), activity: null, timerGlobal: null, playRetry: normPlayRetry(null), spotifyLock: normSpotifyLock(null), spotifyFollow: normSpotifyFollow(null), lightMode: normLightMode(null), ytMusic: ytMusic.normYtMusic(null) };
   }
 }
 // Simpan sebagian saja (merge): mengubah defaultBrowser tidak menghapus
@@ -619,6 +620,7 @@ function saveSettings(st) {
     spotifyLock: st && 'spotifyLock' in st ? normSpotifyLock(st.spotifyLock) : cur.spotifyLock,
     spotifyFollow: st && 'spotifyFollow' in st ? normSpotifyFollow(st.spotifyFollow) : cur.spotifyFollow,
     lightMode: st && 'lightMode' in st ? normLightMode(st.lightMode) : cur.lightMode,
+    ytMusic: st && 'ytMusic' in st ? ytMusic.normYtMusic(st.ytMusic) : cur.ytMusic,
   };
   if (!next.timerGlobal) delete next.timerGlobal;
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(next, null, 2));
@@ -1970,9 +1972,21 @@ async function launchInner(profile, opts = {}) {
   // beranda/Liked Songs dibuang). Lock OFF = perilaku lama.
   const SPOTIFY_HOME_URL = 'https://open.spotify.com/';
   const LIKED_SONGS_URL = 'https://open.spotify.com/collection/tracks';
-  const lockOnAtStart = loadSettings().spotifyLock.enabled;
+  // v124 (perintah Noah): tiap profil memilih platform musik.
+  // Profil YT Music mendarat di music.youtube.com TANPA akun,
+  // ekstensi YT Music Lock membangun antrean daftarnya (Manda/Han);
+  // tab Spotify lama tidak dibuka lagi. Profil Spotify perilaku
+  // lama persis (beranda -> Liked Songs).
+  const musicPlatform = ytMusic.normMusicPlatform(profile.musicPlatform);
+  const ytOnAtStart = musicPlatform === 'ytmusic' && loadSettings().ytMusic.enabled;
+  const lockOnAtStart = musicPlatform === 'spotify' && loadSettings().spotifyLock.enabled;
   const baseUrls = savedUrls.length ? savedUrls : startUrls;
-  const restoreUrls = lockOnAtStart
+  const restoreUrls = ytOnAtStart
+    ? ['https://music.youtube.com/', ...baseUrls.filter((u) => {
+        const t = u.replace(/\/+$/, '');
+        return !/^https:\/\/(open\.spotify\.com|music\.youtube\.com)/i.test(t);
+      })]
+    : lockOnAtStart
     ? [SPOTIFY_HOME_URL, ...baseUrls.filter((u) => {
         const t = u.replace(/\/+$/, '');
         return t !== LIKED_SONGS_URL && t !== 'https://open.spotify.com';
@@ -2286,7 +2300,9 @@ async function launchInner(profile, opts = {}) {
     const cur = firstPage.url();
     // Lock ON: tab pertama dipaksa ke Liked Songs walau sesi Chrome
     // memulihkan tab lain (kecuali sudah di Liked Songs).
-    if (lockOnAtStart) {
+    if (ytOnAtStart) {
+      if (!/music\.youtube\.com/i.test(cur || '')) openUrl(firstPage, restoreUrls[0]);
+    } else if (lockOnAtStart) {
       if (!/open\.spotify\.com\/collection\/tracks\b/i.test(cur || '')) openUrl(firstPage, restoreUrls[0]);
     } else if (!cur || cur === 'about:blank' || !isRestorableUrl(cur)) {
       openUrl(firstPage, restoreUrls[0]);
@@ -3344,7 +3360,7 @@ app.use((req, res, next) => {
   // dikecualikan dari cookie sesi agar content script di
   // open.spotify.com bisa sinkron live; Origin-nya tetap dibatasi
   // persis https://open.spotify.com di handler-nya.
-  if (req.path === '/ext-sync/spotify-lock') return next();
+  if (req.path === '/ext-sync/spotify-lock' || req.path === '/ext-sync/yt-music') return next();
   if (req.path.startsWith('/api/') || req.path.startsWith('/extfiles/')) {
     const origin = req.headers.origin;
     if (origin && !originAllowed(origin)) {
@@ -3478,10 +3494,18 @@ app.use((req, res, next) => {
   }
   return res.status(401).json({ error: 'Dashboard terkunci. Masukkan password dashboard dulu.', code: 'LOCKED' });
 });
-const extensionArgs = require('./extensions')({ app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor, spotifyLockEnabled: () => loadSettings().spotifyLock.enabled });
+const extensionArgs = require('./extensions')({
+  app, load, save, DATA_DIR, PROFILES_DIR, chromeMajor,
+  spotifyLockEnabled: () => loadSettings().spotifyLock.enabled,
+  ytMusicConfig: (profile) => ({
+    musicPlatform: ytMusic.normMusicPlatform(profile && profile.musicPlatform),
+    ytList: ytMusic.normYtList(profile && profile.ytMusicList),
+    ytMusic: loadSettings().ytMusic,
+  }),
+});
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 123;
+const SERVER_VERSION = 124;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3680,7 +3704,7 @@ app.post('/api/light-mode', (req, res) => {
 });
 const extSyncCors = (req, res) => {
   const origin = req.headers.origin;
-  if (origin && origin !== 'https://open.spotify.com') return false;
+  if (origin && origin !== 'https://open.spotify.com' && origin !== 'https://music.youtube.com') return false;
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -3724,6 +3748,49 @@ app.post('/api/spotify-follow/run', async (req, res) => {
   const startedIds = uniq.filter((id) => running.has(id) && !spotifyFollowInFlight.has(id));
   const applied = await runSpotifyFollowMany(uniq);
   res.json({ applied, started: startedIds.length, notRunning: uniq.length - startedIds.length });
+});
+// YouTube Music (v124, perintah Noah): modul terpisah dari Spotify,
+// tanpa akun. Dua daftar terpisah (Manda playlist artis, Han 4
+// single pencarian), tiap profil memilih platform + daftarnya.
+app.get('/api/yt-music', (req, res) => res.json(loadSettings().ytMusic));
+app.post('/api/yt-music', (req, res) => {
+  const saved = saveSettings({ ytMusic: req.body || {} });
+  res.json(saved.ytMusic);
+});
+app.post('/api/profiles/music-platform', (req, res) => {
+  const b = req.body || {};
+  const platform = ytMusic.normMusicPlatform(b.platform);
+  const list = ytMusic.normYtList(b.ytMusicList);
+  const ids = new Set((Array.isArray(b.ids) ? b.ids : []).filter((x) => typeof x === 'string'));
+  if (!ids.size) return res.status(400).json({ error: 'Pilih profil dulu (ceklis), lalu tetapkan platformnya' });
+  const profiles = load();
+  let updated = 0;
+  for (const prof of profiles) {
+    if (!ids.has(prof.id)) continue;
+    prof.musicPlatform = platform;
+    prof.ytMusicList = list;
+    updated++;
+  }
+  if (!updated) return res.status(404).json({ error: 'Profil terpilih tidak ditemukan' });
+  save(profiles);
+  res.json({ updated, platform, ytMusicList: list, appliesOn: 'start-berikutnya' });
+});
+app.options('/ext-sync/yt-music', (req, res) => {
+  if (!extSyncCors(req, res)) return res.status(403).end();
+  res.status(204).end();
+});
+app.get('/ext-sync/yt-music', (req, res) => {
+  if (!extSyncCors(req, res)) return res.status(403).json({ error: 'Origin ditolak' });
+  res.json(loadSettings().ytMusic);
+});
+app.post('/ext-sync/yt-music', (req, res) => {
+  if (!extSyncCors(req, res) || req.headers.origin !== 'https://music.youtube.com') {
+    return res.status(403).json({ error: 'Origin ditolak' });
+  }
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'enabled harus true/false' });
+  const saved = saveSettings({ ytMusic: { ...loadSettings().ytMusic, enabled } });
+  res.json(saved.ytMusic);
 });
 app.get('/api/random', (req, res) => res.json(randomFingerprint(req.query.os, req.query.browser)));
 app.get('/api/ua', (req, res) => {
@@ -5046,6 +5113,8 @@ app.post('/api/profiles', (req, res) => {
   p.ramGuard = normRamGuardField(p.ramGuard);
   p.ramLimitMB = normRamLimitMB(p.ramLimitMB, 0);
   p.ramMode = normRamMode(p.ramMode, '');
+  p.musicPlatform = ytMusic.normMusicPlatform(p.musicPlatform);
+  p.ytMusicList = ytMusic.normYtList(p.ytMusicList);
   stripMacroFields(p);
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
@@ -5091,6 +5160,8 @@ app.put('/api/profiles/:id', async (req, res) => {
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
+  if ('musicPlatform' in patch) patch.musicPlatform = ytMusic.normMusicPlatform(patch.musicPlatform);
+  if ('ytMusicList' in patch) patch.ytMusicList = ytMusic.normYtList(patch.ytMusicList);
   stripMacroFields(patch);
   if (['randomMin','randomMax','randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
   if (patch.proxyPassword === '••••••') patch.proxyPassword = list[i].proxyPassword || '';

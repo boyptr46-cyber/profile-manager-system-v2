@@ -21,11 +21,14 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v123'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v124'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
   var pmCfg = window.__PM_SPOTIFY_LOCK_CONFIG__ || {};
+  // v124: profil platform YouTube Music -> Spotify Lock diam total
+  // (modul YT Music yang menjaga; dua penjaga jangan bentrok).
+  var isYtProfile = pmCfg.musicPlatform === 'ytmusic';
   var proxyLabel = String(pmCfg.proxyLabel || '').trim();
 
   var CHECK_MS = 10000;           // auto cek 10 dtk (v119, hemat RAM)
@@ -552,6 +555,7 @@
     return true;
   }
   function radarCheck() {
+    if (isYtProfile) return;
     try {
       var now = Date.now();
       if (lockEnabled !== true) { radarSilentSince = 0; radarWarn = false; return; }
@@ -601,6 +605,7 @@
   }
   function tickInner() {
     try {
+      if (isYtProfile) return;
       renderToggle(); // tombol bisa hilang saat Spotify render ulang
       // OFF dari dashboard/tombol ekstensi: diam total (tidak klik
       // apa pun). Belum sinkron pertama: tunggu sebentar agar

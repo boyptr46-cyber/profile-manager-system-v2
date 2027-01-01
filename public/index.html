@@ -389,6 +389,7 @@
       <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
       <button class="sec" id="lightModeBtn" title="Mode Ringan banyak profil seperti GoLogin: beban latar Chrome dan server dikurangi, fungsi dan fingerprint tidak diubah. OFF = kembali persis pengaturan awal mulai Start berikutnya, data dan cookie utuh, profil yang jalan tidak diganggu">🪶 Mode Ringan: ON</button>
       <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
+      <button class="sec" id="ytMusicBtn" title="YouTube Music tanpa akun, modul terpisah dari Spotify: daftar Manda Mendoan (playlist artis) dan Han Feng Tenzu (4 single dari pencarian) terpisah, tiap profil memilih platformnya. Shuffle/repeat yang sudah ON tidak diklik, paused diputar lagi, melenceng antrean dibangun ulang">▶ YouTube Music</button>
       <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
@@ -619,6 +620,25 @@
     <button type="button" class="sec" id="sfCloseBtn">Tutup</button>
     <button type="button" class="sec" id="sfSaveBtn">💾 Simpan</button>
     <button type="button" id="sfRunBtn">▶ Jalankan ke profil terpilih</button>
+  </div>
+</dialog>
+<dialog id="dlgYtMusic" style="max-width:640px;width:94%">
+  <h3 style="margin-top:0">▶ YouTube Music (tanpa akun)</h3>
+  <p class="mut" style="font-size:13px;line-height:1.7">Modul terpisah dari Spotify, daftar terpisah. Tiap profil memilih platformnya di bawah (ceklis profil dulu). Shuffle/repeat yang sudah ON <b>tidak diklik</b>, paused diputar lagi, melenceng dari daftar antrean dibangun ulang. Berlaku pada Start berikutnya; restart profil sekali sesudah update.</p>
+  <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="ytEnabled"> YouTube Music Lock ON</label>
+  <p style="margin:12px 0 4px"><b>Daftar 1 — Manda Mendoan</b> <span class="mut">(1 profil, playlist artis)</span></p>
+  <input id="ytMandaArtist" style="width:100%" placeholder="Nama artis">
+  <input id="ytMandaUrl" style="width:100%;margin-top:6px" placeholder="URL playlist/artis YT Music (boleh kosong, dicari dari nama artis)">
+  <p style="margin:12px 0 4px"><b>Daftar 2 — Han Feng Tenzu</b> <span class="mut">(1 profil, single dicari satu-satu, satu judul per baris)</span></p>
+  <input id="ytHanArtist" style="width:100%" placeholder="Nama artis">
+  <textarea id="ytHanSongs" rows="5" style="width:100%;font-size:13px;margin-top:6px" placeholder="Satu judul single per baris"></textarea>
+  <div id="ytStatus" style="font-size:12px;margin-top:6px;min-height:16px"></div>
+  <div class="sf-foot" style="flex-wrap:wrap;gap:6px">
+    <button type="button" class="sec" id="ytCloseBtn">Tutup</button>
+    <button type="button" class="sec" id="ytSaveBtn">💾 Simpan daftar</button>
+    <button type="button" class="sec" id="ytToSpotifyBtn">Profil terpilih → Spotify</button>
+    <button type="button" id="ytToMandaBtn">Profil terpilih → YT Manda</button>
+    <button type="button" id="ytToHanBtn">Profil terpilih → YT Han</button>
   </div>
 </dialog>
 <dialog id="dlgProxy">
@@ -1767,6 +1787,60 @@ $('#spotifyLockBtn').onclick = async () => {
     toast(next ? '🔒 Kunci Shuffle+Loop+Play ON. Sinkron live ke ekstensi profil yang jalan, tanpa restart.' : '🔒 Kunci Shuffle+Loop+Play OFF. Ekstensi di profil yang jalan ikut diam, tanpa restart.');
   } catch (e) { alert(e.message); }
 };
+// ---- YouTube Music (v124): dua daftar terpisah, platform per profil ----
+function ytCollect() {
+  return {
+    enabled: $('#ytEnabled').checked,
+    manda: { artist: $('#ytMandaArtist').value.trim(), playlistUrl: $('#ytMandaUrl').value.trim() },
+    han: {
+      artist: $('#ytHanArtist').value.trim(),
+      songs: $('#ytHanSongs').value.split('\n').map((x) => x.trim()).filter(Boolean),
+    },
+  };
+}
+$('#ytMusicBtn').onclick = async () => {
+  try {
+    const cfg = await api('/api/yt-music');
+    $('#ytEnabled').checked = cfg.enabled !== false;
+    $('#ytMandaArtist').value = (cfg.manda && cfg.manda.artist) || '';
+    $('#ytMandaUrl').value = (cfg.manda && cfg.manda.playlistUrl) || '';
+    $('#ytHanArtist').value = (cfg.han && cfg.han.artist) || '';
+    $('#ytHanSongs').value = ((cfg.han && cfg.han.songs) || []).join('\n');
+    $('#ytStatus').textContent = selected.size
+      ? `${selected.size} profil terpilih. Simpan daftar, lalu tetapkan platformnya.`
+      : 'Belum ada profil diceklis: daftar tetap bisa disimpan, penetapan platform butuh profil terpilih.';
+    $('#dlgYtMusic').showModal();
+  } catch (e) { alert(e.message); }
+};
+$('#ytCloseBtn').onclick = () => $('#dlgYtMusic').close();
+async function ytSave() {
+  const saved = await api('/api/yt-music', 'POST', ytCollect());
+  $('#ytHanSongs').value = ((saved.han && saved.han.songs) || []).join('\n');
+  return saved;
+}
+$('#ytSaveBtn').onclick = async () => {
+  const st = $('#ytStatus');
+  try {
+    st.textContent = 'Menyimpan…';
+    const saved = await ytSave();
+    st.textContent = `✅ Tersimpan: Manda (${saved.manda.artist}), Han (${saved.han.artist}, ${saved.han.songs.length} single), Lock ${saved.enabled ? 'ON' : 'OFF'}.`;
+  } catch (e) { st.textContent = '⚠ Gagal menyimpan: ' + e.message; }
+};
+async function ytAssign(platform, list, label) {
+  const st = $('#ytStatus');
+  if (!selected.size) { st.textContent = '⚠ Ceklis profil tujuan dulu di dashboard, lalu tetapkan platformnya.'; return; }
+  try {
+    st.textContent = 'Menyimpan daftar lalu menetapkan platform…';
+    await ytSave();
+    const r = await api('/api/profiles/music-platform', 'POST', { ids: [...selected], platform, ytMusicList: list });
+    st.textContent = `✅ ${r.updated} profil → ${label}. Berlaku pada Start berikutnya (restart profil sekali).`;
+    toast(`▶ ${r.updated} profil ditetapkan ke ${label}, berlaku Start berikutnya.`);
+    setTimeout(refresh, 800);
+  } catch (e) { st.textContent = '⚠ Gagal menetapkan platform: ' + e.message; }
+}
+$('#ytToSpotifyBtn').onclick = () => ytAssign('spotify', 'manda', 'Spotify');
+$('#ytToMandaBtn').onclick = () => ytAssign('ytmusic', 'manda', 'YT Music daftar Manda Mendoan');
+$('#ytToHanBtn').onclick = () => ytAssign('ytmusic', 'han', 'YT Music daftar Han Feng Tenzu');
 let lightModeEnabled = true;
 function renderLightMode() {
   const b = $('#lightModeBtn');
@@ -2061,6 +2135,9 @@ function timerInfo(p) {
   if (p.pendingAction) {
     const lbl = p.pendingAction.action === 'start' ? 'Buka dalam' : 'Tutup dalam';
     parts.push(`<div class="mut" style="font-size:11px;font-variant-numeric:tabular-nums">${lbl} <b data-until="${p.pendingAction.until}">${fmtDur(p.pendingAction.until - Date.now())}</b></div>`);
+  }
+  if (p.musicPlatform === 'ytmusic') {
+    parts.push(`<div class="mut" style="font-size:11px">▶ YT Music: ${p.ytMusicList === 'han' ? 'Han Feng Tenzu' : 'Manda Mendoan'}</div>`);
   }
   if (p.spotifyFollow && p.spotifyFollow.state === 'pending') {
     parts.push(`<div class="mut" style="font-size:11px">🎤 Follow Artis: ${esc(p.spotifyFollow.step || 'jalan')}…</div>`);
