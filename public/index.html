@@ -344,7 +344,9 @@
   header button { padding:4px 9px; font-size:12px; border-radius:8px; }
   header select, header input[type=number] { padding:3px 6px; font-size:12px; }
   #statsBar { padding-top:3px; margin-top:2px; gap:2px; }
-  main { padding-top:8px; }
+  /* header padat, area profil bawah lebih luas */
+  main { max-width:1680px; padding:8px 16px 34px; }
+  footer.dash { max-width:1680px; padding:0 16px 26px; }
   .cbar { margin-bottom:8px; }
   th.fp-col, td.fp-col { width:150px; max-width:150px; }
   td.fp-col .pill { margin:0 3px 3px 0; font-size:10.5px; padding:1px 6px; }
@@ -395,8 +397,6 @@
       <button class="sec" id="stopAllBtn" title="Paksa tutup SEMUA profil yang berjalan/terjadwal sekaligus, tanpa menceklis satu-satu">■ Stop Semua</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
-    </span>
-    <span class="hdr-group plain">
       <button class="sec" id="lockBtn" title="Kunci password dashboard untuk semua aksi penting">🔓 Password</button>
       <button class="sec" id="lookBtn" title="Pilih tema warna &amp; 5 opsi tata letak dashboard">🎨 Tampilan</button>
       <button id="newBtn">+ Profil baru</button>

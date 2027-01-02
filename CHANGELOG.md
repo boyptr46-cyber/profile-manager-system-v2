@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Password/Tampilan/+Profil sejajar Backup, area bawah luas (v128)
+- Perintah Noah: tombol Password, Tampilan, dan + Profil baru
+  disejajarkan sebaris dengan Backup/Restore dan Rotasi Grup di
+  menu global, header lebih padat rapi, area profil bawah lebih
+  luas (lebar maksimum 1680px).
+- Tampilan saja: setting, angka, toggle, dan handler tidak berubah.
+
+## 2027-01-02
+
 ### Timer Global & Stop Semua ke atas, Ekstensi bawah hilang (v127)
 - Perintah Noah: Timer Global dan Stop Semua dipindah dari sub menu
   Aksi Massal ke menu global atas. Tombol Ekstensi di sub menu
