@@ -380,15 +380,15 @@
         <option value="light">Ringan</option><option value="staged">Bertahap</option><option value="full">Penuh</option>
       </select>
       <label style="flex-direction:row;align-items:center;gap:4px;color:var(--mut);font-size:12px">Batas <input id="ramLimitInput" type="number" min="256" max="16384" step="1" style="width:76px" title="Batas RAM global dalam MB, isi angka bebas 256–16384 (profil bisa override di Edit Profil → Timer &amp; Lainnya). Lihat RAM puncak di kolom Status untuk menentukan batas sendiri."> MB <span id="ramLimitGB" class="mut"></span></label>
+      <button class="sec" id="lightModeBtn" title="Mode Ringan banyak profil seperti GoLogin: beban latar Chrome dan server dikurangi, fungsi dan fingerprint tidak diubah. OFF = kembali persis pengaturan awal mulai Start berikutnya, data dan cookie utuh, profil yang jalan tidak diganggu">🪶 Mode Ringan: ON</button>
     </span>
     <span class="hdr-group">
       <button class="sec" id="appUpdateBtn" title="Cek &amp; terapkan update aplikasi dari GitHub, lalu server restart otomatis (tidak perlu tutup-buka manual)">⬆ Update aplikasi</button>
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
-      <button class="sec" id="spotifyMenuBtn" title="Semua kontrol Spotify dalam satu panel: Kunci Shuffle+Loop+Play, Play ulang paused, Follow Artis">🎧 Spotify</button>
-      <button class="sec" id="lightModeBtn" title="Mode Ringan banyak profil seperti GoLogin: beban latar Chrome dan server dikurangi, fungsi dan fingerprint tidak diubah. OFF = kembali persis pengaturan awal mulai Start berikutnya, data dan cookie utuh, profil yang jalan tidak diganggu">🪶 Mode Ringan: ON</button>
-      <button class="sec" id="ytMusicBtn" title="YouTube Music tanpa akun, modul terpisah dari Spotify: daftar Manda Mendoan (playlist artis) dan Han Feng Tenzu (4 single dari pencarian) terpisah, tiap profil memilih platformnya. Shuffle/repeat yang sudah ON tidak diklik, paused diputar lagi, melenceng antrean dibangun ulang">▶ YouTube Music</button>
+      <button class="sec" id="spotifyMenuBtn" title="Semua kontrol Spotify dalam satu panel: Kunci Shuffle+Loop+Play, Play ulang paused, Follow Artis">🎧 Kontrol Spotify</button>
+      <button class="sec" id="ytMusicBtn" title="YouTube Music tanpa akun, modul terpisah dari Spotify: daftar Manda Mendoan (playlist artis) dan Han Feng Tenzu (4 single dari pencarian) terpisah, tiap profil memilih platformnya. Shuffle/repeat yang sudah ON tidak diklik, paused diputar lagi, melenceng antrean dibangun ulang">▶ Kontrol YT Musik</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -608,7 +608,7 @@
 
 
 <dialog id="dlgSpotify" style="max-width:420px;width:94%">
-  <h3 style="margin-top:0">🎧 Spotify</h3>
+  <h3 style="margin-top:0">🎧 Kontrol Spotify</h3>
   <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
     <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
     <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
@@ -632,7 +632,7 @@
   </div>
 </dialog>
 <dialog id="dlgYtMusic" style="max-width:640px;width:94%">
-  <h3 style="margin-top:0">▶ YouTube Music (tanpa akun)</h3>
+  <h3 style="margin-top:0">▶ Kontrol YT Musik (tanpa akun)</h3>
   <p class="mut" style="font-size:13px;line-height:1.7">Modul terpisah dari Spotify, daftar terpisah. Tiap profil memilih platformnya di bawah (ceklis profil dulu). Shuffle/repeat yang sudah ON <b>tidak diklik</b>, paused diputar lagi, melenceng dari daftar antrean dibangun ulang. Berlaku pada Start berikutnya; restart profil sekali sesudah update.</p>
   <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="ytEnabled"> YouTube Music Lock ON</label>
   <p style="margin:12px 0 4px"><b>Daftar 1 — Manda Mendoan</b> <span class="mut">(1 profil, playlist artis)</span></p>

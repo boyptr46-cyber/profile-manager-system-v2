@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Mode Ringan sejajar RAM Guard, tombol Kontrol Spotify/YT Musik (v126)
+- Perintah Noah: Mode Ringan dipindah sebaris rapi dengan RAM Guard
+  di menu global. Tombol "🎧 Spotify" menjadi "🎧 Kontrol Spotify"
+  dan "▶ YouTube Music" menjadi "▶ Kontrol YT Musik", termasuk
+  judul panelnya.
+- Tampilan saja: setting, angka, toggle, dan handler tidak berubah.
+
+## 2027-01-02
+
 ### Menu global rapi: 1 tombol Spotify, kontrol YT Music di tombolnya (v125)
 - Perintah Noah: kontrol Spotify yang berceceran di menu global
   (Kunci Shuffle+Loop+Play, Play ulang paused, Follow Artis)
