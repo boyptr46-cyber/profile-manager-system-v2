@@ -15,7 +15,7 @@
   'use strict';
   if (window.__ytMusicLockProfileManager) return;
   window.__ytMusicLockProfileManager = true;
-  try { document.documentElement.dataset.pmYtMusicLock = 'v124'; } catch (e) {}
+  try { document.documentElement.dataset.pmYtMusicLock = 'v132'; } catch (e) {}
 
   var cfg = window.__PM_YT_MUSIC_CONFIG__ || {};
   var proxyLabel = String(cfg.proxyLabel || '').trim();
@@ -27,6 +27,9 @@
 
   var SYNC_URL = 'http://127.0.0.1:3000/ext-sync/yt-music';
   var TICK_MS = 5000;
+  function jitter(base, spread) { return Math.round(base + (Math.random() * 2 - 1) * spread); }
+  function loop(fn, base, spread) { setTimeout(function () { try { fn(); } catch (e) {} loop(fn, base, spread); }, jitter(base, spread)); }
+  function humanClick(el) { if (el) setTimeout(function () { try { el.click(); } catch (e) {} }, 250 + Math.random() * 950); }
   var REBUILD_COOLDOWN_MS = 60000;
   var MAX_REBUILDS = 5;
   var PLAY_COOLDOWN_MS = 15000;
@@ -186,15 +189,15 @@
     if (now - state.lastLockAt < 4000) return;
     var sh = shuffleButton();
     if (sh && sh.getAttribute('aria-pressed') !== 'true') {
-      sh.click(); state.lastLockAt = now; return;
+      humanClick(sh); state.lastLockAt = now; return;
     }
     var rp = repeatButton();
     var mode = repeatMode(rp);
-    if (rp && mode === 'off') { rp.click(); state.lastLockAt = now; }
+    if (rp && mode === 'off') { humanClick(rp); state.lastLockAt = now; }
     else if (rp && mode === 'one') {
       // one -> off -> all: klik pertama sekarang, klik kedua di cek
       // berikutnya sesudah mode terbaca off (tidak klik membabi buta).
-      rp.click(); state.lastLockAt = now;
+      humanClick(rp); state.lastLockAt = now;
     }
     // mode 'all' atau tidak terbaca: jangan klik.
   }
@@ -206,7 +209,7 @@
       'ytmusic-player-bar #play-pause-button',
       'ytmusic-player-bar tp-yt-paper-icon-button.play-pause-button',
     ]);
-    if (btn) { btn.click(); state.lastPlayAt = now; return true; }
+    if (btn) { humanClick(btn); state.lastPlayAt = now; return true; }
     var v = videoEl();
     if (v && v.paused) { v.play().catch(function () {}); state.lastPlayAt = now; return true; }
     return false;
@@ -449,7 +452,7 @@
 
   renderPill();
   syncSettings();
-  setInterval(syncSettings, 10000);
+  loop(syncSettings, 10000, 2500);
   setTimeout(tick, 2500);
-  setInterval(tick, TICK_MS);
+  loop(tick, TICK_MS, 1500);
 })();

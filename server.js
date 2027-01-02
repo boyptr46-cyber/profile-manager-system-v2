@@ -28,6 +28,7 @@ const ProxyChain = require('proxy-chain');
 const { assignProxies } = require('./proxy-assign');
 const { decideUpdate } = require('./update-check');
 const ytMusic = require('./ytmusic');
+const antibot = require('./antibot'); // v132 anti-bot
 
 const PORT = process.env.PORT || 3000;
 const HEADLESS = process.env.HEADLESS === '1';
@@ -754,7 +755,7 @@ function cleanCrashRestorePrefs(profileDir) {
     let prefs = {};
     try { prefs = JSON.parse(fs.readFileSync(prefFile, 'utf8')); } catch (e) { prefs = {}; }
     if (!prefs || typeof prefs !== 'object') prefs = {};
-    prefs.profile = { ...(prefs.profile || {}), exit_type: 'Normal', exited_cleanly: true };
+    antibot.holdRestorePrefs(prefs); // v132: tab restore dibuka manual sesudah Client Hints siap
     fs.mkdirSync(path.dirname(prefFile), { recursive: true });
     fs.writeFileSync(prefFile, JSON.stringify(prefs));
   } catch (e) { /* gagal menulis Preferences tidak boleh menggagalkan Start */ }
@@ -1221,6 +1222,26 @@ function fpMain(cfg) {
   }
 }
 
+function workerPatchScript(cfg) {
+  const prelude = antibot.workerPrelude(cfg);
+  return `;(() => { try {
+    const OrigWorker = window.Worker;
+    if (!OrigWorker || window.__pmWorkerPatch) return;
+    window.__pmWorkerPatch = true;
+    const prelude = ${'${JSON.stringify(prelude)}'};
+    window.Worker = function (url, opts) {
+      try {
+        if (!opts || opts.type !== 'module') {
+          const abs = new URL(url, location.href).href;
+          const code = prelude + 'importScripts(' + JSON.stringify(abs) + ');';
+          return new OrigWorker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), opts);
+        }
+      } catch (e) {}
+      return new OrigWorker(url, opts);
+    };
+    window.Worker.prototype = OrigWorker.prototype;
+  } catch (e) {} })();`;
+}
 function fingerprintScript(p) {
   const osKey = p.os || osFromPlatform(p.platform) || HOST_OS;
   const isMob = osKey === 'android' || osKey === 'ios';
@@ -1262,7 +1283,7 @@ function fingerprintScript(p) {
     audioOutputs: p.audioOutputs != null ? Number(p.audioOutputs) || 0 : null,
     geoGranted: !!p._geoGranted,
   };
-  return '(' + fpMain.toString() + ')(' + JSON.stringify(cfg) + ');';
+  return '(' + fpMain.toString() + ')(' + JSON.stringify(cfg) + ');' + workerPatchScript(cfg);
 }
 
 // ---------- Geo detection by (proxy) IP ----------
@@ -2036,6 +2057,8 @@ async function launchInner(profile, opts = {}) {
     // fallback) dan versi executable terinstall-nya, bukan versi internet.
     let uaMeta = null;
     const osKey = profile.os || osFromPlatform(profile.platform) || HOST_OS;
+    const osWarn = antibot.osMismatch(profile.os, HOST_OS);
+    if (osWarn) console.warn(`[profil:${profile.name || profile.id}] ${osWarn.message}`);
     const isMobileOs = osKey === 'android' || osKey === 'ios';
     const extArgsEarly = extensionArgs(profile);
     const extDirsEarly = extensionArgs.injectDirs ? extensionArgs.injectDirs(profile) : [];
@@ -3508,7 +3531,7 @@ const extensionArgs = require('./extensions')({
 });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 131;
+const SERVER_VERSION = 132;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -4479,6 +4502,8 @@ const withStatus = (p) => {
     proxyBlocked: proxyGuardBlocked(p),
     proxyHealth: proxyHealthState.get(p.id) || null,
     proxyBlock: proxyBlockState.get(p.id) ? { at: new Date(proxyBlockState.get(p.id).at).toISOString(), reason: proxyBlockState.get(p.id).reason } : null,
+    warmup: antibot.warmupStatus(p),
+    osMismatch: antibot.osMismatch(p.os, HOST_OS),
     pendingAction: pendingActions.get(p.id) ? { action: pendingActions.get(p.id).action, until: pendingActions.get(p.id).until, delayMin: pendingActions.get(p.id).delayMin } : null,
     running: running.has(p.id),
     launching: launchingProfiles.has(p.id),

@@ -469,6 +469,7 @@
           </h3>
           <div id="browserNote" class="note" style="display:none"></div>
           <div id="osNote" class="note" style="display:none;border-color:var(--warn)"></div>
+          <div class="note">WebGPU dimatikan sengaja: adapter aslinya membocorkan GPU komputer. Trade-off jujur — Chrome biasa punya navigator.gpu, ketiadaannya bisa terbaca situs cek fingerprint. 🌱 Profil baru: pemanasan dulu, jangan langsung login + aktivitas penuh di menit pertama.</div>
           <div class="ua" id="uaPrev"></div>
           <input type="hidden" name="seed"><input type="hidden" name="userAgent"><input type="hidden" name="platform">
           <label>Resolusi (W x H)
@@ -2033,7 +2034,7 @@ function fpCell(p) {
   const cores = p.hardwareConcurrency ? `${p.hardwareConcurrency} core` : '? core', ram = p.deviceMemory ? `${p.deviceMemory} GB` : '? GB';
   const isMob = p.os === 'android' || p.os === 'ios';
   const resPill = isMob ? `${esc(p.width)}×${esc(p.height)}${p.deviceModel ? ' · ' + esc(p.deviceModel) : ''}` : (p.followScreen ? 'Layar desktop' : esc(p.width) + '×' + esc(p.height));
-  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${resPill}</span>${!isMob && p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}${p.zoom ? `<span class="pill">🔍 ${esc(p.zoom)}%</span>` : ''}`;
+  return `<span class="pill hw">${cores} · ${ram}</span><span class="pill os">${esc(osLabel(p))}</span><span class="pill">${resPill}</span>${!isMob && p.winWidth && p.winHeight ? `<span class="pill">🗗 ${esc(p.winWidth)}×${esc(p.winHeight)}</span>` : ''}${p.zoom ? `<span class="pill">🔍 ${esc(p.zoom)}%</span>` : ''}${p.warmup ? `<span class="pill" title="${esc(p.warmup.message)}">🌱 pemanasan</span>` : ''}${p.osMismatch ? `<span class="pill" title="${esc(p.osMismatch.message)}">⚠ OS beda</span>` : ''}`;
 }
 function fmtDur(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));

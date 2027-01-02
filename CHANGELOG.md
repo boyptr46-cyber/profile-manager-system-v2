@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Kualitas profil anti-bot (v132)
+- Perintah Noah pilihan 4 atas audit kualitas profil; dikerjakan
+  di atas v131, tanpa akses RDP.
+- Client Hints: restore sesi ditahan, tab lama dibuka manual
+  sesudah override UA metadata siap.
+- Dedicated worker dipatch prelude fingerprint konsisten.
+- OS beda host peringatan keras + pill; profil baru pill pemanasan.
+- Ekstensi: jeda klik acak, cek/sinkron berjitter.
+- WebGPU trade-off ditulis jujur di dashboard.
+
+
 ### Profil baru blank, tidak auto URL Spotify (v131)
 - Perintah Noah: profil baru kenapa auto URL ke Spotify padahal
   sudah bersih, harusnya blank tidak ada perintah URL masuk profil.

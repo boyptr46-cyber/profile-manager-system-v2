@@ -21,7 +21,7 @@
   window.__spotifyLockProfileManager = true;
   // Penanda diagnostik: membuktikan content script benar-benar termuat
   // di halaman (cek dataset.pmSpotifyLock di DevTools bila ragu).
-  try { document.documentElement.dataset.pmSpotifyLock = 'v124'; } catch (e) {}
+  try { document.documentElement.dataset.pmSpotifyLock = 'v132'; } catch (e) {}
   // Label IP proxy profil ini (v118, permintaan Noah): diisi server
   // lewat config.js salinan ekstensi per profil, ditampilkan di
   // tombol gembok supaya terlihat proxy yang mana. Tanpa kredensial.
@@ -66,6 +66,8 @@
   // dashboard dan semua profil selalu sinkron tanpa restart.
   var SYNC_URL = 'http://127.0.0.1:3000/ext-sync/spotify-lock';
   var SYNC_MS = 10000;
+  function jitter(base, spread) { return Math.round(base + (Math.random() * 2 - 1) * spread); }
+  function loop(fn, base, spread) { setTimeout(function () { try { fn(); } catch (e) {} loop(fn, base, spread); }, jitter(base, spread)); }
   var lockEnabled = null; // null = belum sinkron pertama
   var syncStartedAt = Date.now();
   var lastToggleEl = null, lastToggleText = ''; // hemat RAM (v119)
@@ -124,7 +126,7 @@
       });
   }
   syncLock();
-  setInterval(syncLock, SYNC_MS);
+  loop(syncLock, SYNC_MS, 2500);
 
   var lastClick = { shuffle: 0, repeat: 0, play: 0, yank: 0 };
   var yankSeen = { trackId: null, count: 0 };
@@ -534,7 +536,7 @@
   function click(kind, el, now, cooldown) {
     if (now - lastClick[kind] < cooldown) return false;
     lastClick[kind] = now;
-    el.click();
+    setTimeout(function () { try { el.click(); } catch (e) {} }, 250 + Math.random() * 950);
     return true;
   }
 
@@ -788,7 +790,7 @@
   // Radar jalan sesudah tiap tick, termasuk tick yang return awal
   // (diam/blank justru sering lewat jalur return itu).
   function tick() { tickInner(); radarCheck(); }
-  setInterval(tick, CHECK_MS);
+  loop(tick, CHECK_MS, 2500);
   // v121: awal buka profil shuffle/loop masih disabled sampai lagu
   // termuat; cek beruntun singkat di awal saja (lalu kembali 10 dtk
   // hemat RAM) supaya klik hijau + lock langsung, tanpa klik manual.
