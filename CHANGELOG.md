@@ -5,6 +5,18 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Konsensus geo, beda bacaan tidak memblokir (v133)
+- Perintah Noah nomor 2 (tanpa tombol Whoer): kasus IP terbaca LT
+  padahal proxy/YouTube DE.
+- detectGeo bertanya 3 sumber paralel lewat proxy sama: ipapi.co,
+  ipwho.is, geojs; konsensus mayoritas, negara proxy dipakai bila
+  ada sumber membenarkannya. Timezone/locale/GPS ikut negara terpilih.
+- Beda bacaan antar sumber = peringatan kuning menyebut bacaan tiap
+  sumber, Start tetap jalan (termasuk kill-switch/auto-ganti proxy).
+- Semua sumber sepakat negara lain = peringatan keras, Start ditahan
+  sampai Noah klik "Tetap pakai XX" satu kali, tersimpan per profil.
+- Proxy mati/kosong tetap fail-closed.
+
 ### Kualitas profil anti-bot (v132)
 - Perintah Noah pilihan 4 atas audit kualitas profil; dikerjakan
   di atas v131, tanpa akses RDP.

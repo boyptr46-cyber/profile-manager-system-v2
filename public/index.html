@@ -3179,7 +3179,10 @@ function ipCell(p) {
   if (!c.ok) return `<span class="ipc" style="color:var(--bad)" onclick="checkIp('${p.id}')" title="${esc(c.error || '')} — ${esc(tip)}">MATI</span>`;
   const type = mode === 'direct' ? 'DIRECT' : (c.ipType || '');
   const mismatch = c.mismatch || p.ipMismatch;
-  return `<span class="ipc" onclick="checkIp('${p.id}')" title="${esc(tip)}">${esc(c.ip || '')} · ${esc(normCountry(c.country) || '?')}${type ? ' · ' + esc(type) : ''} · ${esc(c.ms)} ms</span>${mismatch ? `<div style="color:var(--bad);font-size:11px;font-weight:700">⚠ IP ${esc(mismatch.seen)} ≠ proxy ${esc(mismatch.expected)}</div>` : ''}`;
+  const warn = !mismatch ? '' : mismatch.hard
+    ? `<div style="color:var(--bad);font-size:11px;font-weight:700" title="${esc(mismatch.warning || '')}">⚠ Semua sumber: IP ${esc(mismatch.seen)} ≠ proxy ${esc(mismatch.expected)} <button class="btn sm" onclick="event.stopPropagation();geoOverride('${p.id}','${esc(mismatch.seen)}')">Tetap pakai ${esc(mismatch.seen)}</button></div>`
+    : `<div style="color:#d97706;font-size:11px;font-weight:700" title="${esc(mismatch.warning || '')}">⚠ Geo beda bacaan, dipakai ${esc(normCountry(c.country) || mismatch.seen)} (proxy ${esc(mismatch.expected)}) — Start tetap jalan</div>`;
+  return `<span class="ipc" onclick="checkIp('${p.id}')" title="${esc(tip)}">${esc(c.ip || '')} · ${esc(normCountry(c.country) || '?')}${type ? ' · ' + esc(type) : ''} · ${esc(c.ms)} ms</span>${warn}`;
 }
 async function checkIp(id) {
   if (checking.has(id)) return;
@@ -3195,6 +3198,14 @@ async function checkIp(id) {
   checking.delete(id);
   if (p && profileCountry(p) !== prevC) renderDashboard();
   else { const c2 = $('#ip-' + id); if (c2 && p) c2.innerHTML = ipCell(p); }
+}
+async function geoOverride(id, country) {
+  try {
+    await api(`/api/profiles/${id}/geo-override`, 'POST', { country });
+    const p = profiles.find((x) => x.id === id);
+    if (p && p.lastCheck && p.lastCheck.mismatch) { p.lastCheck.mismatch.hard = false; p.lastCheck.mismatch.overridden = true; }
+    renderDashboard();
+  } catch (e) { alert('Override geo gagal: ' + e.message); }
 }
 async function checkAll() {
   const btn = $('#checkAllBtn'); btn.disabled = true;

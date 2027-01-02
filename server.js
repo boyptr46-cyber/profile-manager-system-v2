@@ -29,6 +29,7 @@ const { assignProxies } = require('./proxy-assign');
 const { decideUpdate } = require('./update-check');
 const ytMusic = require('./ytmusic');
 const antibot = require('./antibot'); // v132 anti-bot
+const geoConsensus = require('./geo'); // v133 konsensus geo
 
 const PORT = process.env.PORT || 3000;
 const HEADLESS = process.env.HEADLESS === '1';
@@ -284,13 +285,14 @@ function assertProxyAllowed(p) {
 // Negara yang diharapkan dari proxy terpasang (label/geo hasil Terapkan).
 // Hasil scan negara lain = ketidakcocokan tegas: jangan timpa label/GPS.
 const expectedProxyCountry = (p) => normCountry((p && p.proxyGeo && p.proxyGeo.country) || (p && p.country) || '');
+// v133: mismatch tegas (hard) hanya bila semua sumber geo sepakat
+// negara lain dan belum di-override Noah. Beda bacaan antar sumber
+// (mis. LT vs DE) hanya peringatan, Start/kill-switch tidak memblokir.
 const ipCountryMismatch = (p, result) => {
-  if (!p || !p.proxyServer || !result || !result.ok || result.direct) return null;
-  const seen = normCountry(result.country);
-  const expected = expectedProxyCountry(p);
-  if (!seen || !expected || seen === expected) return null;
-  return { seen, expected };
+  const mm = geoConsensus.geoMismatch(p, result);
+  return mm && mm.hard ? mm : null;
 };
+const geoWarningOf = (p, result) => geoConsensus.geoMismatch(p, result);
 // Migrasi tampilan: hasil scan direct lama pada profil yang bukan
 // Direct eksplisit (wajib proxy / negara luar / pernah berproxy)
 // dibersihkan agar IP asli tidak terus tampil & tidak mengubah
@@ -1505,7 +1507,7 @@ function measureTcpMs(host, port) {
   });
 }
 
-async function detectGeo(proxy, hasProxy, deep, timeoutMs) {
+async function detectGeo(proxy, hasProxy, deep, timeoutMs, expectedCountry) {
   const api = await request.newContext({ proxy, timeout: timeoutMs || 20000 });
   // GET + parse JSON dengan pesan error yang bisa dipahami
   const getJson = async (url) => {
@@ -1520,39 +1522,50 @@ async function detectGeo(proxy, hasProxy, deep, timeoutMs) {
   };
   try {
     const sources = [
-      async () => {
+      ['ipapi.co', async () => {
         const j = await getJson('https://ipapi.co/json/');
         if (!j || j.error || !j.ip) throw new Error((j && j.reason) || 'ipapi.co gagal');
         const isp = j.org || '';
         const ipType = DC_RE.test(`${j.org} ${j.asn}`) ? 'DC' : 'ISP';
         return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone, isp, ipType };
-      },
-      async () => {
+      }],
+      ['ipwho.is', async () => {
         const j = await getJson('https://ipwho.is/');
         if (!j.success) throw new Error(j.message || 'ipwho.is gagal');
         const c = j.connection || {};
         const isp = c.isp || c.org || '';
         const ipType = DC_RE.test(`${c.isp} ${c.org} ${c.domain}`) ? 'DC' : 'ISP';
         return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude, lon: j.longitude, timezone: j.timezone && j.timezone.id, isp, ipType };
-      },
+      }],
+      ['geojs', async () => {
+        const j = await getJson('https://get.geojs.io/v1/ip/geo.json');
+        if (!j || !j.ip || !j.country_code) throw new Error('geojs gagal');
+        const isp = j.organization_name || j.organization || '';
+        const ipType = DC_RE.test(`${isp} ${j.asn}`) ? 'DC' : 'ISP';
+        return { ip: j.ip, country: j.country_code, city: j.city, lat: j.latitude != null ? Number(j.latitude) : null, lon: j.longitude != null ? Number(j.longitude) : null, timezone: j.timezone, isp, ipType };
+      }],
     ];
-    const errs = [];
-    for (const s of sources) {
-      try {
-        const res = await s();
-        // Cek silang data center (hanya cek manual, agar kuota gratis tidak habis oleh kill switch)
-        if (deep && res.ipType !== 'DC') {
-          try {
-            const x = await getJson('https://api.ipapi.is/');
-            if (x.ip === res.ip && x.is_datacenter) res.ipType = 'DC';
-          } catch (e) {}
-        }
-        return res;
-      } catch (e) { errs.push(String(e.message).split('\n')[0]); }
+    // v133: semua sumber ditanya paralel lewat proxy yang sama,
+    // lalu konsensus mayoritas/negara proxy (geo.js).
+    const settled = await Promise.all(sources.map(async ([name, fn]) => {
+      try { return { source: name, ok: true, ...(await fn()) }; }
+      catch (e) { return { source: name, ok: false, error: String(e.message || e).split('\n')[0] }; }
+    }));
+    const res = geoConsensus.decideGeo(settled, expectedCountry);
+    if (!res) {
+      const errs = settled.map((x) => x.error).filter(Boolean);
+      const best = errs.find((m) => /407|username|ECONNREFUSED|timeout|Timeout/i.test(m)) || errs[0] || 'semua sumber geo gagal';
+      throw new Error('Gagal mendeteksi lokasi IP' + (hasProxy ? ' (cek proxy)' : '') + ': ' + best);
     }
-    // Pesan paling spesifik (mis. 407) didahulukan
-    const best = errs.find((m) => /407|username|ECONNREFUSED|timeout|Timeout/i.test(m)) || errs[0];
-    throw new Error('Gagal mendeteksi lokasi IP' + (hasProxy ? ' (cek proxy)' : '') + ': ' + best);
+    if (res.geoWarning) console.warn(`[geo] ${res.geoWarning}`);
+    // Cek silang data center (hanya cek manual, agar kuota gratis tidak habis oleh kill switch)
+    if (deep && res.ipType !== 'DC') {
+      try {
+        const x = await getJson('https://api.ipapi.is/');
+        if (x.ip === res.ip && x.is_datacenter) res.ipType = 'DC';
+      } catch (e) {}
+    }
+    return res;
   } finally {
     await api.dispose();
   }
@@ -1585,7 +1598,7 @@ async function checkProxy(p, deep, smart, allowDirect, timeoutMs) {
       try {
         const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
         cleanup = r.cleanup;
-        const geo = await detectGeo(r.proxy, true, deep, timeoutMs);
+        const geo = await detectGeo(r.proxy, true, deep, timeoutMs, expectedProxyCountry(p));
         const tcpMs = await measureTcpMs(n.host, n.port);
         return { ok: true, ms: tcpMs != null ? tcpMs : Date.now() - t0, ...geo, protocol, swapped: ord.swapped, username: ord.user, host: n.host, port: n.port };
       } catch (e) { lastErr = e; } finally { await cleanup(); }
@@ -1616,7 +1629,7 @@ async function checkProxyBoth(p) {
         const r = await resolveProxy(n, { proxyProtocol: protocol, proxyUsername: ord.user, proxyPassword: ord.pass });
         cleanup = r.cleanup;
         const geo = await Promise.race([
-          detectGeo(r.proxy, true, true),
+          detectGeo(r.proxy, true, true, undefined, expectedProxyCountry(p)),
           new Promise((_, rej) => setTimeout(() => rej(new Error('timeout cek proxy')), 20000)),
         ]);
         const tcpMs = await measureTcpMs(n.host, n.port);
@@ -1650,7 +1663,7 @@ async function checkProxyBoth(p) {
   return {
     ...base, ok: true, ms: chosen.ms, protocol: chosen.protocol,
     swapped: chosen.swapped, username: chosen.username,
-    ip: chosen.ip, country: chosen.country, city: chosen.city, lat: chosen.lat,
+    ip: chosen.ip, country: chosen.country, city: chosen.city, lat: chosen.lat, geoReadings: chosen.geoReadings, geoDisagreement: chosen.geoDisagreement, geoAllAgreeOther: chosen.geoAllAgreeOther, geoWarning: chosen.geoWarning,
     lon: chosen.lon, timezone: chosen.timezone, isp: chosen.isp, ipType: chosen.ipType,
   };
 }
@@ -2022,7 +2035,7 @@ async function launchInner(profile, opts = {}) {
     // GPS, timezone & bahasa SELALU mengikuti IP (proxy, atau IP asli bila direct).
     // Sengaja gagal (bukan diam-diam fallback) agar tidak membuka profil dengan lokasi yang tidak cocok dengan IP.
     try {
-      geo = await detectGeo(proxy, !!profile.proxyServer);
+      geo = await detectGeo(proxy, !!profile.proxyServer, false, undefined, expectedProxyCountry(profile));
     } catch (e) {
       // Proxy terisi tapi mati/expired: JANGAN fallback Direct.
       // Browser belum dibuka sama sekali, IP asli tidak bocor.
@@ -2038,12 +2051,13 @@ async function launchInner(profile, opts = {}) {
     // ketidakcocokan tegas — jangan buka profil, jangan timpa label/GPS.
     const launchMismatch = ipCountryMismatch(profile, { ok: true, country: geo.country });
     if (launchMismatch) {
-      const err = new Error(`Start diblokir: IP terbaca ${launchMismatch.seen}, proxy profil "${profile.name || ''}" seharusnya ${launchMismatch.expected}. Profil tidak dibuka; cek/ganti proxy-nya dulu.`);
+      const err = new Error(`Start ditahan: semua sumber geo sepakat IP ${launchMismatch.seen}, proxy profil "${profile.name || ''}" seharusnya ${launchMismatch.expected}. Klik "Tetap pakai ${launchMismatch.seen}" di dashboard bila memang benar, atau cek/ganti proxy-nya.`);
       err.status = 409; err.code = 'IP_MISMATCH';
       proxyBlockState.set(profile.id, { at: Date.now(), reason: err.message });
       throw err;
     }
     if (geo.timezone) eff.timezone = geo.timezone;
+    if (!eff.timezone && COUNTRY_CAPITAL_GEO[geo.country]) eff.timezone = COUNTRY_CAPITAL_GEO[geo.country][3];
     eff.locale = COUNTRY_LOCALE[geo.country] || 'en-US';
     // Bila geo live tidak memberi koordinat, pakai GPS tersimpan dari
     // Terapkan proxy selama negaranya sama dengan IP saat ini.
@@ -3531,7 +3545,7 @@ const extensionArgs = require('./extensions')({
 });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 132;
+const SERVER_VERSION = 133;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5531,7 +5545,7 @@ app.post('/api/profiles/:id/manual-login', async (req, res) => {
     try {
       const rp2 = await resolveProxy(p);
       try {
-        const geo = await detectGeo(rp2.proxy, !!p.proxyServer);
+        const geo = await detectGeo(rp2.proxy, !!p.proxyServer, false, undefined, expectedProxyCountry(p));
         manualLocale = COUNTRY_LOCALE[geo.country] || manualLocale || 'en-US';
       } finally { await rp2.cleanup(); }
     } catch (e) {
@@ -6207,10 +6221,10 @@ app.post('/api/profiles/:id/check', async (req, res) => {
   result.at = new Date().toISOString();
   result.direct = !p.proxyServer;
   result.mode = mode;
-  const mismatch = ipCountryMismatch(p, result);
+  const mismatch = geoWarningOf(p, result);
   if (mismatch) {
     result.mismatch = mismatch;
-    result.warning = `IP terbaca ${mismatch.seen}, proxy seharusnya ${mismatch.expected}`;
+    result.warning = mismatch.warning;
   }
   const list = load();
   const i = list.findIndex((x) => x.id === p.id);
@@ -6219,7 +6233,7 @@ app.post('/api/profiles/:id/check', async (req, res) => {
     const oldUser = list[i].proxyUsername || '';
     if (result.ok && result.swapped) { const t = list[i].proxyUsername; list[i].proxyUsername = list[i].proxyPassword; list[i].proxyPassword = t; }
     if (result.ok && result.protocol) list[i].proxyProtocol = result.protocol;
-    if (result.ok && result.country && list[i].proxyServer && !result.mismatch) applyProxyGeo(list[i], result);
+    if (result.ok && result.country && list[i].proxyServer && !(result.mismatch && result.mismatch.hard)) applyProxyGeo(list[i], result);
     list[i].lastCheck = result; save(list);
     if (result.ok && result.swapped && oldUser && oldUser !== list[i].proxyUsername) {
       // Entri pool urutan lama diperbarui, bukan duplikat urutan baru.
@@ -6231,11 +6245,29 @@ app.post('/api/profiles/:id/check', async (req, res) => {
       }
     }
     // Hasil cek ikut sinkron ke daftar proxy tersimpan.
-    if (list[i].proxyServer && !result.mismatch) syncPoolFromProfile(list[i], result);
+    if (list[i].proxyServer && !(result.mismatch && result.mismatch.hard)) syncPoolFromProfile(list[i], result);
   }
   res.json(result);
 });
 
+
+// v133: override satu klik Noah bila semua sumber geo sepakat negara
+// lain dari label proxy. Tersimpan per profil+negara; negara baru
+// yang berbeda tetap ditahan sampai di-override lagi.
+app.post('/api/profiles/:id/geo-override', (req, res) => {
+  const list = load();
+  const i = list.findIndex((x) => x.id === req.params.id);
+  if (i < 0) return res.status(404).json({ error: 'Not found' });
+  const country = normCountry(req.body && req.body.country);
+  if (!country) return res.status(400).json({ error: 'Negara override kosong' });
+  list[i].geoOverrideCountry = country;
+  if (list[i].lastCheck && list[i].lastCheck.mismatch) {
+    list[i].lastCheck.mismatch.hard = false;
+    list[i].lastCheck.mismatch.overridden = true;
+  }
+  save(list);
+  res.json({ ok: true, geoOverrideCountry: country });
+});
 
 // ---------- Restore mode lengkapi (gabung, tidak menimpa) ----------
 // Profil restore lama/format lain bisa tidak membawa fingerprint
@@ -7073,7 +7105,7 @@ if (require.main === module) {
   });
   server.once('error', (e) => { if (e.code === 'EADDRINUSE') openUi(false); else { console.error(e); process.exit(1); } });
 }
-module.exports = { launch, checkProxy, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, spotifyFollowStatus, normSpotifyFollow, runSpotifyFollow, playRetryTick, clickSpotifyPlayOnce, notePlayState, playRuntime, loadSettings, saveSettings, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
+module.exports = { launch, checkProxy, geoWarningOf, connectionModeOf, proxyGuardBlocked, ipCountryMismatch, scrubDirectChecks, normalizeConnectionMode, observeSpotifyPlayState, saveCookiesNow, running, normZoom, snapZoom, ZOOM_STEPS, applyZoomToPage, applyZoomToContext, spotifyPageState, spotifyFollowStatus, normSpotifyFollow, runSpotifyFollow, playRetryTick, clickSpotifyPlayOnce, notePlayState, playRuntime, loadSettings, saveSettings, upsertPoolEntry, dedupePool, replacementCandidates, isFirmProxyError };
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
