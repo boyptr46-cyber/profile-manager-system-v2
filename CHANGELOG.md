@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Timer Global & Stop Semua ke atas, Ekstensi bawah hilang (v127)
+- Perintah Noah: Timer Global dan Stop Semua dipindah dari sub menu
+  Aksi Massal ke menu global atas. Tombol Ekstensi di sub menu
+  bawah dihilangkan dari tampilan; tombol Ekstensi di menu global
+  atas tetap ada.
+- Tampilan saja: setting, angka, toggle, dan handler tidak berubah.
+
+## 2027-01-02
+
 ### Mode Ringan sejajar RAM Guard, tombol Kontrol Spotify/YT Musik (v126)
 - Perintah Noah: Mode Ringan dipindah sebaris rapi dengan RAM Guard
   di menu global. Tombol "🎧 Spotify" menjadi "🎧 Kontrol Spotify"

@@ -28,14 +28,11 @@
   `;
   document.head.appendChild(style);
 
-  // Tombol di header + tombol massal
+  // Tombol di header saja
   const extBtn = document.createElement('button');
   extBtn.className = 'sec'; extBtn.id = 'extBtn'; extBtn.textContent = '🧩 Ekstensi';
   (() => { const b = document.querySelector('#backupBtn'); b.parentNode.insertBefore(extBtn, b); })();
-  const bulkBtn = document.createElement('button');
-  bulkBtn.className = 'sec'; bulkBtn.textContent = '🧩 Ekstensi';
-  bulkBtn.onclick = () => openExt();
-  document.querySelector('.bulk').appendChild(bulkBtn);
+  // Tombol Ekstensi di sub menu bawah dihilangkan atas perintah Noah; tombol header tetap ada.
 
   // Dialog
   const dlg = document.createElement('dialog');

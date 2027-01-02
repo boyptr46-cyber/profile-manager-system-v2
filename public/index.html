@@ -391,6 +391,8 @@
       <button class="sec" id="ytMusicBtn" title="YouTube Music tanpa akun, modul terpisah dari Spotify: daftar Manda Mendoan (playlist artis) dan Han Feng Tenzu (4 single dari pencarian) terpisah, tiap profil memilih platformnya. Shuffle/repeat yang sudah ON tidak diklik, paused diputar lagi, melenceng antrean dibangun ulang">▶ Kontrol YT Musik</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
+      <button class="sec" data-bulk="timer" id="timerGlobalBtn" title="Timer Global: mode ON/OFF + cakupan All atau negara tertentu + angka nyala/jeda">⏱ Timer Global</button>
+      <button class="sec" id="stopAllBtn" title="Paksa tutup SEMUA profil yang berjalan/terjadwal sekaligus, tanpa menceklis satu-satu">■ Stop Semua</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
       <input type="file" id="restoreFile" accept=".json,application/json" style="display:none">
     </span>
@@ -412,7 +414,6 @@
     <button class="sec" data-bulk="clone">📑 Clone</button>
     <button class="sec" data-bulk="rand">🎲 Acak semua fingerprint</button>
     <span class="sep"></span>
-    <button class="sec" data-bulk="timer" id="timerGlobalBtn" title="Timer Global: mode ON/OFF + cakupan All atau negara tertentu + angka nyala/jeda">⏱ Timer Global</button>
     <button class="sec" id="ramGuardBulkBtn" title="Setting RAM guard: ON/OFF, mode Ringan/Bertahap/Penuh, batas MB — untuk profil terpilih, semua profil, atau global">🧠 RAM Guard</button>
     <button class="sec" data-bulk="res">🖥 Resolusi</button>
     <button class="sec" data-bulk="follow">🖥 Ikuti layar</button>
@@ -423,7 +424,6 @@
     <span class="sep"></span>
     <button class="sec" data-bulk="start">▶ Start</button>
     <button class="sec" data-bulk="stop" title="Stop paksa profil yang diceklis: sekali klik semua langsung berhenti bersamaan">■ Stop Paksa</button>
-    <button class="sec" id="stopAllBtn" title="Paksa tutup SEMUA profil yang berjalan/terjadwal sekaligus, tanpa menceklis satu-satu">■ Stop Semua</button>
     <button class="sec" data-bulk="del">🗑 Hapus</button>
   </div>
   <div id="groups"></div>
@@ -768,7 +768,7 @@ const timerRandomOf = (p) => {
   const his = [p.randomOpenMax, p.randomCloseMax].map(Number).filter((n) => n > 0);
   return [los.length ? Math.min(...los) : 0, his.length ? Math.max(...his) : 0];
 };
-// Timer Global: satu tombol di sub menu. Mode ON/OFF ada di dalam
+// Timer Global: satu tombol di menu global atas. Mode ON/OFF ada di dalam
 // dialognya (toggle besar di atas), bersama setting lengkap
 // (cakupan All/negara, angka nyala/jeda/looping/random, riwayat
 // terakhir). Label tombol menunjukkan mode terakhir.
