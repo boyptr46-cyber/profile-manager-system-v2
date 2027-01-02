@@ -386,11 +386,9 @@
       <button class="sec" id="updBtn" title="Ambil versi Chrome/Edge/Brave/Opera terbaru untuk User-Agent">⟳ Update browser</button>
       <button class="sec" id="checkAllBtn" title="Cek IP & negara semua profil">🌐 Cek semua IP</button>
       <button class="sec" id="proxyPoolBtn" title="Daftar proxy tersimpan: tempel, cek ms, simpan terpisah ISP/DC tanpa memilih profil">📦 Daftar Proxy</button>
-      <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
+      <button class="sec" id="spotifyMenuBtn" title="Semua kontrol Spotify dalam satu panel: Kunci Shuffle+Loop+Play, Play ulang paused, Follow Artis">🎧 Spotify</button>
       <button class="sec" id="lightModeBtn" title="Mode Ringan banyak profil seperti GoLogin: beban latar Chrome dan server dikurangi, fungsi dan fingerprint tidak diubah. OFF = kembali persis pengaturan awal mulai Start berikutnya, data dan cookie utuh, profil yang jalan tidak diganggu">🪶 Mode Ringan: ON</button>
-      <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
       <button class="sec" id="ytMusicBtn" title="YouTube Music tanpa akun, modul terpisah dari Spotify: daftar Manda Mendoan (playlist artis) dan Han Feng Tenzu (4 single dari pencarian) terpisah, tiap profil memilih platformnya. Shuffle/repeat yang sudah ON tidak diklik, paused diputar lagi, melenceng antrean dibangun ulang">▶ YouTube Music</button>
-      <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
       <button class="sec" id="saveActivityBtn" title="Simpan daftar profil yang sedang kebuka (setting tidak ikut disimpan)">💾 Save Aktivitas</button>
       <button class="sec" id="playActivityBtn" title="Tuntaskan profil tersimpan satu-satu: yang running di-close lalu diaktifkan kembali, minimize, baru profil berikutnya (setting terbaru)">▶ Play Aktivitas</button>
       <button class="sec" id="backupBtn" title="Backup atau Restore semua profil &amp; cookies">💾 Backup / Restore</button>
@@ -609,6 +607,17 @@
 </dialog>
 
 
+<dialog id="dlgSpotify" style="max-width:420px;width:94%">
+  <h3 style="margin-top:0">🎧 Spotify</h3>
+  <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
+    <button class="sec" id="spotifyLockBtn" title="Ekstensi bawaan Spotify: shuffle, looping/repeat, dan play dikunci tetap ON, iklan stuck dipulihkan. On/off sinkron live dengan ekstensi di profil yang jalan, tanpa restart">🔒 Kunci Shuffle+Loop+Play: ON</button>
+    <button class="sec" id="playRetryBtn" title="Play ulang khusus paused: ON = tiap 15 menit profil aktif yang Spotify-nya paused diklik Play sekali; yang playing tidak disentuh. Bawaan OFF">🔁 Play ulang paused: OFF</button>
+    <button class="sec" id="spotifyFollowBtn" title="Makro Spotify: cari artis, follow, lalu like lagu dari daftar judul per artis. Jalan di profil terpilih yang sedang Start">🎤 Follow Artis</button>
+  </div>
+  <div class="sf-foot">
+    <button type="button" class="sec" id="spotifyMenuCloseBtn">Tutup</button>
+  </div>
+</dialog>
 <dialog id="dlgSpotifyFollow" style="max-width:640px;width:94%">
   <h3 style="margin-top:0">🎤 Makro Follow Artis Spotify</h3>
   <p class="mut" style="font-size:13px;line-height:1.7"><b>Artis saja yang di-follow.<br>Judul + artis yang di-like.</b><br>Tempel daftarnya, satu baris per lagu:<br><b>Judul Lagu - Nama Artis</b><br>Profil harus Start dan Spotify sudah login. Sudah follow / sudah ter-like dilewati.</p>
@@ -1727,12 +1736,15 @@ function sfSummary() {
   $('#sfSummary').textContent = a.length ? `Terbaca: ${a.length} artis, ${songs} lagu.` : 'Belum ada baris terbaca. Format per baris: Judul Lagu - Nama Artis';
 }
 $('#sfList').addEventListener('input', sfSummary);
+$('#spotifyMenuBtn').onclick = () => $('#dlgSpotify').showModal();
+$('#spotifyMenuCloseBtn').onclick = () => $('#dlgSpotify').close();
 $('#spotifyFollowBtn').onclick = async () => {
   try {
     const cfg = await api('/api/spotify-follow');
     $('#sfList').value = (cfg.artists || []).flatMap((a) => (a.songs && a.songs.length ? a.songs : ['']).map((t) => `${t} - ${a.name}`)).join('\n');
     $('#sfShuffle').checked = !!cfg.shuffle;
     sfSummary();
+    $('#dlgSpotify').close();
     $('#dlgSpotifyFollow').showModal();
   } catch (e) { alert(e.message); }
 };

@@ -3,6 +3,17 @@
 Catatan ringkas update aplikasi. Bila butuh tahu apa yang berubah dan cara
 pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
+## 2027-01-02
+
+### Menu global rapi: 1 tombol Spotify, kontrol YT Music di tombolnya (v125)
+- Perintah Noah: kontrol Spotify yang berceceran di menu global
+  (Kunci Shuffle+Loop+Play, Play ulang paused, Follow Artis)
+  dikemas menjadi 1 tombol "🎧 Spotify" yang membuka panel
+  berisi ketiganya. Kontrol YouTube Music tetap di dalam tombol
+  "▶ YouTube Music" (daftar Manda/Han), tidak berceceran.
+- Setting, angka, dan toggle tidak berubah; tombol lama dipindah
+  utuh ke panel, handler sama. Tambah kemasan, bukan ganti.
+
 ## 2027-01-01
 
 ### YouTube Music tanpa akun, modul terpisah dari Spotify (v124)
