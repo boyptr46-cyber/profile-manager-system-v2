@@ -12,6 +12,18 @@ const YT_LISTS = ['manda', 'han'];
 const normMusicPlatform = (v) => (v === 'ytmusic' ? 'ytmusic' : 'spotify');
 const normYtList = (v) => (v === 'han' ? 'han' : 'manda');
 
+// v131 (perintah Noah): profil bersih blank, tidak ada URL musik
+// otomatis menyantol. URL otomatis hanya bila Noah eksplisit
+// menetapkan platform (musicAutoUrl true) atau menyalakan ekstensi
+// platform itu ON. Profil lama tanpa kedua field = perilaku lama.
+function musicAutoUrlAllowed(profile, platform) {
+  if (!profile) return false;
+  const ext = platform === 'ytmusic' ? profile.extYtMusic : profile.extSpotify;
+  if (ext === true || profile.musicAutoUrl === true) return true;
+  if (profile.musicAutoUrl === false || ext === false) return false;
+  return true;
+}
+
 const cleanText = (v, max) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max || 160);
 const cleanSongs = (arr, max) => [...new Set((Array.isArray(arr) ? arr : [])
   .map((x) => cleanText(x, 160)).filter(Boolean))].slice(0, max || 50);
@@ -145,6 +157,7 @@ module.exports = {
   YT_LISTS,
   DEFAULT_YT_MUSIC,
   normMusicPlatform,
+  musicAutoUrlAllowed,
   normYtList,
   normYtMusic,
   ytListFor,

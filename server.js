@@ -332,7 +332,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'connectionMode', 'hadProxy', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'musicPlatform', 'ytMusicList', 'extSpotify', 'extYtMusic',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'musicPlatform', 'ytMusicList', 'extSpotify', 'extYtMusic', 'musicAutoUrl',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -1978,8 +1978,11 @@ async function launchInner(profile, opts = {}) {
   // tab Spotify lama tidak dibuka lagi. Profil Spotify perilaku
   // lama persis (beranda -> Liked Songs).
   const musicPlatform = ytMusic.normMusicPlatform(profile.musicPlatform);
-  const ytOnAtStart = musicPlatform === 'ytmusic' && loadSettings().ytMusic.enabled;
-  const lockOnAtStart = musicPlatform === 'spotify' && loadSettings().spotifyLock.enabled;
+  // v131: Kunci global ON saja tidak boleh memasukkan URL ke profil
+  // bersih. Gerbangnya penetapan platform/ekstensi ON eksplisit per
+  // profil (profil lama tanpa field tetap perilaku lama).
+  const ytOnAtStart = musicPlatform === 'ytmusic' && ytMusic.musicAutoUrlAllowed(profile, 'ytmusic') && loadSettings().ytMusic.enabled;
+  const lockOnAtStart = musicPlatform === 'spotify' && ytMusic.musicAutoUrlAllowed(profile, 'spotify') && loadSettings().spotifyLock.enabled;
   const baseUrls = savedUrls.length ? savedUrls : startUrls;
   const restoreUrls = ytOnAtStart
     ? ['https://music.youtube.com/', ...baseUrls.filter((u) => {
@@ -3505,7 +3508,7 @@ const extensionArgs = require('./extensions')({
 });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 130;
+const SERVER_VERSION = 131;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -3769,6 +3772,11 @@ app.post('/api/profiles/music-platform', (req, res) => {
     if (!ids.has(prof.id)) continue;
     prof.musicPlatform = platform;
     prof.ytMusicList = list;
+    // Penetapan platform eksplisit oleh Noah: URL otomatis +
+    // ekstensi platform itu ON, ekstensi platform lain OFF.
+    prof.musicAutoUrl = true;
+    prof.extSpotify = platform === 'spotify';
+    prof.extYtMusic = platform === 'ytmusic';
     updated++;
   }
   if (!updated) return res.status(404).json({ error: 'Profil terpilih tidak ditemukan' });
@@ -5121,6 +5129,10 @@ app.post('/api/profiles', (req, res) => {
   // toggle-nya kosong tetap ikut platform (tidak diubah diam-diam).
   p.extSpotify = false;
   p.extYtMusic = false;
+  // v131: profil baru blank. Platform default Spotify di data tidak
+  // boleh jadi perintah URL; URL hanya dari URL awal yang Noah isi,
+  // penetapan platform eksplisit, atau ekstensi yang dinyalakan ON.
+  p.musicAutoUrl = false;
   stripMacroFields(p);
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
@@ -5166,7 +5178,13 @@ app.put('/api/profiles/:id', async (req, res) => {
   if ('ramGuard' in patch) patch.ramGuard = normRamGuardField(patch.ramGuard);
   if ('ramLimitMB' in patch) patch.ramLimitMB = normRamLimitMB(patch.ramLimitMB, 0);
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
-  if ('musicPlatform' in patch) patch.musicPlatform = ytMusic.normMusicPlatform(patch.musicPlatform);
+  if ('musicPlatform' in patch) {
+    patch.musicPlatform = ytMusic.normMusicPlatform(patch.musicPlatform);
+    patch.musicAutoUrl = true;
+    patch.extSpotify = patch.musicPlatform === 'spotify';
+    patch.extYtMusic = patch.musicPlatform === 'ytmusic';
+  }
+  if ('musicAutoUrl' in patch) patch.musicAutoUrl = !!patch.musicAutoUrl;
   if ('ytMusicList' in patch) patch.ytMusicList = ytMusic.normYtList(patch.ytMusicList);
   if ('extSpotify' in patch) patch.extSpotify = !!patch.extSpotify;
   if ('extYtMusic' in patch) patch.extYtMusic = !!patch.extYtMusic;

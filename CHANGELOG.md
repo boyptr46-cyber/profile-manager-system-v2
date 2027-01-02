@@ -5,6 +5,19 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Profil baru blank, tidak auto URL Spotify (v131)
+- Perintah Noah: profil baru kenapa auto URL ke Spotify padahal
+  sudah bersih, harusnya blank tidak ada perintah URL masuk profil.
+- Penyebab: platform default profil baru Spotify dan Kunci
+  Shuffle+Loop+Play global ON, jadi Start memaksa tab pertama ke
+  beranda Spotify walau ekstensi profil OFF.
+- Perbaikan: profil baru musicAutoUrl OFF eksplisit, Start blank
+  (about:blank). URL musik otomatis hanya bila Noah mengisi URL
+  awal, menetapkan platform eksplisit, atau menyalakan ekstensi
+  platform itu ON. Profil lama tidak diubah diam-diam.
+
+## 2027-01-02
+
 ### Profil baru bersih, ekstensi default OFF (v130)
 - Perintah Noah: pas pembuatan profil kenapa ekstensi Spotify auto
   aktif, harusnya profil bersih tidak ada settingan menyantol.
