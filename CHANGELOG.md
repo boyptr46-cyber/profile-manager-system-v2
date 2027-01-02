@@ -5,6 +5,17 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Profil baru bersih, ekstensi default OFF (v130)
+- Perintah Noah: pas pembuatan profil kenapa ekstensi Spotify auto
+  aktif, harusnya profil bersih tidak ada settingan menyantol.
+- Penyebab: toggle kosong dianggap ikut platform, dan profil baru
+  platform-nya Spotify, jadi Spotify Ext terbaca ON.
+- Perbaikan: profil baru default Spotify Ext OFF dan YT Musik Ext
+  OFF eksplisit. Ekstensi hanya dipasang bila dinyalakan ON.
+  Profil lama tidak diubah diam-diam.
+
+## 2027-01-02
+
 ### Tombol ON/OFF ekstensi per profil (v129)
 - Perintah Noah: di tiap profil ada tombol ON/OFF ekstensi Spotify
   dan ON/OFF ekstensi YT Music. Profil auto memasang ekstensi yang

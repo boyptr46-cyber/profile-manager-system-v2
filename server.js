@@ -3505,7 +3505,7 @@ const extensionArgs = require('./extensions')({
 });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 129;
+const SERVER_VERSION = 130;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5115,9 +5115,12 @@ app.post('/api/profiles', (req, res) => {
   p.ramMode = normRamMode(p.ramMode, '');
   p.musicPlatform = ytMusic.normMusicPlatform(p.musicPlatform);
   p.ytMusicList = ytMusic.normYtList(p.ytMusicList);
-  // v129: toggle ekstensi per profil; kosong = ikut platform musik.
-  if ('extSpotify' in p) p.extSpotify = !!p.extSpotify;
-  if ('extYtMusic' in p) p.extYtMusic = !!p.extYtMusic;
+  // v130 (perintah Noah): profil baru bersih, tidak ada setting
+  // ekstensi menyantol. Default dua-duanya OFF eksplisit; ekstensi
+  // hanya dipasang bila Noah menyalakan ON. Profil lama yang
+  // toggle-nya kosong tetap ikut platform (tidak diubah diam-diam).
+  p.extSpotify = false;
+  p.extYtMusic = false;
   stripMacroFields(p);
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
