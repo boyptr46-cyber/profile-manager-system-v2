@@ -151,6 +151,13 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
   function injectDirs(profile, profileDir) {
     const direct = directInstalledIds(profileDir);
     const dirs = [];
+    // v129 (perintah Noah): tombol ON/OFF ekstensi per profil.
+    // Toggle kosong = ikut platform musik profil (perilaku lama);
+    // ON = auto pasang saat start, OFF = tidak dipasang.
+    let platform = 'spotify';
+    try { platform = (ytMusicConfig(profile) || {}).musicPlatform || 'spotify'; } catch (e) {}
+    const extSpotifyOn = profile && profile.extSpotify !== undefined ? !!profile.extSpotify : platform !== 'ytmusic';
+    const extYtOn = profile && profile.extYtMusic !== undefined ? !!profile.extYtMusic : platform === 'ytmusic';
     // Ekstensi bawaan Spotify Lock (v107): disuntik ke semua profil
     // tanpa perlu pasang manual per profil. v113: SELALU disuntik
     // walau toggle OFF, karena on/off-nya sinkron live dari
@@ -159,6 +166,7 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     // toggle mengharuskan restart profil.
     try {
       const builtin = path.join(__dirname, 'extensions-builtin', 'spotify-lock');
+      if (!extSpotifyOn) throw new Error('ext-spotify-off');
       if (fs.existsSync(path.join(builtin, 'manifest.json'))) {
         dirs.push(builtinForProfile(builtin, profile, 'spotify-lock') || builtin);
       }
@@ -169,6 +177,7 @@ module.exports = function setupExtensions({ app, load, save, DATA_DIR, PROFILES_
     // Spotify Lock diam di profil platform YT Music.
     try {
       const builtinYt = path.join(__dirname, 'extensions-builtin', 'yt-music-lock');
+      if (!extYtOn) throw new Error('ext-yt-off');
       if (fs.existsSync(path.join(builtinYt, 'manifest.json'))) {
         dirs.push(builtinForProfile(builtinYt, profile, 'yt-music-lock') || builtinYt);
       }

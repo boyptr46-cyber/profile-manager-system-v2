@@ -332,7 +332,7 @@ const FIELDS = [
   'name', 'notes', 'country', 'userAgent', 'platform', 'width', 'height', 'locale', 'timezone',
   'hardwareConcurrency', 'deviceMemory', 'webglVendor', 'webglRenderer', 'canvasNoise',
   'proxyServer', 'proxyUsername', 'proxyPassword', 'proxyProtocol', 'connectionMode', 'hadProxy', 'startUrl', 'seed', 'autoGeo', 'webrtcMode', 'saveCookies',
-  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'musicPlatform', 'ytMusicList',
+  'browser', 'browserLock', 'os', 'fonts', 'titlePrefix', 'videoInputs', 'audioInputs', 'audioOutputs', 'killSwitch', 'requireProxy', 'followScreen', 'winWidth', 'winHeight', 'zoom', 'timerOn', 'onMinutes', 'offMinutes', 'loopCount', 'randomMin', 'randomMax', 'randomOpenMin', 'randomOpenMax', 'randomCloseMin', 'randomCloseMax', 'deviceScaleFactor', 'deviceModel', 'ramGuard', 'ramLimitMB', 'ramMode', 'proxyGeo', 'musicPlatform', 'ytMusicList', 'extSpotify', 'extYtMusic',
 ];
 
 const pick = (body) => Object.fromEntries(FIELDS.filter((k) => k in body).map((k) => [k, body[k]]));
@@ -3505,7 +3505,7 @@ const extensionArgs = require('./extensions')({
 });
 require('./chrome-import')({ app, load, save, PROFILES_DIR, normCountry: (v) => normCountry(v) });
 const rotationCtl = require('./rotation')({ app, load, launch, running, timers, saveCookiesNow, DATA_DIR, normCountry: (v) => normCountry(v), startProfile: (p) => doStartProfile(p), stopProfile: (id) => doStopProfile(id) });
-const SERVER_VERSION = 128;
+const SERVER_VERSION = 129;
 app.get('/api/info', (req, res) => res.json({ hostOs: HOST_OS, version: SERVER_VERSION }));
 
 // ---------- Update aplikasi dari dashboard ----------
@@ -5115,6 +5115,9 @@ app.post('/api/profiles', (req, res) => {
   p.ramMode = normRamMode(p.ramMode, '');
   p.musicPlatform = ytMusic.normMusicPlatform(p.musicPlatform);
   p.ytMusicList = ytMusic.normYtList(p.ytMusicList);
+  // v129: toggle ekstensi per profil; kosong = ikut platform musik.
+  if ('extSpotify' in p) p.extSpotify = !!p.extSpotify;
+  if ('extYtMusic' in p) p.extYtMusic = !!p.extYtMusic;
   stripMacroFields(p);
   applyTimerRandomFields(p, p); // range acak buka/tutup (menit, bawaan 0-0)
   p.requireProxy = p.requireProxy !== false; // wajib proxy bawaan ON
@@ -5162,6 +5165,8 @@ app.put('/api/profiles/:id', async (req, res) => {
   if ('ramMode' in patch) patch.ramMode = normRamMode(patch.ramMode, '');
   if ('musicPlatform' in patch) patch.musicPlatform = ytMusic.normMusicPlatform(patch.musicPlatform);
   if ('ytMusicList' in patch) patch.ytMusicList = ytMusic.normYtList(patch.ytMusicList);
+  if ('extSpotify' in patch) patch.extSpotify = !!patch.extSpotify;
+  if ('extYtMusic' in patch) patch.extYtMusic = !!patch.extYtMusic;
   stripMacroFields(patch);
   if (['randomMin','randomMax','randomOpenMin','randomOpenMax','randomCloseMin','randomCloseMax'].some((k) => k in patch)) applyTimerRandomFields(patch, { ...list[i], ...patch });
   if (patch.proxyPassword === '••••••') patch.proxyPassword = list[i].proxyPassword || '';

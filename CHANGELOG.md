@@ -5,6 +5,15 @@ pakainya, lihat file ini. Tanggal memakai waktu Indonesia (WIB).
 
 ## 2027-01-02
 
+### Tombol ON/OFF ekstensi per profil (v129)
+- Perintah Noah: di tiap profil ada tombol ON/OFF ekstensi Spotify
+  dan ON/OFF ekstensi YT Music. Profil auto memasang ekstensi yang
+  ON saat Start, yang OFF tidak dipasang.
+- Default toggle kosong mengikuti platform musik profil, jadi
+  perilaku lama tidak berubah. Berlaku Start berikutnya.
+
+## 2027-01-02
+
 ### Password/Tampilan/+Profil sejajar Backup, area bawah luas (v128)
 - Perintah Noah: tombol Password, Tampilan, dan + Profil baru
   disejajarkan sebaris dengan Backup/Restore dan Rotasi Grup di

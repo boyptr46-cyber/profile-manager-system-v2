@@ -1618,6 +1618,25 @@ function displayNotes(notes) {
     .replace(/^\s*[|·-]\s*/, '').replace(/\s*[|·-]\s*$/, '')
     .replace(/\s{2,}/g, ' ').trim();
 }
+// v129: tombol ON/OFF ekstensi per profil. Kosong = ikut platform.
+function extOn(p, field) {
+  if (p[field] !== undefined) return !!p[field];
+  return field === 'extYtMusic' ? p.musicPlatform === 'ytmusic' : p.musicPlatform !== 'ytmusic';
+}
+function extToggleBtns(p) {
+  const one = (field, label) => {
+    const on = extOn(p, field);
+    return `<button type="button" class="${on ? 'ok' : 'sec'}" style="font-size:11px;padding:3px 7px" title="Ekstensi ${label} profil ini ${on ? 'ON, auto terpasang saat Start' : 'OFF, tidak dipasang'} — klik untuk ${on ? 'OFF' : 'ON'}, berlaku Start berikutnya" onclick="toggleExt('${p.id}','${field}',${on})">${label} Ext ${on ? 'ON' : 'OFF'}</button>`;
+  };
+  return one('extSpotify', '🎧 Spotify') + one('extYtMusic', '▶ YT Musik');
+}
+async function toggleExt(id, field, cur) {
+  try {
+    await api('/api/profiles/' + id, 'PUT', { [field]: !cur });
+    toast('🧩 Ekstensi ' + (field === 'extYtMusic' ? 'YT Musik' : 'Spotify') + ' ' + (!cur ? 'ON' : 'OFF') + ' — berlaku Start berikutnya.');
+  } catch (e) { alert(e.message); }
+  refresh();
+}
 function profileRow(p) {
   return `<tr id="row-${p.id}" class="${playProblem(p) ? 'play-problem' : ''}">
     <td><input type="checkbox" ${selected.has(p.id) ? 'checked' : ''} onchange="toggleSel('${p.id}',this.checked)"></td>
@@ -1631,6 +1650,7 @@ function profileRow(p) {
       ${p.running ? `<button class="sec" onclick="viewProfile('${p.id}')" title="Tampilkan jendela profil ini ke depan">👁 View</button>` : ''}
       ${!p.running && !p.manualLogin ? `<button class="sec" onclick="manualLoginDlg('${p.id}')" title="Login akun" ${p.launching ? 'disabled' : ''}>🔑 Login</button>` : ''}
       <button class="sec" onclick="edit('${p.id}')" title="Edit profil">Edit</button>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${extToggleBtns(p)}</div>
     </td>
   </tr>`;
 }
